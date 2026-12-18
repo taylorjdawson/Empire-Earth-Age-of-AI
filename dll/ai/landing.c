@@ -2609,7 +2609,9 @@ give:
 
 // the game's idle-transport code (0x483E10: cargo aboard, no order, at a shore - 0x42C49A at 0x483E24 says where to
 // land) unloads a transport of a landing waiting for its last passengers or for the warships: for those "nowhere"
-internal int __thiscall hook_idle_unload_shore(ee_continent_mgr *mgr, ee_unit *tr) {
+// Retail carries the continent as an int. The native adapter returns the whole pointer.
+typedef __typeof__(continent_mgr_shore_to_unload(NULL, NULL)) shore_result;
+internal shore_result __thiscall hook_idle_unload_shore(ee_continent_mgr *mgr, ee_unit *tr) {
     if (tr && expand_ship(tr)) return 0;   // an outpost's ferry (expand.c) unloads where it decides
     for (int p = 0; p < 16 && tr && !is_vanilla(unit_get_owner(tr)); p++)   // a vanilla player's transport: never a landing's
         for (int k = 0; k < g_ld[p].nships && g_ld[p].phase; k++)

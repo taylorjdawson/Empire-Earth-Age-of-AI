@@ -402,7 +402,7 @@ internal int setting_value(const struct setting_row *r, const char *f, const cha
     const char *name = setting_value_name(r, &named);
     char *end;
     long as_n = name ? strtol(v, &end, 10) : 0;
-    if (name && (!lstrcmpiA(v, name) || (end != v && !*end && as_n == named))) { *(int *)at = named; return 1; }
+    if (name && (!os_strcmpi(v, name) || (end != v && !*end && as_n == named))) { *(int *)at = named; return 1; }
     if (!ini_eval_as(f, s, k, v, &x, flag) || !ini_whole(f, s, k, v, x, &n)) return 0;
     int lo = flag ? 0 : r->a, hi = flag ? 1 : r->b;
     if (r->kind != SETK_NUM && (n < lo || n > hi)) {

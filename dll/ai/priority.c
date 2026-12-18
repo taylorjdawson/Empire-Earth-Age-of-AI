@@ -278,10 +278,9 @@ internal int prio_refuses(ee_player *pl, int type) {
     ivec2 own;
     if (found_town_due(pl, idx, game_time(), &own)) {
         if (type == UT(B_TOWN_CENTER)) return 0;
-        const int *stock = player_stock_at(pl);
         for (int r = 2; r < 7; r++) {
             int c = unit_cost(pl, type, r), need = unit_cost(pl, UT(B_TOWN_CENTER), r);
-            if (c > 0 && need > 0 && stock[r] - c < need) return 1;
+            if (c > 0 && need > 0 && player_get_stock(pl, r) - c < need) return 1;
         }
     }
     int ferry[7] = { 0 };

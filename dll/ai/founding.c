@@ -974,9 +974,9 @@ internal int found_cits(ee_player *pl, const struct found_st *s) {
 // (its Town Center there, found_town_due), the party done. None in FOUND_TOWN_T: it gathers as the others.
 internal int found_own_ok(ee_player *pl, int towns, int cits, int mine) {
     if (mine < FOUND_TOWN_MIN || cits - mine < FOUND_TOWN_KEEP * towns) return 0;
-    const int *stock = player_stock_at(pl);
-    for (int r = 2; r < 7 && stock; r++) if (stock[r] < unit_cost(pl, UT(B_TOWN_CENTER), r) * (towns + 1)) return 0;
-    return stock != NULL;
+    if (!pl) return 0;
+    for (int r = 2; r < 7; r++) if (player_get_stock(pl, r) < unit_cost(pl, UT(B_TOWN_CENTER), r) * (towns + 1)) return 0;
+    return 1;
 }
 internal void found_settle(ee_player *pl, unsigned idx, struct found_st *s, uint32_t now, int k, const struct found_place *p, int lv, const char *how);
 // party k found place p: the first settled on (found_settle), or a town of its own

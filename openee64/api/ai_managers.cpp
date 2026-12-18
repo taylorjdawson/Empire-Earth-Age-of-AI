@@ -355,7 +355,7 @@ extern "C" ee_unit *unit_mgr_pick_builder(ee_unit_mgr *unit_mgr, float *pos, int
 extern "C" { typedef char (*build_mgr_place_fn)(ee_build_mgr *, int, int, int); }
 static build_mgr_place_fn sHook_place;
 extern "C" int patch_place(build_mgr_place_fn h) { sHook_place = h; return 1; }
-extern "C" bool (*sNext_place)(EECPBuildManager*, EECPBuildRequest) __asm__(EE_MOD_DECORATED("?StartBuilding@EECPBuildManager@@QEAA_NU?$pair@KV?$U2DPoint@J@@@std@@@Z$next", "_ZN16EECPBuildManager13StartBuildingESt4pairIm8U2DPointIlEE$next"));
+extern "C" bool (*sNext_place)(EECPBuildManager*, EECPBuildRequest) __asm__(EE_MOD_DECORATED("?StartBuilding@EECPBuildManager@@QEAA_NU?$pair@KV?$U2DPoint@J@@@std@@@Z$next", AGE_NEXT_place));
 
 // serves his hook_place_game: the request's type and tile as his (type, x, y)
 bool EECPBuildManager::StartBuilding(EECPBuildRequest inRequest)
@@ -570,8 +570,8 @@ extern "C" int patch_farms(farms_hook h, farms_hook unbuilt, int *of)
     }
     return theTaken;
 }
-extern "C" void (*sNext_farms)(EECPResourceManager*, long, std::vector<EEComplexUnit*>&) __asm__(EE_MOD_DECORATED("?GetIdleFarms@EECPResourceManager@@QEAAXJAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@@Z$next", "_ZN19EECPResourceManager12GetIdleFarmsElRSt6vectorIP13EEComplexUnitSaIS2_EE$next"));
-extern "C" void (*sNext_unbuilt_farms)(EECPResourceManager*, long, std::vector<EEComplexUnit*>&) __asm__(EE_MOD_DECORATED("?GetUnfinishedFarms@EECPResourceManager@@QEAAXJAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@@Z$next", "_ZN19EECPResourceManager18GetUnfinishedFarmsElRSt6vectorIP13EEComplexUnitSaIS2_EE$next"));
+extern "C" void (*sNext_farms)(EECPResourceManager*, long, std::vector<EEComplexUnit*>&) __asm__(EE_MOD_DECORATED("?GetIdleFarms@EECPResourceManager@@QEAAXJAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@@Z$next", AGE_NEXT_farms));
+extern "C" void (*sNext_unbuilt_farms)(EECPResourceManager*, long, std::vector<EEComplexUnit*>&) __asm__(EE_MOD_DECORATED("?GetUnfinishedFarms@EECPResourceManager@@QEAAXJAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@@Z$next", AGE_NEXT_unbuilt_farms));
 
 // his 'out' is the address of our std::vector<EEComplexUnit*>
 void EECPResourceManager::GetIdleFarms(long inMax, std::vector<EEComplexUnit*>& outUnits)
@@ -639,7 +639,7 @@ extern "C" int patch_hunt(hunt_hook h, int *of)
     sHook_hunt = h;
     return 2;
 }
-extern "C" void (*sNext_hunt)(EECPResourceManager*, unsigned long, bool, std::vector<EEComplexUnit*>&) __asm__(EE_MOD_DECORATED("?FindMines@EECPResourceManager@@QEAAXK_NAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@@Z$next", "_ZN19EECPResourceManager9FindMinesEmbRSt6vectorIP13EEComplexUnitSaIS2_EE$next"));
+extern "C" void (*sNext_hunt)(EECPResourceManager*, unsigned long, bool, std::vector<EEComplexUnit*>&) __asm__(EE_MOD_DECORATED("?FindMines@EECPResourceManager@@QEAAXK_NAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@@Z$next", AGE_NEXT_hunt));
 
 // his 'out' is the address of our std::vector<EEComplexUnit*>
 void EECPResourceManager::FindMines(unsigned long inCount, bool inNear, std::vector<EEComplexUnit*>& outUnits)

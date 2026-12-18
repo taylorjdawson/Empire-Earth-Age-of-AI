@@ -341,7 +341,7 @@ extern "C" int patch_citizen_next_resource(citizen_next_resource_fn h, int *of)
         *of += 2;
     return 2;
 }
-extern "C" EEUnit* (*sNext_citizen_next_resource)(EEUCBasicCitizen*, EEComplexUnit*, EEUnit*, unsigned long, std::vector<EEUnit*>*) __asm__(EE_MOD_DECORATED("?FindNextResource@EEUCBasicCitizen@@QEAAPEAVEEUnit@@PEAVEEComplexUnit@@PEAV2@KPEAV?$vector@PEAVEEUnit@@V?$allocator@PEAVEEUnit@@@std@@@std@@@Z$next", "_ZN16EEUCBasicCitizen16FindNextResourceEP13EEComplexUnitP6EEUnitmPSt6vectorIS3_SaIS3_EE$next"));
+extern "C" EEUnit* (*sNext_citizen_next_resource)(EEUCBasicCitizen*, EEComplexUnit*, EEUnit*, unsigned long, std::vector<EEUnit*>*) __asm__(EE_MOD_DECORATED("?FindNextResource@EEUCBasicCitizen@@QEAAPEAVEEUnit@@PEAVEEComplexUnit@@PEAV2@KPEAV?$vector@PEAVEEUnit@@V?$allocator@PEAVEEUnit@@@std@@@std@@@Z$next", AGE_NEXT_citizen_next_resource));
 
 // serves his hook_citizen_next_resource
 EEUnit* EEUCBasicCitizen::FindNextResource(EEComplexUnit* inUnit, EEUnit* inResource, unsigned long inKind, std::vector<EEUnit*>* ioUnits)
@@ -565,7 +565,7 @@ void EECPResourceManager::TransportIdle(EEComplexUnit* inUnit)
 extern "C" { typedef void (*wall_ghosts_hook)(ee_tile_vec *, void *, uint32_t, ee_player *, float); }
 static wall_ghosts_hook sHook_wall_ghosts;
 extern "C" int patch_wall_ghosts(wall_ghosts_hook h) { sHook_wall_ghosts = h; return 1; }
-extern "C" void (*sNext_wall_ghosts)(std::vector<EETileCoordinate>&, std::vector<long>&, long, EEPlayer*, float) __asm__(EE_MOD_DECORATED("?EEBuildWallGhosts@@YAXAEAV?$vector@V?$U2DPoint@J@@V?$allocator@V?$U2DPoint@J@@@std@@@std@@AEAV?$vector@JV?$allocator@J@std@@@2@JPEAVEEPlayer@@M@Z$next", "_Z17EEBuildWallGhostsRSt6vectorI8U2DPointIlESaIS1_EERS_IlSaIlEElP8EEPlayerf$next"));
+extern "C" void (*sNext_wall_ghosts)(std::vector<EETileCoordinate>&, std::vector<long>&, long, EEPlayer*, float) __asm__(EE_MOD_DECORATED("?EEBuildWallGhosts@@YAXAEAV?$vector@V?$U2DPoint@J@@V?$allocator@V?$U2DPoint@J@@@std@@@std@@AEAV?$vector@JV?$allocator@J@std@@@2@JPEAVEEPlayer@@M@Z$next", AGE_NEXT_wall_ghosts));
 void EEBuildWallGhosts(std::vector<EETileCoordinate>& inTiles, std::vector<long>& inCorners, long inTechnology, EEPlayer* inPlayer, float inRotation)
 {
     if (sHook_wall_ghosts == NULL) {
@@ -581,7 +581,7 @@ extern "C" void wall_ghosts(ee_tile_vec *tiles, void *codes, uint32_t tech, ee_p
 extern "C" { typedef void (*wall_joints_hook)(ee_unit_vec *, void *, ee_player *, ee_map *); }
 static wall_joints_hook sHook_wall_joints;
 extern "C" int patch_wall_joints(wall_joints_hook h, int *of) { sHook_wall_joints = h; if (of != NULL) *of += 2; return 2; }
-extern "C" void (*sNext_wall_joints)(std::vector<EEComplexUnit*>&, std::vector<EETileCoordinate>&, EEPlayer*, EEMap*) __asm__(EE_MOD_DECORATED("?EEMakeWallJunctions@@YAXAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@AEAV?$vector@V?$U2DPoint@J@@V?$allocator@V?$U2DPoint@J@@@std@@@2@PEAVEEPlayer@@PEAVEEMap@@@Z$next", "_Z19EEMakeWallJunctionsRSt6vectorIP13EEComplexUnitSaIS1_EERS_I8U2DPointIlESaIS6_EEP8EEPlayerP5EEMap$next"));
+extern "C" void (*sNext_wall_joints)(std::vector<EEComplexUnit*>&, std::vector<EETileCoordinate>&, EEPlayer*, EEMap*) __asm__(EE_MOD_DECORATED("?EEMakeWallJunctions@@YAXAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@AEAV?$vector@V?$U2DPoint@J@@V?$allocator@V?$U2DPoint@J@@@std@@@2@PEAVEEPlayer@@PEAVEEMap@@@Z$next", AGE_NEXT_wall_joints));
 void EEMakeWallJunctions(std::vector<EEComplexUnit*>& inUnits, std::vector<EETileCoordinate>& inTiles, EEPlayer* inPlayer, EEMap* inMap)
 {
     if (sHook_wall_joints == NULL) {

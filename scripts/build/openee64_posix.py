@@ -5,13 +5,22 @@ own POSIX module step (its tools/xbuild.py posix_module, the one that builds Art
 --target ...`).
 The module goes to that folder's mods/openee64/, which openee64.sh then names "Age of AI" and lays out.
 linux-x86_64 builds on Windows (OpenEE64's sysroot: tools/fetch_posix.py); macOS needs a Mac (the SDK).
-usage: python -I -B scripts/build/openee64_posix.py <OpenEE64's tree> <target> [jobs]"""
+usage: python -I -B scripts/build/openee64_posix.py <OpenEE64's tree> <target> [jobs] [--check]
+--check runs only the macOS IR check, without building or deploying a module."""
+import argparse
 import pathlib
 import sys
 
-O = pathlib.Path(sys.argv[1]).resolve()
-TARGET = sys.argv[2]
-JOBS = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('engine', type=pathlib.Path)
+parser.add_argument('target')
+parser.add_argument('jobs', type=int, nargs='?', default=8)
+parser.add_argument('--check', action='store_true')
+args = parser.parse_args()
+O = args.engine.resolve()
+TARGET = args.target
+JOBS = args.jobs
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(O / "tools"))
 import ee  # noqa: E402  (OpenEE64's)
@@ -30,6 +39,17 @@ if not (out / "overridable.json").exists():
 third = O / "src" / "ThirdParty"
 inc = [xbuild.COMPAT, O / "include", third / "dmusic" / "include", third / "lua" / "src", third / "stb",
        *[O / "src" / d for d in ee.EEX_INCLUDE_DIRS]]
-module = native_mod.build(xbuild.posix_module(t, out, REPO / "openee64", inc, ["-O1"]), out, REPO / "openee64",
-                          None, JOBS, keep=False)
+folder = REPO / "openee64"
+plat = xbuild.posix_module(t, out, folder, inc, ["-O1"])
+if t.os == "macos":
+    import openee64_check
+    texts = openee64_check.compile_ir(plat, folder, JOBS)
+    if not openee64_check.check(texts, plat, folder):
+        sys.exit("Unresolved macOS bindings. No module built.")
+    del texts
+if args.check:
+    if t.os != "macos":
+        sys.exit("--check requires a macOS target")
+    sys.exit(0)
+module = native_mod.build(plat, out, folder, None, JOBS, keep=False)
 print("openee64_posix: %s" % module)

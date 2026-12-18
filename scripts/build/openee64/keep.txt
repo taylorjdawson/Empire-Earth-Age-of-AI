@@ -1,8 +1,10 @@
 # the API's functions that are plain C over its names: on OpenEE64 they keep their bodies (gen_openee64.py game_api.h)
+ai_selection_clear
 airport_piece_size
 build_is
 build_mgr_get_base
 build_mgr_has_base
+chat_send
 class_is_building
 class_is_ship
 class_is_structure
@@ -26,6 +28,7 @@ map_tile_of
 map_tile_table
 map_tile_table_of
 map_tile_texture
+morale_houses
 msg_as_begin
 msg_as_end
 msg_as_select
@@ -46,11 +49,17 @@ sm_class_epoch
 spawn_on_map
 terrain_named
 ui_check_box_label_yellow
+ui_clip_off
+ui_clip_set
 ui_control_contains
 ui_control_under_mouse
 ui_form_control_at
 ui_form_control_count
+ui_form_group_hide
 ui_form_grow
+ui_form_hide_top
+ui_form_put
+ui_form_put_in
 unit_alive
 unit_create
 unit_footprint

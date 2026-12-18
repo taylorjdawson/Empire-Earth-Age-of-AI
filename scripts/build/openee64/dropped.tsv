@@ -777,3 +777,18 @@ wall_place	use of undeclared identifier 'EEPieceVisibility'
 wall_preview	use of undeclared identifier 'EEPreviewWall'
 wheel_zoom_free	retail only: EEUIEWheelZoom's conditions read from retail globals; only the mod's own renderer's wheel and the zoom hooks ask it, and neither is installed on OpenEE64
 won_net_available_game_form_manager_init	no matching function for call to 'as'
+# No zero bodies. Refuse unused retail-only interfaces at compile time and block used ones at the binding check.
+spec_export	refused: probes Win32 DLL exports on retail
+player_stock_at	refused: int* cannot address long[7] on LP64. Read resources with player_get_stock.
+heal_goal_get_dest_z	refused: inherited EEUnitGoal.dest_z has no member mapping
+heal_goal_set_dest_z	refused: inherited EEUnitGoal.dest_z has no member mapping
+heal_goal_dest_z_at	refused: inherited EEUnitGoal.dest_z has no member mapping
+ui_dialog_init	refused: retail constructor needs a native EEUIFError adapter
+dialog_back_init	refused: retail float* is incompatible with the GEColor reference
+stock_add_gathered	unbound: retail return addresses cannot identify native gather events
+ui_control_vtable_copy	unbound: copying retail vtable slots is not portable
+ui_form_place	unbound: the retail layout is not a native UILayout
+edit_box_center_text	unbound: edit text position and font height adapters are missing
+ui_form_set_design_size	unbound: the native width and height setters are missing
+ui_form_show	unbound: ui_push has no native body
+ui_label_measure	unbound: string assignment and text extents have no native bodies

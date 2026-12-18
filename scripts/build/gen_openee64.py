@@ -21,9 +21,8 @@ names a reader or the compiler found wrong (made by hand instead, or not at all)
 openee64/api/*.cpp defines by hand is not made here.
 
   python scripts/build/gen_openee64.py      (OPENEE64: OpenEE64's source tree, else local/openee64_dir.txt;
-                                             OPENEE64_BUILD: its build folder, default build/clang-ee)"""
+                                             OPENEE64_TARGET: POSIX target, else Windows via OPENEE64_BUILD)"""
 import collections
-import json
 import os
 import pathlib
 import re
@@ -35,6 +34,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import spec_read   # noqa: E402
 import gen_api     # noqa: E402
+import openee64_bindings  # noqa: E402
 
 
 def openee64_root():
@@ -48,7 +48,7 @@ def openee64_root():
 
 ROOT = openee64_root()
 BUILD = ROOT / os.environ.get("OPENEE64_BUILD", "build/clang-ee")
-LINUX = ROOT / "build" / "xbuild" / "linux-x86_64" / "game" / "overridable.json"
+TARGET = os.environ.get("OPENEE64_TARGET", "")
 sys.path.insert(0, str(ROOT / "tools"))
 TABLES = HERE / "openee64"
 MOD = REPO / "openee64"
@@ -290,13 +290,8 @@ class Layer:
         """for a function of OpenEE64 opened for override that one installer of his stands on with the same
         parameters: his installer keeps his hook, the override calls it, and "the original" his hook calls is the
         function underneath (F$next). The rest are written by hand (openee64/api/) or left out."""
-        import undname
         g = self.gen
-        marked = collections.defaultdict(list)
-        for x in json.loads((BUILD / "exe" / "lib" / "overridable.json").read_text()):
-            m = re.search(r"((?:[\w~<>]+::)*(?:operator\S+|[\w~]+))\(", undname.undname(x["name"]))
-            if m:
-                marked[m.group(1)].append(x["name"])
+        self.bindings = openee64_bindings.load(TARGET, BUILD)
         sites = {}   # his installer -> [(his class, his member)]
         for f in sorted(self.files):
             for t in self.files[f]:
@@ -312,7 +307,7 @@ class Layer:
                 if q.group(1) not in sites and q.group(2) in self.direct:
                     sites[q.group(1)] = [self.direct[q.group(2)]]
         for installer, ours, line, *_ in tsv("marks.tsv"):
-            if installer in self.hand or ours in self.hand_ours or len(sites.get(installer, [])) != 1 or len(marked.get(ours, [])) != 1:
+            if installer in self.hand or ours in self.hand_ours or len(sites.get(installer, [])) != 1:
                 continue
             t, m = sites[installer][0]
             d = re.match(r"^(.*?)\b((?:\w+::)*[\w~]+)\s*\((.*)\)\s*(const)?\s*$", line.split("//")[0].strip())
@@ -354,12 +349,14 @@ class Layer:
             call_hook = "sHook_%s(%s)" % (x, up)
             org_args = ", ".join((["layer::obj<%s>(o)" % cls] if cls else []) + ["layer::arg(%s)" % n for _, n in m.params])
             org_sig = ", ".join((["%s *o" % his] if his else []) + [gen_api.decl(g.ctype(c, m.where), n) for c, n in m.params]) or "void"
+            signature = "%s(%s)%s" % (ours, ", ".join(ptypes), " const" if const else "")
+            label = self.bindings.next_label(signature)
             lines = [
                 "// %s: his %s" % (ours, installer),
                 'extern "C" { typedef %s (*%s_hook)(%s); }' % (hret, x, ", ".join(hpar) or "void"),
                 "static %s_hook sHook_%s;" % (x, x),
                 'extern "C" int %s(%s_hook h) { sHook_%s = h; return 1; }' % (installer, x, x),
-                'extern "C" %s (*%s)(%s) __asm__("%s$next");' % (ret, nxt, ", ".join(([this_t] if cls else []) + ptypes), marked[ours][0]),
+                'extern "C" %s (*%s)(%s) __asm__(%s);' % (ret, nxt, ", ".join(([this_t] if cls else []) + ptypes), label),
                 "%s %s(%s) %s{ %s }" % (ret, ours, ", ".join("%s %s" % tn for tn in zip(ptypes, pnames)), const + " " if const else "",
                                         ("if (sHook_%s == NULL) { %s(%s); return; } %s;" % (x, nxt, down, call_hook)) if ret == "void" else
                                         "if (sHook_%s == NULL) return %s(%s); return layer::as<%s>(%s);" % (x, nxt, down, ret, call_hook)),
@@ -387,7 +384,7 @@ class Layer:
         for n in sorted(set(protos) - defined):
             params = []
             for i, p in enumerate(x.strip() for x in protos[n].split(",") if x.strip() and x.strip() != "void"):
-                scalar = re.fullmatch(r"(?:unsigned\s+)?(?:int|long|char|short|uint\d+_t|int\d+_t)\s+(\w+)", p)
+                scalar = re.fullmatch(r"(?:unsigned\s+)?(?:int|long|char|short|unsigned|uint\d+_t|int\d+_t)\s+(\w+)", p)
                 params.append("%s p%d" % (p.rsplit(None, 1)[0], i) if scalar else "void *p%d" % i)
             unused = " ".join("(void)p%d;" % i for i in range(len(params)))
             out.append('extern "C" int %s(%s) { %s%sreturn 0; }' % (n, ", ".join(params) or "void", unused, " " if unused else ""))
@@ -411,9 +408,12 @@ class Layer:
 
     def write(self):
         OUT.mkdir(parents=True, exist_ok=True)
-        for old in OUT.glob("*.cpp"):
-            old.unlink()
         written = {"types.h": types_h(self.gen, self.files)}
+        if TARGET:
+            labels = [HEAD + "hand override labels for " + TARGET]
+            for tag, signature in tsv("next.tsv"):
+                labels.append('#define AGE_NEXT_%s "%s$next"' % (tag, self.bindings.select(signature)))
+            written["next.h"] = "\n".join(labels) + "\n"
         defined = set(self.hand)
         apart = [tuple('#include "%s"' % h for h in p[:2]) for p in tsv("apart.tsv")]
         for area, items in sorted(self.items.items()):
@@ -438,7 +438,7 @@ class Layer:
                 mine = [it for it in items if it[3] in members]
                 body = [t if plain else 'extern "C" ' + t for _, t, plain, _ in mine]
                 defined |= {n for n, _, _, _ in mine}
-                written[area + ("_%d" % (k + 1) if k else "") + ".cpp"] = both_decorations("\n".join(head + body) + "\n")
+                written[area + ("_%d" % (k + 1) if k else "") + ".cpp"] = "\n".join(head + body) + "\n"
         stubs = self.left_out(defined)
         written["left_out.cpp"] = "\n".join([HEAD + "the installers no unit serves (docs/openee64.md \"Left out\"):",
                                              "// each installs nothing and returns 0.", '#include "api/layer.h"', "", *stubs]) + "\n"
@@ -458,8 +458,19 @@ class Layer:
             if plain_c(n):
                 print("gen_openee64.py: %s is plain C of his and defined by the layer too: keep.txt's, unless the "
                       "layer's is meant (openee64/api/)" % n)
+        # These calls require real native adapters. Keep their declarations so IR can identify
+        # the callers, but never give them a zero body or allow a successful module link.
+        unbound = {p[0] for p in tsv("dropped.tsv") if len(p) > 1 and p[1].startswith("unbound:")}
+        for n in sorted(unbound.intersection(missing)):
+            print("gen_openee64.py: unresolved native adapter: " + n, file=sys.stderr)
+            missing.remove(n)
         written["missing.h"] = missing_h(missing)
         self.missing = len(missing)
+        for old in OUT.glob("*.cpp"):
+            if old.name not in written:
+                old.unlink()
+        if not TARGET:
+            (OUT / "next.h").unlink(missing_ok=True)
         for name, text in written.items():
             (OUT / name).write_text(text, encoding="utf-8", newline="\n")
         return len(stubs)
@@ -498,7 +509,7 @@ def includers():
 
 
 def types_h(g, files):
-    types = sorted({c for t in g.types.values() if not t.enum and not t.static and t.name not in g.env
+    types = sorted({c for ts in files.values() for t in ts if not t.enum and not t.static and t.name not in g.env
                     for c in [g.c_type_of(t)] if c != "void"})
     lines = [HEAD + "the spec's C types and enums, as his C code names them (dll/game/api/types.h, gen/enums.c).",
              "#ifndef AGEOFAI_OPENEE64_TYPES_H", "#define AGEOFAI_OPENEE64_TYPES_H",
@@ -507,40 +518,6 @@ def types_h(g, files):
     lines += ["typedef struct %s %s;" % (c, c) for c in types]
     lines += [x for x in gen_api.gen_enums(files) if not x.startswith("//")]
     return "\n".join(lines + ["#endif", ""])
-
-
-def both_decorations(text):
-    """every decorated name in an assembler label gets its Itanium form beside Microsoft's (EE_MOD_DECORATED), from
-    the Linux build's list of overridable functions: the overload of that qualified name whose parameters name the
-    same classes in the same order. Without that list (no Linux build yet) the label stays Microsoft's."""
-    if not LINUX.exists():
-        return text
-    import override_texts
-    marked = both_decorations.marked = getattr(both_decorations, "marked", None) or json.loads(LINUX.read_text())
-
-    def itanium(name):
-        override_texts.use_itanium(False)
-        qualified = override_texts.demangled(name)
-        override_texts.use_itanium(True)
-        # (the classes behind a pointer or a reference: a member's access and convention letters are not a class)
-        classes = re.findall(r"(?<=[PAQ]E[AB])[VU]([A-Za-z_]\w*)@@", name.split("@@", 1)[1]) if "@@" in name else []
-        found = [e["name"] for e in marked if override_texts.demangled(e["name"]) == qualified]
-        if len(found) > 1:
-            def names_them(n):
-                full = override_texts.itanium_demangled(n) or ""
-                params = re.findall(r"[A-Za-z_]\w*", full[full.find("("):]) if "(" in full else []
-                return [q for q in params if q in classes] == classes
-            found = [n for n in found if names_them(n)]
-        override_texts.use_itanium(False)
-        return found[0] if len(found) == 1 else None
-
-    def one(m):
-        other = itanium(m.group(1))
-        if other is None:
-            print("gen_openee64.py: no Linux name for %s" % m.group(1))
-            return m.group(0)
-        return '__asm__(EE_MOD_DECORATED("%s%s", "%s%s"))' % (m.group(1), m.group(2), other, m.group(2))
-    return re.sub(r'__asm__\("(\?[^"]+?)(\$next|\$base)"\)', one, text)
 
 
 # --- game_api.h: dll/game/api/api.c with the bodies taken away
@@ -720,6 +697,12 @@ def game_api_h():
     for f in sorted((MOD / "api").glob("*.cpp")):
         shared |= set(m.group(1) for m in re.finditer(r'extern "C"\s*\{\s*[^;={}]*?\b(\w+)\s*=', f.read_text(encoding="utf-8")))
     body = strip_bodies(retail.group(1) if retail else api, keep, shared, set())
+    # GetContinentAt returns a pointer. The retail spec models its 32-bit register as int.
+    # Bind both sides of the callback to the same native return type, or stop on spec drift.
+    for decl in ("typedef int (__thiscall *continent_mgr_shore_to_unload_fn)", "int continent_mgr_shore_to_unload("):
+        if body.count(decl) != 1:
+            sys.exit("gen_openee64.py: review the native continent return type: " + decl)
+        body = body.replace(decl, decl.replace("int ", "void *", 1))
     return (HEAD + "dll/game/api/api.c for OpenEE64, the bodies taken away but\n"
             "// keep.txt's: the C++ side (openee64/api/) defines the rest.\n"
             "// keep.txt's bodies are plain definitions, one copy in the module's one C unit: the C++ side calls some\n"

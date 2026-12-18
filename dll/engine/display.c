@@ -2315,7 +2315,9 @@ internal void cmd_mapshot(const char *args, char *out) {
 //   vclick <x> <y> [right|mid]   move there and click
 //   shot <name> [window]         next presented frame -> ageofai_dumps/<name>.bmp (window: as the window gets it -
 //                                scaled, [display] scaling = crt; the Direct3D present only)
+#ifdef _WIN32
 internal int rd_lean_end(void);   // render.c A TEST'S LEAN PICTURE
+#endif
 internal void cmd_headless(const char *verb, const char *args, char *out) {
     if (!strcmp(verb, "mapshot")) { cmd_mapshot(args, out); return; }
     if (!strcmp(verb, "shot")) {
@@ -2328,10 +2330,12 @@ internal void cmd_headless(const char *verb, const char *args, char *out) {
             REPLY("error: the picture's path is too long\n");   // (a deep game folder)
             return;
         }
+#ifdef _WIN32
         if (rd_lean_end()) {   // a test's first picture: the effects' first frames drawn before it (render.c A TEST'S LEAN PICTURE)
             LONG f0 = g_present_frames;
             for (int i = 0; i < 1000 && g_present_frames - f0 < 8; i++) Sleep(10);
         }
+#endif
         LONG before = g_shot_done;
         g_shot_req = strstr(args, " window") ? 2 : 1;   // window: what the window gets (present_d3d.c), not the game's picture
         for (int i = 0; i < 300 && g_shot_done == before; i++) os_sleep(10);

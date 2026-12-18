@@ -352,6 +352,24 @@ extern "C" int end_epoch(void)
     return layer::as<int>(gWorld.mGameOptions.mEpochEnd);
 }
 
+// morale_houses needs the requested variant even before the world has adopted a new map's options.
+extern "C" ee_game_variant *game_variant_by(int i)
+{
+    if (i < 0 || static_cast<size_t>(i) >= gGameVariants.size())
+        return NULL;
+    return layer::as<ee_game_variant *>(gGameVariants[i]);
+}
+
+extern "C" int game_variant_index(void)
+{
+    return layer::as<int>(gWorld.mGameOptions.mVariant);
+}
+
+extern "C" int game_variant_get_morale_houses(const ee_game_variant *variant)
+{
+    return layer::as<int>(layer::obj<EEGameVariant>(variant)->mMoraleBonus);
+}
+
 extern "C" int epoch_lists(void)
 {
     return layer::as<int>(gEpochCount);

@@ -161,7 +161,7 @@ static formation_slots_hook sHook_formation_slots;
 // EEActiveGroup::LayOutFormation): his slots without his slot goals send units to spots planned for other units,
 // and his install (groupmove.c) switches the whole feature off cleanly when this one does not take.
 extern "C" int patch_formation_slots(formation_slots_hook h) { (void)h; return 0; }
-extern "C" void (*sNext_formation_slots)(EEFormation*, EEGroup*, std::vector<EEFormationSlot>&) __asm__(EE_MOD_DECORATED("?Arrange@EEFormation@@UEAAXPEAVEEGroup@@AEAV?$vector@UEEFormationSlot@@V?$allocator@UEEFormationSlot@@@std@@@std@@@Z$next", "_ZN11EEFormation7ArrangeEP7EEGroupRSt6vectorI15EEFormationSlotSaIS3_EE$next"));
+extern "C" void (*sNext_formation_slots)(EEFormation*, EEGroup*, std::vector<EEFormationSlot>&) __asm__(EE_MOD_DECORATED("?Arrange@EEFormation@@UEAAXPEAVEEGroup@@AEAV?$vector@UEEFormationSlot@@V?$allocator@UEEFormationSlot@@@std@@@std@@@Z$next", AGE_NEXT_formation_slots));
 void EEFormation::Arrange(EEGroup* inGroup, std::vector<EEFormationSlot>& outSlots)
 {
     if (sHook_formation_slots == NULL) { sNext_formation_slots(this, inGroup, outSlots); return; }

@@ -163,7 +163,7 @@ extern "C" { typedef int (*random_map_create_hook)(ee_setup *, void *, int, void
 static random_map_create_hook sHook_random_map_create;
 // his installer counts the game's two calls of the function (the game start's and the scenario editor's): the one override stands for both
 extern "C" int patch_random_map_create(random_map_create_hook h, int *of) { sHook_random_map_create = h; if (of != NULL) *of += 2; return 2; }
-extern "C" long (*sNext_random_map_create)(EEGameOptions*, std::vector<EEPlayer*>&, unsigned long, const UWideString&, unsigned long, EEMap*, GE3DPoint&) __asm__(EE_MOD_DECORATED("?CreateRandomMap@EERandomMap@@SAJPEAVEEGameOptions@@AEAV?$vector@PEAVEEPlayer@@V?$allocator@PEAVEEPlayer@@@std@@@std@@KAEBVUWideString@@KPEAVEEMap@@AEAVGE3DPoint@@@Z$next", "_ZN11EERandomMap15CreateRandomMapEP13EEGameOptionsRSt6vectorIP8EEPlayerSaIS4_EEmRK11UWideStringmP5EEMapR9GE3DPoint$next"));
+extern "C" long (*sNext_random_map_create)(EEGameOptions*, std::vector<EEPlayer*>&, unsigned long, const UWideString&, unsigned long, EEMap*, GE3DPoint&) __asm__(EE_MOD_DECORATED("?CreateRandomMap@EERandomMap@@SAJPEAVEEGameOptions@@AEAV?$vector@PEAVEEPlayer@@V?$allocator@PEAVEEPlayer@@@std@@@std@@KAEBVUWideString@@KPEAVEEMap@@AEAVGE3DPoint@@@Z$next", AGE_NEXT_random_map_create));
 static_assert(sizeof(GE3DPoint) == 3 * sizeof(float), "his start is three floats: x, y, the ground's height");
 long EERandomMap::CreateRandomMap(EEGameOptions* inOptions, std::vector<EEPlayer*>& inPlayers, unsigned long inPlayer, const UWideString& inGenerator, unsigned long inSeed, EEMap* inMap, GE3DPoint& outLocation)
 {

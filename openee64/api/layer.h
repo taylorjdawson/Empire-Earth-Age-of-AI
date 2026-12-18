@@ -216,5 +216,8 @@ template <class T, class S> inline T give(S& inValue)
 
 extern "C" {
 #include "api/gen/types.h"
+#ifndef _WIN32
+#include "api/gen/next.h"
+#endif
 }
 #endif

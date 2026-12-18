@@ -111,7 +111,9 @@ internal void cmd_script(char *out, const char *args);   // scripts.c: script dr
 internal volatile int g_turbo;           // autotest turbo: the simulation loop skips its timer wait
 internal void cmd_scrolltest(char *out, const char *args);
 internal void cmd_camtrace(char *out, const char *args);
+#ifdef _WIN32
 internal int rd_lean_end(void);   // engine/render.c A TEST'S LEAN PICTURE
+#endif
 internal void cmd_arrows(char *out, const char *args);
 internal float camera_zoom_max(void), camera_zoom_now(void);
 internal void camera_zoom_pipe(float z);
@@ -508,8 +510,10 @@ internal void execute(const char *cmd, char *out) {
     int bad_n, ta = type_args(verb, args, targs, sizeof targs, &bad, &bad_n);
     if (ta < 0) { REPLY("error: %s: '%.*s' is no type (the identifiers: docs/units.md)\n", verb, bad_n, bad); return; }
     if (ta > 0) args = targs;
+#ifdef _WIN32
     // the renderer asked about or for pictures: a test's lean picture ends (engine/render.c A TEST'S LEAN PICTURE)
     if (!strcmp(verb, "shadows") || !strcmp(verb, "water") || !strcmp(verb, "picture") || !strcmp(verb, "record") || !strcmp(verb, "camtrace")) rd_lean_end();
+#endif
     if (!strcmp(verb, "ping")) REPLY("pong\n");
     else if (!strcmp(verb, "status")) cmd_status(out);
     else if (!strcmp(verb, "camera")) cmd_camera(out, args);
