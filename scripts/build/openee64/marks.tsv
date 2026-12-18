@@ -55,6 +55,7 @@ patch_ship_speed_step	EEPhysicsModel::Accelerate	double EEPhysicsModel::Accelera
 patch_land_turn_towards	EEPhysicsModel::TurnToward	void EEPhysicsModel::TurnToward(EEComplexUnit* inUnit, const GE3DPoint& inFrom, const GE3DPoint& inTo, float* outA, float* outB, float* outC, bool inUseFacingOffset)	src/Empire Earth/Physics Thread/EEPhysicsModel.cpp
 patch_ship_turn_towards	EEPhysicsModel::TurnToward	void EEPhysicsModel::TurnToward(EEComplexUnit* inUnit, const GE3DPoint& inFrom, const GE3DPoint& inTo, float* outA, float* outB, float* outC, bool inUseFacingOffset)	src/Empire Earth/Physics Thread/EEPhysicsModel.cpp
 patch_ship_speed_decide	EEPhysicsModel::SpeedMode	long EEPhysicsModel::SpeedMode(EEComplexUnit* inUnit, float inDistance, float inTurn)	src/Empire Earth/Physics Thread/EEPhysicsModel.cpp
+patch_gathered_resource	EEPlayer::AddGatheredResource	void EEPlayer::AddGatheredResource(long inIndex, long inAmount)	src/Empire Earth/Player/EEPlayer.cpp
 patch_view_sight_copy	EEPlayer::RefreshTerrainVisibility	void EEPlayer::RefreshTerrainVisibility()	src/Empire Earth/Player/EEPlayer.cpp
 patch_random_map_create	EERandomMap::CreateRandomMap	long EERandomMap::CreateRandomMap(EEGameOptions* inOptions, std::vector<EEPlayer*>& inPlayers, unsigned long inPlayer,	src/Empire Earth/Random Map/EERandomMap.cpp
 patch_diplomacy_open	EEUIEDSOpen::ProcessEvent	long EEUIEDSOpen::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEDiplomacyEvents.cpp

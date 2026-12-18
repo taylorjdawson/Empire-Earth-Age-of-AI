@@ -30,6 +30,8 @@
 // but the plain C over the API's names (scripts/build/openee64/keep.txt), which keeps its body.
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
+// Only the native engine labels gathered credits before ordinary stock accounting.
+int patch_gathered_resource(int (*share)(ee_player *, int, int));
 #else
 #include "game/api/types.h"        // the game's objects typed: ee_player *, ee_unit * ...
 #include "game/api/builds.h"       // the exe builds the mod knows: the spec's builds (ee, aoc)

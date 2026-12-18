@@ -1,4 +1,5 @@
-# Hand overrides with target-specific standard-library types. Match full parameter lists before using a marked name.
+# Hand overrides requiring a specific target signature. Match the full parameter list before using a marked name.
+gathered_resource	EEPlayer::AddGatheredResource(long, long)
 wall_ghosts	EEBuildWallGhosts(std::vector<U2DPoint<long>, std::allocator<U2DPoint<long>>>&, std::vector<long, std::allocator<long>>&, long, EEPlayer*, float)
 place	EECPBuildManager::StartBuilding(std::pair<unsigned long, U2DPoint<long>>)
 hunt	EECPResourceManager::FindMines(unsigned long, bool, std::vector<EEComplexUnit*, std::allocator<EEComplexUnit*>>&)

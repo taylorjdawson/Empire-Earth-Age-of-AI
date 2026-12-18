@@ -1,4 +1,4 @@
-"""Run with python -IB tests/test_openee64.py. Set OPENEE64 and OPENEE64_TARGET for engine tests."""
+"""Run with python -IB tests/test_openee64.py. See docs/handoffs/a2-treaty-income.md for the arm64 control."""
 from contextlib import redirect_stdout
 from hashlib import sha256
 import io
@@ -90,18 +90,30 @@ class Arm64Control(unittest.TestCase):
     def test_real_generation(self):
         # Only use the inventory's read-only IR comparison. Its diagnostic generator and
         # compile retries would mask regressions in the production generator.
+        import ee
         import gen_openee64 as gen
         import xbuild
         import override_texts
-        sys.path.insert(0, str(gen.ROOT / 'docs/age-of-ai'))
+        reader = Path(os.environ['A2_READER']).resolve()
+        sys.path.insert(0, str(reader / 'docs/age-of-ai'))
         import inventory
-        control = json.loads((gen.ROOT / 'build/a2-inventory.json').read_text())
-        self.assertEqual(control['ai'], '00166b3715e0dd40fb9b91caa3e5bdd9b4685e69')
-        self.assertEqual(control['engine'], '9a60716f21e50d35fa4853d861a6694c535b6311')
+        sys.path.remove(str(reader / 'tools'))
+        self.assertEqual(inventory.ROOT, reader)
+        self.assertEqual(ee.ROOT, gen.ROOT)
+        self.assertEqual(subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=reader, text=True).strip(),
+                         '70ff4c986d87cafe8e4a491fb31d0f7fca6e89f9')
+        control = json.loads(Path(os.environ['A2_CONTROL']).read_text())
+        self.assertEqual(control['ai'], 'ca262ebb8298e121622ead26906a79ef2c777b84')
+        self.assertEqual(control['engine'], 'f2d4f692618623cd7fe6969ea10104463d30d8cb')
         t = xbuild.Target(gen.TARGET)
         out = t.out / 'game'
-        self.assertEqual(inventory.probe_hash(out), (out / 'a2-probe.sha256').read_text())
-        self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(), control['marks_sha256'])
+        symbol = '_ZN8EEPlayer19AddGatheredResourceEll'
+        marks = json.loads((out / 'overridable.json').read_text())
+        self.assertEqual([e for e in marks if e['name'] != symbol], control['marks'])
+        self.assertEqual([e for e in marks if e['name'] == symbol], [
+            {'name': symbol, 'kind': 'simulation', 'signature': 'void (ptr, i64, i64)',
+             'unit': 'Empire Earth/Player/EEPlayer.cpp'}])
+        self.assertEqual(inventory.probe_hash(out), (out / 'gather-credit.sha256').read_text())
 
         def generate():
             env = dict(os.environ, OPENEE64_BUILD='unused-windows-build')
@@ -110,21 +122,26 @@ class Arm64Control(unittest.TestCase):
             return {f.name: sha256(f.read_bytes()).hexdigest() for f in gen.OUT.iterdir() if f.is_file()}
 
         self.assertEqual(generate(), generate())
-        import ee
         ee.set_game('ee')
         override_texts.use_itanium()
         third = gen.ROOT / 'src/ThirdParty'
         inc = [xbuild.COMPAT, gen.ROOT / 'include', third / 'dmusic/include', third / 'lua/src', third / 'stb']
         plat = xbuild.posix_module(t, out, gen.MOD, inc, ['-O1'])
+        self.assertEqual(set(plat.exported), set(control['exports']) | {symbol, symbol + '$base', symbol + '$slot'})
+        self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(),
+                         'b83ae01c45b67e4cd1994e67cf86f6db2e1637680eafe6336ab657c813e749b8')
         symbols = ''.join('_' + n + '\n' for n in sorted(plat.exported))
-        self.assertEqual(sha256(symbols.encode()).hexdigest(), control['exports_sha256'])
-        texts = check.compile_ir(plat, gen.MOD, 4)
+        self.assertEqual(sha256(symbols.encode()).hexdigest(),
+                         '6fc96d5f8a611301bfa0499c7efaaf67a968ee3b4dc8ade2b5d119bc0610b1ed')
+        texts = check.compile_ir(plat, gen.MOD, 2)
         self.assertEqual(len(texts), 55)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         self.assertFalse(gaps['c_abi'] or gaps['missing_next'] or gaps['external_cpp'] or gaps['external_c'])
-        self.assertEqual(set(gaps['bad_next']), {'_ZN13EEGameOptions16GetMapDimensionsERlS0_',
-                                                '_ZN21EECivilizationManager12ApplyUpgradeEtl'})
+        self.assertFalse(gaps['bad_next'] or gaps['unmarked'] or gaps['ambiguous_marks'] or gaps['missing_exports'])
+        gathered = result['targets']['EEPlayer::AddGatheredResource']
+        self.assertEqual(gathered['definitions'], {symbol: ('void (ptr, i64, i64)', 'api/player.cpp')})
+        self.assertEqual(gathered['next'], {symbol: 'api/player.cpp'})
         self.assertEqual(gaps['no_override'], control['problems']['no_override'])
         for name, old in control['targets'].items():
             expected = {n: tuple(pair) for n, pair in old['definitions'].items()}
@@ -134,10 +151,21 @@ class Arm64Control(unittest.TestCase):
             key = kind + '_calls'
             self.assertLessEqual(gaps[key].keys(), control['problems'][key].keys())
         pending = {n for n, reason, *_ in gen.tsv('dropped.tsv') if reason.startswith('unbound:')}
-        self.assertEqual(set(result['other_externals']) - set(control['other_externals']), pending)
-        self.assertEqual(len(pending), 7)
-        self.assertIn('stock_add_gathered', pending)
-        self.assertIn('ai/treaty.c:share_taken', result['direct_calls']['stock_add_gathered'])
+        self.assertEqual(set(result['other_externals']), set(control['other_externals']) - {'stock_add_gathered'})
+        self.assertEqual(pending, set(control['problems']['unbound']) - {'stock_add_gathered'})
+        self.assertEqual(len(pending), 6)
+        self.assertLessEqual(pending, set(result['other_externals']))
+        self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys()
+                         - {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add'})
+        self.assertEqual(gaps['left_out_calls'].keys(), control['problems']['left_out_calls'].keys()
+                         - {'patch_human_stock_add'})
+        calls = result['direct_calls']
+        self.assertEqual(calls['patch_gathered_resource'], ['ai/econ.c:econ_install'])
+        self.assertNotIn('stock_add_gathered', calls)
+        self.assertNotIn('share_taken', check.inspect_ir(texts, plat)[3])  # indirect, only at the gather entry
+        for name in ('player_get_tribute_fee', 'player_stock_add'):
+            self.assertIn('ai/treaty.c:share_taken', calls[name])
+            self.assertNotIn(name, result['stubs']['missing'])
         self.assertIn('ai/founding.c:found_own_ok', result['direct_calls']['player_get_stock'])
         with redirect_stdout(io.StringIO()):
             self.assertFalse(check.check(texts, plat, gen.MOD))

@@ -924,14 +924,19 @@ internal void navy_pick_done(ee_player *pl, unsigned idx, int pick, int asked, c
 #define FARM_EPOCH 2   // farms and granaries come with epoch 2, the Copper Age
 internal int current_epoch(ee_player *pl);
 internal int epoch_cost(ee_player *pl, int e, int r);
-internal int share_taken(ee_player *pl, int res, int amount, const void *ret);   // treaty.c INCOME SHARES
+internal int share_taken(ee_player *pl, int res, int amount);   // treaty.c INCOME SHARES
+#ifndef EE_MOD_NATIVE
 // a human's stock add (EEPlayer's own; the computer players': hook_add_resource): what it gathered less its income
 // shares
 internal void __thiscall hook_stock_add(ee_player *pl, int res, int amount) {
-    ee_player_stock_add(pl, res, share_taken(pl, res, amount, __builtin_return_address(0)));
+    if (stock_add_gathered(__builtin_return_address(0))) amount = share_taken(pl, res, amount);
+    ee_player_stock_add(pl, res, amount);
 }
+#endif
 internal void __thiscall hook_add_resource(ee_player *pl, int type, int amount) {
-    amount = share_taken(pl, type, amount, __builtin_return_address(0));   // what it gathered less its income shares
+#ifndef EE_MOD_NATIVE
+    if (stock_add_gathered(__builtin_return_address(0))) amount = share_taken(pl, type, amount);
+#endif
     player_add_resource(pl, type, amount);
     unsigned idx = (unsigned)player_get_index(pl) & 15;
     mt_income(pl, type, amount);   // metal.c (every player)
@@ -2985,8 +2990,13 @@ internal void econ_install(const char *autotest_ini) {
     }
     g_pay_hooked = patch_cp_pay(hook_pay);
     int ok = patch_cp_add_resource(hook_add_resource), of = 1;
+#ifdef EE_MOD_NATIVE
+    int gathered_ok = patch_gathered_resource(share_taken);
+    if (g_log) fprintf(g_log, "# income shares: gathered credits %d, computer bookkeeping %d\n", gathered_ok, ok);
+#else
     int human_ok = patch_human_stock_add(hook_stock_add);
     if (g_log) fprintf(g_log, "# income shares: the stock add hooked - computer players %d, humans %d\n", ok, human_ok);
+#endif
     patch_place(hook_place_game);
     int up_ok = patch_epoch_upgrades(hook_epoch_upgrades, hook_epoch_upgrades_aoc);
     if (g_log) fprintf(g_log, "# paid upgrades: %d (hook %d)\n", g_paid_upgrades, up_ok);

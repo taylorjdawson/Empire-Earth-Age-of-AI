@@ -1,6 +1,7 @@
 // Age of AI on OpenEE64: the names of his game/api/player.c (and gen/player.c) that are written by hand - those
 // scripts/build/gen_openee64.py cannot make from the spec and a table (docs/openee64.md).
 #include <windows.h>
+#include <limits.h>
 #include <vector>
 #include <algorithm>
 #include "lle/LowLevelEngine.h"
@@ -21,6 +22,7 @@
 #include "ee/RTSWorld.h"
 #include "ee/EEWorld.h"
 #include "ee/EEPlayer.h"
+#include "ee/EEResourceType.h"
 #include "ee/EEUnit.h"
 #include "ee/EEMap.h"
 #include "ee/EEMiniMap.h"
@@ -306,6 +308,36 @@ extern "C" int is_airport_type(int type)
     return type == kUnitTypeAirport;
 }
 
+// over: EEPlayer::AddGatheredResource
+// The host credits a load or mining yield through this entry before virtual AddResource.
+// A share is a transfer and uses AddResource directly, even when its recipient has a treaty.
+extern "C" { typedef int (*gathered_resource_hook)(ee_player *, int, int); }
+static gathered_resource_hook sShareTaken;
+extern "C" int patch_gathered_resource(gathered_resource_hook share)
+{
+    sShareTaken = share;
+    return share != NULL;
+}
+
+extern "C" void (*sNext_gathered_resource)(EEPlayer*, long, long) __asm__(EE_MOD_DECORATED("?AddGatheredResource@EEPlayer@@QEAAXJJ@Z$next", AGE_NEXT_gathered_resource));
+
+void EEPlayer::AddGatheredResource(long inIndex, long inAmount)
+{
+    if (sShareTaken != NULL && inIndex >= kResourceFood && inIndex <= kResourceIron && inAmount > 0 && inAmount <= INT_MAX)
+        inAmount = sShareTaken(layer::as<ee_player *>(this), static_cast<int>(inIndex), static_cast<int>(inAmount));
+    sNext_gathered_resource(this, inIndex, inAmount);
+}
+
+extern "C" void player_stock_add(ee_player *player, int resource, int amount)
+{
+    layer::obj<EEPlayer>(player)->AddResource(resource, amount);
+}
+
+extern "C" float player_get_tribute_fee(const ee_player *player)
+{
+    return layer::obj<EEPlayer>(player)->GetTributeFee();
+}
+
 // over: EEComputerPlayer::AddResource
 // EEComputerPlayer::AddResource: his patch_cp_add_resource (hook_add_resource, a computer player's income booked)
 extern "C" { typedef void (*cp_add_resource_hook)(ee_player *, int, int); }
@@ -316,7 +348,7 @@ extern "C" void (*sNext_cp_add_resource)(EEComputerPlayer*, long, long) __asm__(
 // serves his hook_add_resource: EEComputerPlayer's own slot
 void EEComputerPlayer::AddResource(long inIndex, long inAmount)
 {
-    if (sHook_cp_add_resource == NULL) {
+    if (sHook_cp_add_resource == NULL || inAmount < INT_MIN || inAmount > INT_MAX) {
         sNext_cp_add_resource(this, inIndex, inAmount);
         return;
     }

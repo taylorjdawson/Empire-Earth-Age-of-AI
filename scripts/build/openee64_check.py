@@ -73,7 +73,8 @@ def check(texts, plat, folder):
         'missing exports': {entry['name'] + suffix for entry in plat.marked for suffix in ('', '$base')
                             if entry['name'] + suffix not in plat.exported},
         'external C++': {n for n in external if n.startswith('_Z') and not override_texts.is_runtime(n)},
-        'unsupported C': external & {'player_stock_at', 'lstrcmpiA', 'rd_lean_end', 'Sleep'},
+        'unsupported C': external & {'player_stock_at', 'lstrcmpiA', 'rd_lean_end', 'Sleep', 'stock_add_gathered',
+                                     'patch_gathered_resource', 'player_stock_add', 'player_get_tribute_fee'},
         'no marked definition': requested - {override_texts.demangled(n) for n in overrides},
         'unresolved $next': labels - overrides,
         'missing $next': overrides - labels,

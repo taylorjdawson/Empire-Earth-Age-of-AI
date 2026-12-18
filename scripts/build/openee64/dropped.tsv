@@ -785,7 +785,8 @@ heal_goal_set_dest_z	refused: inherited EEUnitGoal.dest_z has no member mapping
 heal_goal_dest_z_at	refused: inherited EEUnitGoal.dest_z has no member mapping
 ui_dialog_init	refused: retail constructor needs a native EEUIFError adapter
 dialog_back_init	refused: retail float* is incompatible with the GEColor reference
-stock_add_gathered	unbound: retail return addresses cannot identify native gather events
+stock_add_gathered	refused: retail return addresses only. Native gathered credits enter EEPlayer::AddGatheredResource.
+ee_player_stock_add	refused: retail human vtable original only. Native transfers use the virtual player_stock_add.
 ui_control_vtable_copy	unbound: copying retail vtable slots is not portable
 ui_form_place	unbound: the retail layout is not a native UILayout
 edit_box_center_text	unbound: edit text position and font height adapters are missing

@@ -103,8 +103,8 @@ internal volatile LONG g_tr_game;   // raised by a game's start: the screen forg
 // WHAT IS SHARED is what the giver gathers: a load brought home and a mining building's yield - the two calls of
 // the game's stock add that are income (game/api/player.c stock_add_gathered); not a tribute received, a refund, a
 // trigger's or a cheat's resources: nothing is shared twice, and a share passed on is no income of its taker's (no
-// chains). The stock add's hooks (econ.c: hook_add_resource the computer players', hook_stock_add the humans') take
-// the share off the amount before it reaches the stock (share_taken) - in the simulation, on every PC alike. The
+// chains). Retail identifies the two callers in econ.c. OpenEE64 routes these credits through
+// EEPlayer::AddGatheredResource before either player's ordinary AddResource. Both take the share once. The
 // taker gets it less the game's tribute fee: taken / (1 + the giver's fee), what a tribute costing the giver that
 // much would bring. Parts of a resource are carried to the next load, per pair and resource.
 // AN AI WEIGHS IT (treaty_score: share_score) as a tribute of the giver's income - what it gathered a minute over
@@ -141,10 +141,9 @@ internal void share_set(int by, int to, int pct) {
     memset(g_tr_share.rest[by][to], 0, sizeof g_tr_share.rest[by][to]);
     if (g_log) fprintf(g_log, "# treaty: P%d's income share for P%d at %.1f min: %d%%\n", by, to, game_time() / 60000.0, pct);
 }
-// the stock add's hooks (econ.c): player pl is given amount of resource res by a caller returning to ret - when that
-// is what it gathered, counted as its income and its shares taken off: what is left for its own stock
-internal int share_taken(ee_player *pl, int res, int amount, const void *ret) {
-    if (!pl || amount <= 0 || res < 2 || res > 6 || !stock_add_gathered(ret)) return amount;
+// A gathered credit only. Count gross income and return the amount left for the player's stock.
+internal int share_taken(ee_player *pl, int res, int amount) {
+    if (!pl || amount <= 0 || res < 2 || res > 6) return amount;
     int p = player_get_index(pl), left = amount;
     if (p < 1 || p > 15) return amount;
     g_tr_share.gathered[p] += (uint32_t)amount;
@@ -153,14 +152,14 @@ internal int share_taken(ee_player *pl, int res, int amount, const void *ret) {
         if (!pct) continue;
         ee_player *pq = player_at(q);
         if (!pq || is_out(pq) || relation_of(p, q) == REL_ENEMY || relation_of(q, p) == REL_ENEMY) continue;   // (ended at the safe point)
-        unsigned a = g_tr_share.part[p][q][res] + (unsigned)amount * pct;
+        uint64_t a = g_tr_share.part[p][q][res] + (uint64_t)amount * pct;
         int take = (int)(a / 100);
         g_tr_share.part[p][q][res] = (uint16_t)(a % 100);
         if (take > left) take = left;
         if (take <= 0) continue;
         left -= take;
         unsigned per = 1000 + (unsigned)(player_get_tribute_fee(pl) * 1000.0f + 0.5f);
-        unsigned g = g_tr_share.rest[p][q][res] + (unsigned)take * 1000u;
+        uint64_t g = g_tr_share.rest[p][q][res] + (uint64_t)take * 1000u;
         int give = (int)(g / per);
         g_tr_share.rest[p][q][res] = (uint16_t)(g % per);
         if (give <= 0) continue;
