@@ -225,6 +225,24 @@ class Lowering(unittest.TestCase):
 
 # Compare the event groups separately so a new overloaded function cannot
 # displace one of the existing entries in the manifest.
+PASS_UI = {
+    'EEDrawChatName', 'EEE2DParticle::DrawPass6', 'EEE3DDisease::DrawPass5', 'EEE3DHurricane::DrawPass6',
+    'EEE3DParticle::DrawPass6', 'EEE3DRain::DrawPass6', 'EEE3DSnow::DrawPass6', 'EEE3DVirus::DrawPass5',
+    'EEE3DWaterSplash::DrawPass6', 'EEModGetText', 'EERenderObject::PickFrameUnit',
+    'EERenderObject::PickFrameUnits', 'EERenderObject::PrepareFrameTerrain', 'EESaveDonePop',
+    'EEUIManager::DisplayMessage', 'GEModel::PrepareTransforms',
+}
+PASS_SIM = {
+    'EEUseGiganticPathSectors',
+    'EECanHeal', 'EEComplexUnit::IsPassableBy', 'EEFindMissileLocation', 'EEFindShotLocation',
+    'EEGroupMarkerLimitReached', 'EEMStartLoading::Execute', 'EEPhysics::RunSimulationTick',
+    'EEPlayer::IsAlliedWith', 'EESeedGameRandom', 'EEUCGate::AreEnemiesNear', 'EEUCGate::IsPasserNear',
+    'EEUGHealUnit::Work', 'EEWorld::AddTeam', 'EEWorld::CheckGameOver', 'EEWorld::RebuildTeams',
+    'EEWorld::SetDiplomaticStance', 'NEWaitForSendTick', 'RTSWaitForTimerTick',
+}
+PASS_AI = {
+    'EECPUnitManager::BalanceProduction',
+}
 CONTROL_UI = {
     'EEReleaseSceneEffects',
     'EEAllowCameraRotation', 'EEApplyQuakeCamera', 'EECameraEyeHeight', 'EECameraGroundZ',
@@ -326,13 +344,22 @@ class Arm64Control(unittest.TestCase):
                 ('simulation', 'i64 (ptr)', 'Random Map/EERandomMap.cpp'),
         }
         override_texts.use_itanium()
+        passes = {e['name']: override_texts.demangled(e['name']) for e in marks
+                  if override_texts.demangled(e['name']) in PASS_UI | PASS_SIM | PASS_AI}
+        self.assertEqual(len(passes), 36)
+        self.assertEqual(len(marks), 660)
+        for kind, names in [('presentation', PASS_UI), ('simulation', PASS_SIM), ('ai', PASS_AI)]:
+            self.assertEqual({passes[e['name']] for e in marks if e['name'] in passes and e['kind'] == kind}, names)
+        old_marks = [e for e in marks if e['name'] not in passes]
+        self.assertEqual(sha256((json.dumps(old_marks, indent=1) + '\n').encode()).hexdigest(),
+                         '80c6b9aa6c3c14ef5d249fae409e6f4665f88b135aec7fcddbc15d3cf16ae7b1')
         controls = {e['name']: override_texts.demangled(e['name']) for e in marks
                     if override_texts.demangled(e['name']) in CONTROL_UI | CONTROL_SIM}
         self.assertEqual(len(controls), 56)
-        self.assertEqual(len(marks), 624)
+        self.assertEqual(len(old_marks), 624)
         for kind, names in [('presentation', CONTROL_UI), ('simulation', CONTROL_SIM)]:
             self.assertEqual({controls[e['name']] for e in marks if e['name'] in controls and e['kind'] == kind}, names)
-        before = [e for e in marks if e['name'] not in controls]
+        before = [e for e in old_marks if e['name'] not in controls]
         self.assertEqual(sha256((json.dumps(before, indent=1) + '\n').encode()).hexdigest(),
                          'de42c7c66e288f3c7edd064a1a22b0731651a03884f95c9dfd6b63469ddf6b92')
         events = {e['name']: override_texts.demangled(e['name']) for e in marks
@@ -344,7 +371,7 @@ class Arm64Control(unittest.TestCase):
         previous = [e for e in before if e['name'] not in events]
         self.assertEqual(sha256((json.dumps(previous, indent=1) + '\n').encode()).hexdigest(),
                          'dc88d43c606ad4ba71aa3c0e604c21a7adf3a2498a21f9b268a6e8328fdb3b1f')
-        added = set(extra) | {symbol} | set(events) | set(controls)
+        added = set(extra) | {symbol} | set(events) | set(controls) | set(passes)
         self.assertEqual([e for e in marks if e['name'] not in added], control['marks'])
         for name, (kind, signature, unit) in extra.items():
             self.assertEqual([e for e in marks if e['name'] == name], [
@@ -368,14 +395,15 @@ class Arm64Control(unittest.TestCase):
         plat = xbuild.posix_module(t, out, gen.MOD, inc, ['-O1'])
         new_exports = {name + suffix for name in added for suffix in ('', '$base', '$slot')}
         new_exports.update({check.SUBGROUP_POP, check.PANE_SETTER, '_Z13UIGetPaneClipv'})
+        new_exports.add('_Z31EEFindDisplayedGameOptionChoice18EEGameOptionChoicelRm')
         self.assertEqual(set(plat.exported), set(control['exports']) | new_exports)
         self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(),
-                         '80c6b9aa6c3c14ef5d249fae409e6f4665f88b135aec7fcddbc15d3cf16ae7b1')
+                         '2a0766567d865830c218837ca1531f5da2a35d9361de338a43d62f0c8c7fec22')
         symbols = ''.join('_' + n + '\n' for n in sorted(plat.exported))
         self.assertEqual(sha256(symbols.encode()).hexdigest(),
-                         '965eb3d3b16d847c6c36f467343e46df61cd0d9f0925c3166690fd2abbe6ad70')
+                         'e3405076bdba787d7cfb2ccc26ed0a18b723f55ff5e29e1f33fd67a4eeeeaff4')
         texts = check.compile_ir(plat, gen.MOD, 2)
-        self.assertEqual(len(texts), 62)
+        self.assertEqual(len(texts), 66)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         report_callers(gaps)
@@ -536,6 +564,48 @@ class Arm64Control(unittest.TestCase):
             'EESortEscapeAttackers': 'api/attack.cpp',
             'EEGetDamageTagPoints': 'api/engine_display.cpp',
         }
+        current = {
+            'EECPResourceManager::SendToGather': 'api/ai_managers.cpp',
+            'EECPUnitManager::BalanceProduction': 'api/ai_managers.cpp',
+            'EECanHeal': 'api/neutral.cpp',
+            'EEComplexUnit::IsPassableBy': 'api/neutral.cpp',
+            'EEComplexUnit::StartReloadTimer': 'api/simulation_state.cpp',
+            'EEDrawChatName': 'api/ui.cpp',
+            'EEE2DParticle::DrawPass6': 'api/render_passes.cpp',
+            'EEE3DDisease::DrawPass5': 'api/render_passes.cpp',
+            'EEE3DHurricane::DrawPass6': 'api/render_passes.cpp',
+            'EEE3DParticle::DrawPass6': 'api/render_passes.cpp',
+            'EEE3DRain::DrawPass6': 'api/render_passes.cpp',
+            'EEE3DSnow::DrawPass6': 'api/render_passes.cpp',
+            'EEE3DVirus::DrawPass5': 'api/render_passes.cpp',
+            'EEE3DWaterSplash::DrawPass6': 'api/render_passes.cpp',
+            'EEFindMissileLocation': 'api/simulation_state.cpp',
+            'EEFindShotLocation': 'api/simulation_state.cpp',
+            'EEGroupMarkerLimitReached': 'api/simulation_state.cpp',
+            'EEMStartLoading::Execute': 'api/messages.cpp',
+            'EEModGetText': 'api/simulation_state.cpp',
+            'EEPhysics::RunSimulationTick': 'api/world.cpp',
+            'EEPlayIntroMovies': 'api/world.cpp',
+            'EEPlayer::IsAlliedWith': 'api/neutral.cpp',
+            'EERenderObject::PickFrameUnit': 'api/render_passes.cpp',
+            'EERenderObject::PickFrameUnits': 'api/render_passes.cpp',
+            'EERenderObject::PrepareFrameTerrain': 'api/render_passes.cpp',
+            'EESaveDonePop': 'api/messages.cpp',
+            'EESeedGameRandom': 'api/world.cpp',
+            'EEUCGate::AreEnemiesNear': 'api/neutral.cpp',
+            'EEUCGate::IsPasserNear': 'api/neutral.cpp',
+            'EEUGHealUnit::Work': 'api/neutral.cpp',
+            'EEUIManager::DisplayMessage': 'api/setup.cpp',
+            'EEUseGiganticPathSectors': 'api/simulation_state.cpp',
+            'EEWorld::AddTeam': 'api/neutral.cpp',
+            'EEWorld::CheckGameOver': 'api/world.cpp',
+            'EEWorld::RebuildTeams': 'api/neutral.cpp',
+            'EEWorld::SetDiplomaticStance': 'api/neutral.cpp',
+            'GEModel::PrepareTransforms': 'api/render_passes.cpp',
+            'NEWaitForSendTick': 'api/game.cpp',
+            'RTSWaitForTimerTick': 'api/game.cpp',
+        }
+        additions.update(current)
         self.assertEqual(set(result['targets']), set(control['targets']) | set(additions) |
                          {'EEPlayer::AddGatheredResource', research})
         for name, old in control['targets'].items():
@@ -558,7 +628,12 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 240)
+        self.assertEqual(len(overrides), 279)
+        introduced = {n for n in overrides if override_texts.demangled(n) in current}
+        self.assertEqual(len(introduced), 39)
+        earlier = ''.join(n + '\n' for n in sorted(overrides - introduced))
+        self.assertEqual(sha256(earlier.encode()).hexdigest(),
+                         '9842c4ae3c1f75d65acedf6795748cbddd18d829f4708f3fd5b4ee10a636b277')
         self.assertLessEqual(set(extra) | set(events) | set(controls), overrides)
         self.assertEqual(overrides, labels)
         inherited = {'EEE3DFarm::DrawPass2', 'EEE3DFarm::Step',
@@ -568,7 +643,7 @@ class Arm64Control(unittest.TestCase):
         reused = {name for name in overrides if override_texts.demangled(name) in inherited}
         self.assertEqual(len(reused), 8)
         # Require every override from 432c2a15 as well as the 64 additions.
-        prior = ''.join(n + '\n' for n in sorted(overrides - set(controls) - reused))
+        prior = ''.join(n + '\n' for n in sorted(overrides - introduced - set(controls) - reused))
         self.assertEqual(sha256(prior.encode()).hexdigest(),
                          'eda6d0c2d223f47201bca12913c21d92f880cd485dc85a1dc5f2c978445af849')
         targets = {override_texts.demangled(n) for n in overrides}
@@ -601,14 +676,23 @@ class Arm64Control(unittest.TestCase):
         action_allocation = {'_ZdlPvRKSt9nothrow_t', '_ZnwmRKSt9nothrow_t'}
         with tempfile.TemporaryDirectory() as folder:
             probe = Path(folder) / 'allocation-probe'
+            # The picker reserves the host unordered set. The map label builder appends a string.
+            runtime = {
+                '_ZNSt3__112__next_primeEm': 'api/render_walk.cpp',
+                '_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKc': 'api/simulation_state.cpp',
+            }
             subprocess.run(['clang++', '-arch', 'arm64', '-mmacosx-version-min=11.0',
-                            *['-Wl,-u,_' + name for name in sorted(set(allocation) | sort_allocation | action_allocation | {'snprintf'})], '-x', 'c++', '-', '-o', probe],
+                            *['-Wl,-u,_' + name for name in sorted(set(allocation) | sort_allocation | action_allocation | set(runtime) | {'snprintf'})], '-x', 'c++', '-', '-o', probe],
                            input='int main() {}', text=True, check=True)
             imports = subprocess.check_output(['nm', '-uj', probe], text=True).splitlines()
             self.assertIn('_snprintf', imports)
             callers = set(result['direct_calls']['snprintf'])
             callers.remove('api/ui.cpp:text_set_number')
             callers.remove('api/ui.cpp:_ZL14keepPlayerNameP6UIForm')
+            callers.remove('api/ui.cpp:_Z14EEDrawChatNameP6UIFormRK11GERectangleP6GETextP9UIControl')
+            for symbol_name, unit in runtime.items():
+                self.assertIn('_' + symbol_name, imports)
+                self.assertEqual({site.split(':')[0] for site in result['direct_calls'][symbol_name]}, {unit})
             caller, = callers
             self.assertTrue(caller.startswith('api/ui.cpp:') and 'addEditorControl' in caller, caller)
             for name, site in allocation.items():
@@ -632,20 +716,23 @@ class Arm64Control(unittest.TestCase):
                     self.assertTrue(any(site.startswith('api/render_maps.cpp:') and record in site for site in sites))
         # Require each LLVM intrinsic to lower locally without a runtime import.
         intrinsics = {'llvm.cttz.i64': 'api/attack.cpp', 'llvm.ceil.f32': 'api/ui.cpp',
-                      'llvm.is.fpclass.f32': 'api/engine_display.cpp',
+                      'llvm.is.fpclass.f32': 'api/engine_display.cpp', 'llvm.ceil.f64': 'api/render_walk.cpp',
                       'llvm.floor.f32': 'api/engine_display.cpp',
                       'llvm.cttz.i8': 'api/render_fill.cpp',
                       'llvm.vector.reduce.or.v2i1': 'api/render_fill.cpp',
                       'llvm.umul.with.overflow.i64': 'api/hooks_render.cpp',
                       'llvm.uadd.with.overflow.i64': 'api/hooks_render.cpp'}
         self.assertEqual(set(result['other_externals']), expected_externals | guards | set(intrinsics) |
-                         set(allocation) | sort_allocation | action_allocation | {'snprintf'})
-        for unit in sorted(set(intrinsics.values())):
+                         set(allocation) | sort_allocation | action_allocation | set(runtime) | {'snprintf'})
+        owners = {name: {unit} for name, unit in intrinsics.items()}
+        owners['llvm.is.fpclass.f32'].add('api/render_passes.cpp')
+        for intrinsic, units in owners.items():
+            self.assertEqual({u for u, ir in texts.items() if '@' + intrinsic in ir}, units)
+        for unit in sorted(set.union(*owners.values())):
             assembly = subprocess.check_output(['clang', '-arch', 'arm64', '-S', '-x', 'ir', '-', '-o', '-'],
                                                input=texts[unit], text=True)
-            for intrinsic, owner in intrinsics.items():
-                if unit == owner:
-                    self.assertEqual([u for u, ir in texts.items() if '@' + intrinsic in ir], [unit])
+            for intrinsic, units in owners.items():
+                if unit in units:
                     self.assertNotIn(intrinsic, assembly)
         host_imports = set(subprocess.check_output(['nm', '-uj', out / 'empire-earth'], text=True).splitlines())
         for guard in guards:
@@ -770,7 +857,64 @@ class Arm64Control(unittest.TestCase):
         })
         removed.update({'engine_display_get_farm_sway', 'gfx_kind', 'polygons_get_indices',
                         'sound_play_at', 'vertices_point_at'})
+        removed.update({
+            'ai_turns_refresh', 'area_at', 'camera_action_alloc', 'center_camera_init', 'computer_player_alloc',
+            'eeuic_chat_line_clip_at', 'eeuic_chat_line_get_drawn', 'eeuic_chat_line_get_title',
+            'eeuic_chat_line_set_title', 'game_tech_setup_flag_at', 'heal_goal_work', 'influence_add',
+            'input_msgs_done', 'join_action_new', 'lobby_start', 'new_unit_msg_alloc', 'new_unit_msg_init',
+            'patch_reload_stores', 'pause_action_alloc', 'pause_action_init', 'pause_action_vtable',
+            'phys_step_hooked_by', 'physics_get_seed', 'player_ai_start', 'player_allied_both',
+            'player_set_ai_toggle', 'player_set_color', 'player_set_extra_gold_iron', 'player_tech_researched',
+            'resource_mgr_assign_as', 'resource_mgr_get_hunt_begin', 'resource_mgr_get_hunt_end', 'save_action_alloc',
+            'save_action_init', 'scen_area_get_point', 'scen_cond_get_attr', 'scen_cond_get_attr2',
+            'scen_cond_get_difficulty', 'scen_cond_get_hour', 'scen_cond_get_object', 'scen_cond_get_op',
+            'scen_cond_get_player', 'scen_cond_get_player2', 'scen_cond_get_stance', 'scen_cond_get_tech',
+            'scen_cond_get_test_difficulty', 'scen_cond_get_test_hour', 'scen_cond_get_time_from',
+            'scen_cond_get_time_to', 'scen_cond_get_timed', 'scen_cond_get_trigger', 'scen_cond_get_trigger_fired',
+            'scen_cond_get_trigger_on', 'scen_cond_get_type', 'scen_cond_get_value', 'scen_cond_get_vs_player',
+            'scen_cond_text_at', 'scen_effect_get_add', 'scen_effect_get_ai_toggle', 'scen_effect_get_ai_var',
+            'scen_effect_get_amount', 'scen_effect_get_area', 'scen_effect_get_attack', 'scen_effect_get_attr_mode',
+            'scen_effect_get_cal_area', 'scen_effect_get_cal_object', 'scen_effect_get_cal_use_area',
+            'scen_effect_get_calamity', 'scen_effect_get_cam_area', 'scen_effect_get_cam_object',
+            'scen_effect_get_category', 'scen_effect_get_civ_points', 'scen_effect_get_clear',
+            'scen_effect_get_day_cycle', 'scen_effect_get_duration', 'scen_effect_get_favorites',
+            'scen_effect_get_flare_area', 'scen_effect_get_float', 'scen_effect_get_hour', 'scen_effect_get_int1',
+            'scen_effect_get_int2', 'scen_effect_get_kind', 'scen_effect_get_msg_players',
+            'scen_effect_get_obj_stance', 'scen_effect_get_object', 'scen_effect_get_on', 'scen_effect_get_op',
+            'scen_effect_get_owner_players', 'scen_effect_get_percent', 'scen_effect_get_player_attr',
+            'scen_effect_get_players', 'scen_effect_get_stance', 'scen_effect_get_target',
+            'scen_effect_get_target_players', 'scen_effect_get_task', 'scen_effect_get_task_area',
+            'scen_effect_get_task_object', 'scen_effect_get_tech', 'scen_effect_get_tech_add',
+            'scen_effect_get_text_kind', 'scen_effect_get_trigger', 'scen_effect_get_unit_attr',
+            'scen_effect_get_use_area', 'scen_effect_get_value', 'scen_effect_text_at', 'scen_mgr_area',
+            'scen_mgr_areas_at', 'scen_mgr_chat_at', 'scen_mgr_cond', 'scen_mgr_conds_at', 'scen_mgr_effect',
+            'scen_mgr_effects_at', 'scen_mgr_get_time', 'scen_mgr_object', 'scen_mgr_objects_at', 'scen_mgr_queue_at',
+            'scen_mgr_trigger', 'scen_mgr_triggers_at', 'scen_object_unit_count', 'scen_object_unit_id', 'scen_step',
+            'scenario_manager', 'server_get_rate', 'server_get_rate_max', 'server_get_rate_min', 'server_get_seated',
+            'server_set_rate_max', 'server_set_rate_min', 'set_diplomacy', 'setup_lobby_source_at',
+            'setup_set_difficulty', 'setup_set_end_epoch', 'setup_set_flag', 'setup_set_resources', 'setup_set_speed',
+            'setup_set_start_epoch', 'setup_set_unit_limit', 'setup_set_unknown_3fc', 'setup_set_variant',
+            'setup_set_wonders', 'setup_slot_get_flags', 'setup_slot_set_citizens', 'setup_slot_set_flags',
+            'setup_slot_set_index', 'setup_slot_set_unknown_1c', 'setup_slot_set_unknown_30',
+            'setup_slot_set_unknown_4', 'sm_class_family', 'sm_class_group', 'sm_class_rps', 'sm_cond_holds',
+            'sm_object_holds', 'sm_pick_player', 'spec_in_image', 'stop_msg_make', 'tech_data_get_requires',
+            'text_get_extent_left', 'text_get_extent_right', 'text_set_string', 'trig_cond_get_index',
+            'trig_cond_get_join', 'trig_cond_get_not', 'trig_effect_get_delay', 'trig_effect_get_index',
+            'trig_effect_get_kind', 'trigger_conds_at', 'trigger_effects_at', 'ui_control_click_event',
+            'ui_control_fire_select', 'ui_control_select_event', 'unit_damage', 'unit_get_contacts_count',
+            'unit_mgr_train_citizens', 'wall_place', 'world_change_pop_total', 'world_get_pop_each', 'world_recount',
+            'world_set_player_count', 'zone_get_drop',
+        })
         native_installers = {
+            'patch_aim', 'patch_allied_both', 'patch_chat_line_draw_text', 'patch_disease_draw', 'patch_error_box',
+            'patch_gate_scans', 'patch_gather', 'patch_heal_work', 'patch_healable', 'patch_hurricane_draw',
+            'patch_lets_pass', 'patch_limit_steps', 'patch_map_scales', 'patch_missile_aim', 'patch_order_marks_all',
+            'patch_particle2d_draw', 'patch_particle3d_draw', 'patch_phys_step', 'patch_pick_listed',
+            'patch_prepare_transforms', 'patch_rain_draw', 'patch_reload_wait', 'patch_resource_string',
+            'patch_save_done_pop', 'patch_send_wait', 'patch_set_stance', 'patch_sim_wait', 'patch_skip_intro',
+            'patch_snow_draw', 'patch_srand', 'patch_start_exec', 'patch_team_refit', 'patch_teams_build',
+            'patch_train_citizens', 'patch_units_ground_pass', 'patch_units_pick_mouse', 'patch_units_pick_rect',
+            'patch_victory_check', 'patch_virus_draw', 'patch_water_splash_draw',
             'patch_farm_fx_draw', 'patch_farm_fx_update',
             'patch_add_selected_execute', 'patch_camera_eye_z', 'patch_camera_lift_z', 'patch_camera_sight',
             'patch_camera_tilt', 'patch_click_unfollow', 'patch_click_unlock', 'patch_cp_delete',
