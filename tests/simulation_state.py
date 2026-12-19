@@ -106,15 +106,16 @@ def check_target():
         'player_unselect_all': {'hook_order_discard'}, 'dropoff_check': {'hook_dropoff_check'},
         'native_wall_preview': {'cmd_wallghost'}, 'native_wall_line': {'hook_wall_ghosts'},
         'native_editor_frame': {'walls_install'}, 'native_energy_links': {'energy_walls_install'},
-        'polygons_get_count': {'ws_skirt_make', 'wx_make'},
-        'rasterizer_create_polygon_array': {'ws_skirt_make', 'wx_make'},
-        'rasterizer_create_vertex_array': {'ws_skirt_make', 'wx_make'},
+        'polygons_get_count': {'ws_skirt_make'},
+        'rasterizer_create_polygon_array': {'ws_skirt_make'},
+        'rasterizer_create_vertex_array': {'ws_skirt_make'},
     }
     for name, callers in expected.items():
         assert callers <= calls.get(name, set()), (name, callers, calls.get(name))
     assert not external.intersection(expected), external.intersection(expected)
     assert 'walls_install' in calls['ageofai_on_tick_end']
-    retired = {'player_civ_attributes', 'patch_energy_wall_link', 'patch_editor_frame', 'patch_step_end', 'patch_herd_update',
+    retired = {'wx_make', 'wx_caps', 'patch_acquire', 'graphics_lock',
+               'player_civ_attributes', 'patch_energy_wall_link', 'patch_editor_frame', 'patch_step_end', 'patch_herd_update',
                'patch_main_multiplayer', 'patch_sp_buttons', 'player_panel_is_human_ret_at', 'patch_server_send',
                'energy_wall_at_at', 'energy_wall_gate_end_at', 'energy_wall_get_links', 'energy_wall_set_links',
                'energy_wall_points_at', 'herd_update', 'player_name_wstring', 'settings_save', 'vector_free',
