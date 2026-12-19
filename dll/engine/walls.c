@@ -455,6 +455,9 @@ internal int ws_skirt_make(ee_rasterizer *ras, ee_model *m, ee_model *tower, uns
             while (g < f && va[g] != va[f]) g++;
             if (g < f) { nva[f] = nva[g]; continue; }
             if (!(nva[f] = rasterizer_create_vertex_array(ras, 0, nv2))) { r = -1; break; }
+#ifdef EE_MOD_NATIVE
+            if (!native_wall_vertices(nva[f], nv2)) { r = -1; break; }
+#endif
             ee_vertex *src = vertices_get_data(va[f]), *dst = vertices_get_data(nva[f]);
             for (uint32_t k = 0; k < nm; k++)
                 memcpy(vertex_at(dst, start[k]), vertex_at(src, material_get_vertex_first(ord[k])), (size_t)material_get_vertex_count(ord[k]) * vertex_size());
@@ -482,8 +485,12 @@ internal int ws_skirt_make(ee_rasterizer *ras, ee_model *m, ee_model *tower, uns
             if (!pa[l]) continue;
             uint32_t add = 0;
             for (uint32_t i = 0; i < bd.tri_n; i++) add += bd.tri[i].l == l;
+            if (add > UINT32_MAX / 3 - polygons_get_count(pa[l])) { r = -1; break; }
             uint32_t n2 = polygons_get_count(pa[l]) + add;
             if (!(npa[l] = rasterizer_create_polygon_array(ras, n2))) { r = -1; break; }
+#ifdef EE_MOD_NATIVE
+            if (!native_wall_indices(npa[l], n2)) { r = -1; break; }
+#endif
             const uint16_t *src = polygons_get_indices(pa[l]);
             uint16_t *dst = polygons_get_indices(npa[l]);
             if (!src || !dst) { r = -1; break; }
@@ -498,9 +505,14 @@ internal int ws_skirt_make(ee_rasterizer *ras, ee_model *m, ee_model *tower, uns
             // a lod's triangles beyond its materials' (none seen) stay at its end
             memcpy(dst + to * 3, src + own * 3, (size_t)(polygons_get_count(pa[l]) - own) * 3 * sizeof *dst);
         }
+#ifdef EE_MOD_NATIVE
+        if (!native_wall_finish(m, nva, npa, r > 0)) r = -1;
+#endif
         if (r > 0) {   // the model onto them: the runs moved by the skirts before them
+#ifndef EE_MOD_NATIVE
             for (uint32_t f = 0; f < nf; f++) va[f] = nva[f];
             for (uint32_t l = 0; l < nl; l++) if (npa[l]) pa[l] = npa[l];
+#endif
             uint32_t pto[16] = { 0 };
             for (uint32_t k = 0; k < nm; k++) {
                 for (uint32_t l = 0; l < nl; l++) {
@@ -515,7 +527,7 @@ internal int ws_skirt_make(ee_rasterizer *ras, ee_model *m, ee_model *tower, uns
                 material_set_vertex_count(ord[k], material_get_vertex_count(ord[k]) + extra[k]);
             }
             model_set_vertex_count(m, nv2);
-            if (npa[0]) model_set_polygon_count(m, polygons_get_count(npa[0]));
+            if (pa[0]) model_set_polygon_count(m, polygons_get_count(pa[0]));
         }
     }
     free(extra); free(bd.rv); free(bd.tri); free(bd.edge);
@@ -919,6 +931,9 @@ internal int wx_make(ee_rasterizer *ras, ee_model *m, uint32_t *made) {
     if (r > 0) {
         for (uint32_t k = 0, s0 = 0; k < nm; k++) { start[k] = s0; s0 += material_get_vertex_count(ord[k]) + nn[k]; }
         if (!(nva = rasterizer_create_vertex_array(ras, 0, nv + total))) r = -1;
+#ifdef EE_MOD_NATIVE
+        if (!native_wall_vertices(nva, nv + total)) r = -1;
+#endif
     }
     if (r > 0) {
         ee_vertex *dst = vertices_get_data(nva);
@@ -944,7 +959,12 @@ internal int wx_make(ee_rasterizer *ras, ee_model *m, uint32_t *made) {
         if (!pa[l]) continue;
         uint32_t add = 0;
         for (uint32_t i = 0; i < tn; i++) add += tri[i].l == l;
-        if (!(npa[l] = rasterizer_create_polygon_array(ras, polygons_get_count(pa[l]) + add))) { r = -1; break; }
+        if (add > UINT32_MAX / 3 - polygons_get_count(pa[l])) { r = -1; break; }
+        uint32_t n2 = polygons_get_count(pa[l]) + add;
+        if (!(npa[l] = rasterizer_create_polygon_array(ras, n2))) { r = -1; break; }
+#ifdef EE_MOD_NATIVE
+        if (!native_wall_indices(npa[l], n2)) { r = -1; break; }
+#endif
         const uint16_t *src = polygons_get_indices(pa[l]);
         uint16_t *dst = polygons_get_indices(npa[l]);
         if (!src || !dst) { r = -1; break; }
@@ -958,9 +978,18 @@ internal int wx_make(ee_rasterizer *ras, ee_model *m, uint32_t *made) {
         }
         memcpy(dst + to * 3, src + own * 3, (size_t)(polygons_get_count(pa[l]) - own) * 3 * sizeof *dst);
     }
+#ifdef EE_MOD_NATIVE
+    if (r) {
+        ee_vertices *frames[256];
+        for (uint32_t f = 0; f < nf; f++) frames[f] = nva;
+        if (!native_wall_finish(m, frames, npa, r > 0)) r = -1;
+    }
+#endif
     if (r > 0) {   // the model onto them
+#ifndef EE_MOD_NATIVE
         for (uint32_t f = 0; f < nf; f++) va[f] = nva;
         for (uint32_t l = 0; l < nl; l++) if (npa[l]) pa[l] = npa[l];
+#endif
         uint32_t pto[16] = { 0 };
         for (uint32_t k = 0; k < nm; k++) {
             for (uint32_t l = 0; l < nl; l++) {
@@ -975,7 +1004,7 @@ internal int wx_make(ee_rasterizer *ras, ee_model *m, uint32_t *made) {
             material_set_vertex_count(ord[k], material_get_vertex_count(ord[k]) + nn[k]);
         }
         model_set_vertex_count(m, nv + total);
-        if (npa[0]) model_set_polygon_count(m, polygons_get_count(npa[0]));
+        if (pa[0]) model_set_polygon_count(m, polygons_get_count(pa[0]));
         w->va = nva;
         *made = total;
         os_atomic_inc(&g_wx_n);   // after the entry: the draws read up to the count

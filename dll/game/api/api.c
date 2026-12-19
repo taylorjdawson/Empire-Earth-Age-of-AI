@@ -56,6 +56,7 @@ void native_hover_record(void *record, ee_player *owner);
 int native_fighting(ee_unit *cu);
 int native_gate_side(ee_unit *cu);
 int native_marker_place(ee_unit *target, int x, int y, float *out);
+void native_reserve_picker(void);
 int patch_frame_passes(int (*during)(void));
 int patch_effect_passes(int (*enter)(void), void (*leave)(void),
                         int (*blend)(void *, float, float *, int, const float *),
@@ -80,6 +81,7 @@ int native_queue_effect(void *object, uint8_t *pending);
 int patch_render_pools(uint32_t minimum);
 int patch_ghost_record(int (*policy)(void));
 int patch_visible_walk(int (*hook)(void *, void *));
+int native_picker_counts(unsigned long *entries, unsigned long *unique);
 int native_draw_digest(unsigned long *units, unsigned long *trees, uint32_t *hash);
 uint32_t native_collect_live(void *owner, void *context);
 int native_turn_counts(const ee_unit *cu, uint32_t *a, uint32_t *b);
@@ -140,6 +142,9 @@ ee_town *native_training_town(void);
 int native_economy_aoc(void);
 void native_summary_install(void);
 int native_wall_buffers(ee_model *model);
+int native_wall_vertices(ee_vertices *vertices, uint32_t count);
+int native_wall_indices(ee_polygons *indices, uint32_t count);
+int native_wall_finish(ee_model *model, ee_vertices **vertices, ee_polygons **indices, int commit);
 #if defined(__APPLE__)
 void native_startup_install(void (*observe)(int loading, int finished, long result));
 void native_player_leaving(void (*forget)(ee_player *));

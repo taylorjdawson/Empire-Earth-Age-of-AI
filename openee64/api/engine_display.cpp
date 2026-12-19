@@ -881,7 +881,19 @@ extern "C" int native_wall_buffers(ee_model *model)
         !m->mMaterialCount || m->mMaterialCount > 256 || !m->mVertexCount || m->mVertexCount > UINT32_MAX ||
         !m->mVertexArrays || !m->mPolygonArrays || !m->mPolygonArrays[0] || !m->mMaterials)
         return 0;
+    // GEModel deletes each non-shared frame and every populated LOD.
+    // Refuse ambiguous owners before constructing replacement arrays.
     for (unsigned long i = 0; i < m->mFrameCount; ++i) {
+        auto shared = m->mSharedFrames.find(i);
+        if (shared != m->mSharedFrames.end()) {
+            const auto delta = shared->second;
+            if (delta < -long(i) || delta >= long(m->mFrameCount - i)) return 0;
+            const auto owner = static_cast<unsigned long>(long(i) + delta);
+            if (m->mSharedFrames.count(owner) || m->mVertexArrays[owner] != m->mVertexArrays[i]) return 0;
+        } else {
+            for (unsigned long j = 0; j < i; ++j)
+                if (m->mVertexArrays[j] == m->mVertexArrays[i] && !m->mSharedFrames.count(j)) return 0;
+        }
         auto *v = dynamic_cast<DX7StandardVertexArray*>(m->mVertexArrays[i]);
         if (!v || !v->mVertices || v->GetType() != 0 || v->GetSize() < m->mVertexCount)
             return 0;
@@ -891,6 +903,8 @@ extern "C" int native_wall_buffers(ee_model *model)
         if (m->mPolygonArrays[i] && (!p || !p->mIndices || p->GetSize() > UINT32_MAX / 3 ||
                                      p->mIndexCount / 3 < p->GetSize()))
             return 0;
+        for (unsigned long j = 0; j < i; ++j)
+            if (p && m->mPolygonArrays[j] == p) return 0;
         for (unsigned long k = 0; k < m->mMaterialCount; ++k) {
             auto *mat = m->mMaterials[k];
             if (!mat || i >= mat->mLODCount || !mat->mPolygonStartingIndices || !mat->mPolygonRangeLengths ||
@@ -900,7 +914,58 @@ extern "C" int native_wall_buffers(ee_model *model)
             auto first = mat->mPolygonStartingIndices[i], count = mat->mPolygonRangeLengths[i];
             if (p ? first > p->GetSize() || count > p->GetSize() - first : count != 0)
                 return 0;
+            if (!count) continue;
+            for (unsigned long index = first * 3; index < (first + count) * 3; ++index)
+                if (p->mIndices[index] >= mat->mVertexRangeLength) return 0;
         }
     }
     return 1;
+}
+
+// A successful factory call may still lack writable CPU storage.
+extern "C" int native_wall_vertices(ee_vertices *vertices, uint32_t count) {
+    auto *v = dynamic_cast<DX7StandardVertexArray *>(layer::obj<GEVertexArray>(vertices));
+    return v && v->mVertices && v->GetType() == 0 && v->GetSize() == count;
+}
+extern "C" int native_wall_indices(ee_polygons *indices, uint32_t count) {
+    auto *p = dynamic_cast<DX7PolygonArray *>(layer::obj<GEPolygonArray>(indices));
+    return p && p->mIndices && p->GetSize() == count && p->mIndexCount / 3 >= count;
+}
+
+// Called only by the two builders after native_wall_buffers, with private
+// arrays created by the rasterizer. Preserve the shared-frame topology.
+// On failure the old model remains intact and we own only the partial build.
+template<class T, class Opaque>
+static bool compatible_arrays(T **old, Opaque **fresh, unsigned long n) {
+    for (unsigned long i = 0; i < n; ++i) {
+        if (bool(old[i]) != bool(fresh[i])) return false;
+        for (unsigned long j = 0; j < i; ++j)
+            if ((old[i] == old[j]) != (fresh[i] == fresh[j])) return false;
+    }
+    return true;
+}
+template<class T, class Opaque>
+static void finish_arrays(T **old, Opaque **fresh, unsigned long n, bool commit) {
+    for (unsigned long i = 0; i < n; ++i) {
+        auto *value = layer::obj<T>(fresh[i]);
+        if (commit) {
+            fresh[i] = layer::as<Opaque *>(old[i]);
+            old[i] = value;
+        }
+    }
+    for (unsigned long i = 0; i < n; ++i) {
+        if (!fresh[i]) continue;
+        for (unsigned long j = i + 1; j < n; ++j)
+            if (fresh[j] == fresh[i]) fresh[j] = nullptr;
+        delete layer::obj<T>(fresh[i]);
+        fresh[i] = nullptr;
+    }
+}
+extern "C" int native_wall_finish(ee_model *model, ee_vertices **vertices, ee_polygons **indices, int commit) {
+    auto *m = layer::obj<GEModel>(model);
+    const bool install = commit && compatible_arrays(m->mVertexArrays, vertices, m->mFrameCount) &&
+                         compatible_arrays(m->mPolygonArrays, indices, m->mLODCount);
+    finish_arrays(m->mVertexArrays, vertices, m->mFrameCount, install);
+    finish_arrays(m->mPolygonArrays, indices, m->mLODCount, install);
+    return install;
 }

@@ -1,6 +1,7 @@
 // Render-thread policies at the two host lifetime boundaries. See docs/handoffs/a2-render-fill.md.
 #include <windows.h>
 #include "lle/LowLevelEngine.h"
+#include "lle/TSCriticalSection.h"
 #include "lle/GE2DPoint.h"
 #include "lle/GE3DPoint.h"
 #include "lle/GEVector.h"
@@ -195,4 +196,25 @@ extern "C" ee_pick_entry *pick_list_entry(ee_pick_list *list, uint32_t index) {
 }
 extern "C" ee_unit *pick_entry_get_unit(const ee_pick_entry *entry) {
     return entry ? layer::as<ee_unit *>(layer::obj<EEUnitPickerEntry>(entry)->mUnit) : nullptr;
+}
+
+// drawcount hash runs outside the walk. Never block it behind another
+// picker user or carry a borrowed entry into the logger.
+extern "C" int native_picker_counts(unsigned long *entries, unsigned long *unique) {
+    auto& picker = gUnitPicker;
+    auto *lock = picker.GetLock();
+    if (!lock || !lock->TryEnter()) return 0;
+    const auto n = picker.mCount;
+    const auto keys = picker.mUnits.size();
+    bool valid = n <= picker.mCapacity && n <= UINT32_MAX && keys <= n;
+    auto *list = layer::as<ee_pick_list *>(&picker);
+    for (unsigned long i = 0; valid && i < n; ++i) {
+        auto *unit = pick_entry_get_unit(pick_list_entry(list, uint32_t(i)));
+        valid = unit && picker.Contains(layer::obj<EEUnit>(unit));
+    }
+    lock->Leave();
+    if (!valid) return -1;
+    *entries = n;
+    *unique = keys;
+    return 1;
 }

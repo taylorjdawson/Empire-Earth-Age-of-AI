@@ -54,6 +54,10 @@
 // over: EERenderObject::WalkVisibleTiles
 extern "C" { typedef int (*visible_hook)(void *, void *); }
 static visible_hook sVisible;
+static bool sReservePicker;
+extern "C" void native_reserve_picker(void) {
+    sReservePicker = true;
+}
 extern "C" int patch_visible_walk(visible_hook hook) {
     sVisible = hook;
     return hook != nullptr;
@@ -64,6 +68,13 @@ extern "C" void (*sNext_visible_walk)(EERenderObject*, EEVisibleWalk&) __asm__(E
 // borrow may use the collector. A decline has no effects on the host lists.
 void EERenderObject::WalkVisibleTiles(EEVisibleWalk& walk) {
     static bool busy;   // protected by the host picker lock
+    if (sReservePicker && !busy && !gUnitPicker.mCount && gUnitPicker.mUnits.empty()) {
+        // Reset has already grown the picker if full. Reserve only as much
+        // as the picker can admit, up to the old hash's half-full limit.
+        auto& index = gUnitPicker.mUnits;
+        const auto count = std::min<unsigned long>(gUnitPicker.mCapacity, 1UL << 17);
+        if (index.bucket_count() * double(index.max_load_factor()) < count) index.reserve(count);
+    }
     if (sVisible && !busy) {
         busy = true;
         int handled = sVisible(this, &walk);

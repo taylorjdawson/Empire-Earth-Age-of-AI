@@ -64,6 +64,7 @@ internal int draw_list_moved(void) {
 // - each object drawn takes a user of its type's pictures (EEGraphicObject.acquire), and acquire makes and frees 16
 //   empty maps whatever it does with them - 32 allocations a call, used only by the first user, who loads the models:
 //   a user more of loaded models is counted directly, under the engine's lock as acquire does.
+#ifndef EE_MOD_NATIVE
 #define PL_MIN_BITS 12
 #define PL_MAX_BITS 18   // the set's largest room: half full at most, else the game's search
 internal ee_unit *g_pl_set[1 << PL_MAX_BITS];   // the slots past the size in use are empty
@@ -110,6 +111,7 @@ internal uint8_t __thiscall hook_pick_listed(void *p, ee_unit *u) {
         if (g_pl_set[h] == u) return 1;
     return 0;
 }
+#endif
 typedef void (__thiscall *ts_lock_fn)(void *cs);
 internal ts_lock_fn g_ts_enter, g_ts_leave;
 internal dmg_model_acquire_fn g_acquire;   // the game's
@@ -165,9 +167,17 @@ internal void draw_many_install(void) {
     int b = (g_aq_fast || g_aq_walls || g_set.renderer == 1) && g_ts_enter && g_ts_leave && patch_acquire(hook_acquire, &g_acquire);
     if (g_aq_walls && g_log) fprintf(g_log, "# walls: skirts made as a wall's graphics load - acquire %s\n", b ? "hooked" : "NOT hooked: no skirts");
     if (!g_set.draw_many_units) { if (g_log) fprintf(g_log, "# draw many units: off\n"); return; }
+#ifdef EE_MOD_NATIVE
+    // The host already inserts accepted entries into EEUnitPicker::mUnits.
+    // Pre-size that set under its own lock, never mirror pointers across frames.
+    native_reserve_picker();
+    if (g_log) fprintf(g_log, "# draw many units: host picker index, host media counting, load callback %s\n",
+                       b ? "hooked" : "unavailable");
+#else
     int a = patch_pick_listed(hook_pick_listed);
     if (g_log) fprintf(g_log, "# draw many units: the list's search %s, acquire %s\n", a ? "hooked" : "NOT hooked (exe differs)",
                        b ? "hooked" : "NOT hooked (exe differs)");
+#endif
 }
 
 // drawcount: objects collected for the last frame (units etc. / small objects). Tests.

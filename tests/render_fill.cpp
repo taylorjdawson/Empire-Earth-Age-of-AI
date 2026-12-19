@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <unordered_set>
 #include "api/layer.h"
 #define LLE_API
 #include "lle/GEColor.h"
@@ -71,7 +72,16 @@ struct EEComplexUnit : EEUnit {
 struct EEUCGate : EEUnitClass { bool IsSidePart(EEComplexUnit *u) { return u->hp == 5; } };
 struct EESelectedGroup { EEComplexUnit *member; bool Contains(EEComplexUnit *u) { return u == member; } };
 struct EEUnitPickerEntry { EEUnit *mUnit; };
-struct EEUnitPicker { EEUnitPickerEntry *mEntries; unsigned long mCount, mCapacity; } gUnitPicker;
+struct EEUnitPicker {
+    EEUnitPickerEntry *mEntries;
+    unsigned long mCount, mCapacity;
+    std::unordered_set<EEUnit *> mUnits;
+    bool locked{};
+    EEUnitPicker *GetLock() { return this; }
+    bool TryEnter() { if (locked) return false; return locked = true; }
+    void Leave() { assert(locked); locked = false; }
+    bool Contains(EEUnit *u) { assert(locked); return mUnits.count(u); }
+} gUnitPicker;
 struct {
     EEPlayer *mPlayers[2];
     EEPlayer *GetCurrentPlayer() { return mPlayers[1]; }
@@ -209,6 +219,15 @@ int main() {
     gUnitPicker = {&entry, 1, 1};
     auto *picker = layer::as<ee_pick_list *>(&gUnitPicker);
     assert(pick_entry_get_unit(pick_list_entry(picker, 0)) == u && !pick_list_entry(picker, 1));
+    unsigned long entries = 0, unique = 0;
+    gUnitPicker.locked = true;
+    assert(native_picker_counts(&entries, &unique) == 0 && gUnitPicker.locked);
+    gUnitPicker.locked = false;
+    assert(native_picker_counts(&entries, &unique) == -1 && !gUnitPicker.locked);
+    gUnitPicker.mUnits.insert(&unit);
+    assert(native_picker_counts(&entries, &unique) == 1 && entries == 1 && unique == 1 && !gUnitPicker.locked);
+    gUnitPicker.mCount = 2;
+    assert(native_picker_counts(&entries, &unique) == -1 && !gUnitPicker.locked);
     EEMap map{};
     auto *m = layer::as<ee_map *>(&map);
     assert(map_tile_lit(m, 2, 1) && !map_tile_lit(m, -1, 0) && !map_tile_lit(m, 2, 4));
