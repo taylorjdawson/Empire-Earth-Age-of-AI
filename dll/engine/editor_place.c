@@ -55,8 +55,10 @@ internal ee_ui_control *g_ep_box;
 internal uint32_t g_ep_shown;          // the box's display mode as made
 internal ee_ui_control *g_ep_field[EP_FIELDS];
 internal uint32_t g_ep_field_shown[EP_FIELDS];
+#ifndef EE_MOD_NATIVE
 internal void *g_ep_vt[40];            // the number fields' vtable (+1), its RTTI pointer first
 internal long (__thiscall *g_ep_mouse_up)(ee_ui_control *);   // UIEditBox's
+#endif
 
 internal int ep_on_map(int x, int y) {
     ee_map *map = game_map();
@@ -249,10 +251,14 @@ internal void __cdecl hook_ep_preview(float *loc) {
     int block = ep_block_on(v, n);
     // the game's preview sees its one ghost: several of a type it would lay out as a granary's farms (a farm placed alone
     // is such a type), and the block's checks would run twice. Inside the lock: the fill doesn't see the vector short.
+#ifdef EE_MOD_NATIVE
+    native_editor_preview(loc, block);
+#else
     if (block) ghost_units_set_end(1);
     ghost_unit_preview(loc);
+    if (block) ghost_units_set_end(n);
+#endif
     if (block) {
-        ghost_units_set_end(n);
         int rows = ep_count(EP_ROWS), columns = ep_count(EP_COLUMNS);
         ep_block_fit(v, (uint32_t)rows * (uint32_t)columns);
         if (ghosts_changed()) ep_block_lay(v, rows, columns);
@@ -264,11 +270,13 @@ internal void __cdecl hook_ep_preview(float *loc) {
 
 // a click in a number field selects what it holds: it holds a 1 from the start, and a digit typed after it would make 15 of
 // 5. At the button's release: while it is down the mouse's moves still drag a selection of their own
+#ifndef EE_MOD_NATIVE
 internal long __thiscall hook_ep_mouse_up(ee_ui_control *box) {
     long r = g_ep_mouse_up(box);
     edit_box_select_text(box);
     return r;
 }
+#endif
 // a label (its word) or a number field holding 1, next on the line; hidden until the panel is placing
 internal void ep_field_add(int i, const char *label, float *left, float width, float top, ee_ui_form *form, int *index) {
     float rect[4] = { top + EP_HEIGHT, *left, *left + width, top };   // bottom, left, right, top
@@ -278,11 +286,13 @@ internal void ep_field_add(int i, const char *label, float *left, float width, f
                              : edit_box_line_new((unsigned)(EP_ID + 1 + i), EP_FIELD_CHARS, rect, form, index);
     if (c && !label) {
         edit_box_set_text(c, w);
+#ifndef EE_MOD_NATIVE
         if (!g_ep_mouse_up && edit_box_vtable_copy(g_ep_vt, (int)(sizeof g_ep_vt / sizeof *g_ep_vt))) {
             g_ep_mouse_up = (long (__thiscall *)(ee_ui_control *))*edit_box_vtable_mouse_up(g_ep_vt);
             *edit_box_vtable_mouse_up(g_ep_vt) = (void *)hook_ep_mouse_up;
         }
         if (g_ep_mouse_up) *(void ***)c = g_ep_vt + 1;
+#endif
     }
     wstring_free(w);
     *left += width;
@@ -348,6 +358,7 @@ internal void ep_form_add(float left, float top, ee_ui_form *form, int *index) {
     }
 }
 internal void ep_panel_init(ee_se_unit *p, ee_ui_control *list, ee_ui_form *form, int *index) {
+    g_ep_panel = p;
     ep_form_add(ui_control_get_left(list) + 6.0f, ui_control_get_bottom(list) + EP_FORM_DOWN, form, index);
     float top = ui_control_get_bottom(list) + EP_GAP, left = ui_control_get_left(list) + 6.0f;
     float rect[4] = { top + EP_HEIGHT, left, left + EP_WIDTH, top };   // bottom, left, right, top
@@ -360,7 +371,6 @@ internal void ep_panel_init(ee_se_unit *p, ee_ui_control *list, ee_ui_form *form
     ui_check_box_label_yellow((ui_check_box *)box);
     ui_check_box_check((ui_check_box *)box, 1);
     editor_units_add_control(form, box);
-    g_ep_panel = p;
     g_ep_box = box;
     g_ep_shown = ui_control_get_mode_now(box);
     ui_control_set_display_mode(box, 0);
@@ -373,7 +383,9 @@ internal void ep_panel_init(ee_se_unit *p, ee_ui_control *list, ee_ui_form *form
     ep_field_add(EP_COLUMNS, NULL, &left, EP_FIELD_WIDTH, top, form, index);
 }
 internal void __thiscall hook_ep_update(ee_se_unit *p) {
+#ifndef EE_MOD_NATIVE
     eese_unit_update(p);
+#endif
     if (p != g_ep_panel) return;
     editor_orders_tick();   // the selected units' orders drawn, the cursor
     if (g_ep_clear) {
@@ -396,12 +408,24 @@ internal void ep_panel_delete(ee_se_unit *p) {
     editor_orders_hide();
     ee_ui_control **form[4] = { &g_ep_form_label, &g_ep_form, &g_ep_mode, &g_ep_clear };
     for (int i = 0; i < 4; i++) {
+#ifdef EE_MOD_NATIVE
+        native_editor_delete(*form[i]);
+#else
         if (*form[i]) ((void (__thiscall *)(void *, int))(*(void ***)*form[i])[0])(*form[i], 1);
+#endif
         *form[i] = NULL;
     }
+#ifdef EE_MOD_NATIVE
+    native_editor_delete(g_ep_box);
+#else
     if (g_ep_box) OBJ_DELETE(g_ep_box);
+#endif
     for (int i = 0; i < EP_FIELDS; i++) {
+#ifdef EE_MOD_NATIVE
+        native_editor_delete(g_ep_field[i]);
+#else
         if (g_ep_field[i]) ((void (__thiscall *)(void *, int))(*(void ***)g_ep_field[i])[0])(g_ep_field[i], 1);
+#endif
         g_ep_field[i] = NULL;
     }
     g_ep_box = NULL;

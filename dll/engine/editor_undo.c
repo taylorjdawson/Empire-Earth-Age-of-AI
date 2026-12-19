@@ -109,6 +109,9 @@ internal void eu_clear(void) {
     g_eu_stroke_open = 0;
     g_eu_open = g_eu_depth = 0;
     g_eu_stroke_vt = NULL;
+#ifdef EE_MOD_NATIVE
+    for (int i = 0; i < g_eu_late_n; i++) native_editor_release(g_eu_late[i].u);
+#endif
     free(g_eu_late);
     g_eu_late = NULL;
     g_eu_late_n = 0;
@@ -281,6 +284,9 @@ internal void eu_settle(void) {
         }
     }
     free(p);
+#ifdef EE_MOD_NATIVE
+    for (int i = 0; i < g_eu_late_n; i++) native_editor_release(g_eu_late[i].u);
+#endif
     free(g_eu_late);
     g_eu_late = NULL;
     g_eu_late_n = 0;
@@ -299,6 +305,9 @@ internal void eu_make(const struct eu_unit *r) {
     if (!b) return;
     g_eu_late = b;
     g_eu_late[g_eu_late_n].was = r->id;
+#ifdef EE_MOD_NATIVE
+    native_editor_retain(u);
+#endif
     g_eu_late[g_eu_late_n++].u = u;
 }
 internal void eu_pose(const struct eu_unit *r) {
@@ -401,15 +410,21 @@ internal void editor_undo_hotkeys(ee_editor_form *form) {
     if (redo) ui_form_add_ctrl_hotkey(form, 0x15, redo);   // DIK_Y
 }
 
+#ifdef EE_MOD_NATIVE
+// Each hook handles exactly one action kind. No dependency on the compiler's vtable layout.
+#define EU_TAG(a) ((void *)__func__)
+#else
+#define EU_TAG(a) (*(void **)a)
+#endif
 #define EU_HOOK(site, klass, stroke) \
-    internal void __thiscall hook_eu_##site(ee_##site *a) { eu_before(*(void **)a, stroke, stroke != 1); eesea_##klass##_run(a); eu_after(); }
+    internal void __thiscall hook_eu_##site(ee_##site *a) { eu_before(EU_TAG(a), stroke, stroke != 1); eesea_##klass##_run(a); eu_after(); }
 EU_HOOK(se_place_unit, place_unit, 0)
 EU_HOOK(se_place_wall, place_wall, 0)
 EU_HOOK(se_place_gate, place_gate, 0)
 EU_HOOK(se_delete, delete_unit, 0)
 // the right-button drag's turn, or its formation (editor_formation.c): a turn at every move of the mouse, one step a drag
 internal void __thiscall hook_eu_se_rotate(ee_se_rotate *a) {
-    eu_before(*(void **)a, 3, 1);
+    eu_before(EU_TAG(a), 3, 1);
     if (!editor_formation_turn(a)) eesea_rotate_units_run(a);
     eu_after();
 }
@@ -419,7 +434,7 @@ EU_HOOK(se_paint_mountains, paint_moutains, 1)
 // the terrain paint: its units listed only if its terrain scatters objects
 internal void __thiscall hook_eu_se_paint_terrain(ee_se_paint_terrain *a) {
     const ee_terrain *t = terrain_at((uint32_t)se_paint_terrain_get_terrain(a));
-    eu_before(*(void **)a, 1, t && terrain_get_objects_n(t) > 0);
+    eu_before(EU_TAG(a), 1, t && terrain_get_objects_n(t) > 0);
     eesea_paint_terrain_run(a);
     eu_after();
 }
@@ -440,9 +455,9 @@ internal void __thiscall hook_eu_minimap(ee_minimap *m, int x_lo, int x_hi, int 
 }
 // a move: the pick-up opens the step, the putting down closes it
 internal void __thiscall hook_eu_se_move(ee_se_move *a) {
-    int same = g_eu_stroke_vt == *(void **)a && g_eu_open && !se_move_get_lift(a);
+    int same = g_eu_stroke_vt == EU_TAG(a) && g_eu_open && !se_move_get_lift(a);
     if (same) { eesea_move_unit_run(a); return; }
-    eu_before(*(void **)a, 2, 1);
+    eu_before(EU_TAG(a), 2, 1);
     eesea_move_unit_run(a);
     eu_after();
 }

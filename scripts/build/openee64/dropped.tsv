@@ -44,8 +44,7 @@ draw_small_record_get_pos	static assertion failed due to requirement 'sizeof(vec
 draw_small_record_opacity	not yet (not reached in a game): Layer: &((EERenderShadow*)rec)->mOpacity (fields.tsv already maps ee_draw_small_record.opacity -> EERenderShadow::mOpacity). Its only caller is collect.c's units walk, entered through collect_thunk / patch_insn6_call. That patch is not installed on OpenEE64 (engine_d
 draw_small_record_set_pos	static assertion failed due to requirement 'sizeof(GE3DPoint) == 0': no plain way from his type to ours: a hand-written adapter
 dropoff_check	read as adapter: Agree. EXE 0x48fd38 / EE 0x48b367 is EECPResourceManager::BuildSettlementFor(EEComplexUnit*) (functions.tsv; exe text at src/Empire Earth/AI Thread/EECPResourceManager.cpp:589 marked EE_OVERRIDABLE(ai), AoC's text at src/Art of Conquest/Empire Earth/AI Thread/EECPResourceManager.cpp
-edit_box_line_new	not yet (not reached in a game): A layer edit_box_make(id, chars, multi_line, rect, form, index) that runs `new UIEditBox(...)` with the editor font and bumps *index. After that this wrapper is KEEP. Callers are editor_place.c and terrain_filter.c. Their hooks (patch_se_unit_init/update, patch_map_p
-edit_box_new	not yet (not reached in a game): A layer edit_box_make over UIEditBox's constructor. After that this wrapper is KEEP. Its caller editor_search.c also needs edit_box_vtable_copy (missing) and patch_se_unit_list_add (not served).
+edit_box_new	refused: native_editor_search builds a typed subclass instead of copying a vtable
 editor_form_init	call to member function 'EEUIFScenarioEditor' is ambiguous
 editor_selection_n	not yet (not reached in a game): Serve editor_form_selection_at as &EEUIFScenarioEditor::mSelectedUnits (std::vector<EEUnit*>, EEUIFScenarioEditor.h:114), or a layer editor_selection_n = mSelectedUnits.size(). Callers editor_formation.c / editor_orders.c depend on patch_se_command_move / patch_edito
 editor_selection_unit	not yet (not reached in a game): Same as editor_selection_n: EEUIFScenarioEditor::mSelectedUnits[i], or serve editor_form_selection_at. The editor hooks that reach it are not served.
@@ -74,7 +73,7 @@ eese_instructions_init	no matching member function for call to 'EESEInstructions
 eese_player_screen_init	no matching member function for call to 'EESEPlayerScreen'
 eese_tab_init	no matching function for call to 'as'
 eese_trigger_screen_init	no matching member function for call to 'EESETriggerScreen'
-eese_unit_destroy	too many arguments to function call, expected 0, have 1
+eese_unit_destroy	refused: engine owns editor panel lifetime and dispatches made and closed events
 eesea_exit_scenario_init	no matching function for call to 'as'
 eesea_lasso_init	'EESETSOUnitList::ChangeSelectionIndex' is not a member of class 'EESEALasso'
 eesea_mouse_click_init	'EESETSOUnitList::ChangeSelectionIndex' is not a member of class 'EESEAMouseClick'
@@ -561,7 +560,7 @@ eeuifse_paint_tabbed_to	'EEUIFMGMainGroup::Virtual08' is not a member of class '
 eeuifse_paint_update_keyboard	'EEUnitGoal::GetStartAction' is not a member of class 'EEUIFSEPaint'
 eeuifse_redo_button_up	'EEUIFSEUndo::ButtonUp' is not a member of class 'EEUIFSERedo'
 eeuifse_redo_init	no matching function for call to 'as'
-eeuifse_terrain_destroy	too many arguments to function call, expected 0, have 1
+eeuifse_terrain_destroy	refused: engine owns editor panel lifetime and dispatches made and closed events
 eeuifse_undo_init	no matching function for call to 'as'
 eeuifsee_map_type_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuifsees_elevation_init	no matching function for call to 'as'
@@ -602,10 +601,7 @@ garrison_goal_get_dest_z	expected unqualified-id
 garrison_goal_init	no matching function for call to 'as'
 garrison_goal_set_dest_z	expected unqualified-id
 ghost_unit_init	no matching function for call to 'as'
-ghost_units_drop_last	retail only: retail-only: editor block placement (EEGhostUnit vector internals); patch_se_ghost_preview not served
-ghost_units_set_end	retail only: retail-only: editor block placement vector surgery; patch_se_ghost_preview not served
-ghosts_enter	retail only: retail-only: editor block-placement lock via 32-bit TSCriticalSection import; patch_se_ghost_preview not served
-ghosts_leave	retail only: retail-only: editor block-placement lock; patch_se_ghost_preview not served
+ghost_units_set_end	refused: native_editor_preview scopes the single-ghost vector to the stock callback
 goal_dest_z_at	expected unqualified-id
 goal_move_at_game	'EEUGLocation::EEUGLocation' is not a member of class 'EEUnitGoal'
 graphic_effect_colour_at	static assertion failed due to requirement 'sizeof (layer::obj(o)->mParam5) == sizeof(vec3)': his type and ours differ in size
@@ -618,7 +614,6 @@ graphics_held_at	reinterpret_cast from 'volatile bool *' to 'uint8_t *' (aka 'un
 graphics_lock	retail only: retail render lock for drawlist.c hook_acquire (patch_acquire has no override on OpenEE64)
 graphics_message	static assertion failed due to requirement 'sizeof(void *) == 0': no plain way from his type to ours: a hand-written adapter
 ground_point	too many arguments to function call, expected 0, have 2
-ground_tell	retail only: retail-only: editor undo's ground notification; patch_se_* editor installers not served
 hook_messages_register	retail only: retail-only: call-site patch of messages_register; OpenEE64 registers via messages.cpp mod_msg_install
 icon_bar_init	no matching member function for call to 'EEUICUnitIconBar'
 icon_bar_mouse_l_button_down	'EEUIMiniMap::MouseLButtonDown' is not a member of class 'EEUICUnitIconBar'
@@ -652,7 +647,6 @@ material_get_colour	static assertion failed due to requirement 'sizeof(vec3) == 
 material_get_polygon_count	refused: his uint32_t* over the material's unsigned longs per level of detail (8 bytes on Linux and macOS) - his code reads and sets them one at a time: material_lod_first/_count, material_set_lod_first/_count
 material_get_polygon_first	refused: his uint32_t* over the material's unsigned longs per level of detail (8 bytes on Linux and macOS) - his code reads and sets them one at a time: material_lod_first/_count, material_set_lod_first/_count
 material_set_colour	static assertion failed due to requirement 'sizeof(GEColor) == 0': no plain way from his type to ours: a hand-written adapter
-mesh_set_color_index	not yet (not reached in a game): layer: GETerrainMesh::SetColorFromColorTableIndex(x, y, index) on the mesh object
 mesh_surface_z	not yet (not reached in a game): layer: GETerrainMesh::GetMeshZ and GETerrainMesh::GetWaterInfo (bit 0x80), plus serve mesh_z and mesh_has_tile
 mod_msg_build	retail only: retail factory for the mod message; OpenEE64 registers layer::ModMessage (kind 0xaf) through EEModRegisterClass instead
 mod_msg_execute	retail only: vtable slot of the retail hand-built message; replaced by layer::ModMessage::Execute (openee64/api/messages.cpp)
@@ -697,9 +691,7 @@ rts_graphics_message	static assertion failed due to requirement 'sizeof(void *) 
 save_action_init	variable has incomplete type 'struct ustring'
 scen_mgr_effect	'EESETSEffect::Deactivate' is not a member of class 'EEScenarioManager'
 scen_mgr_object	'EESETSETObjectToArea::Store' is not a member of class 'EEScenarioManager'
-scenario_read	use of undeclared identifier 'LoadSavedGameFile'
 se_blank_map_init	no matching function for call to 'as'
-se_color_list_add_colors	not yet (not reached in a game): layer: EESEUITerrainColorLB's add of an item, given a std::vector<GEColor> built from n rgb triples
 se_color_list_mouse_r_button_down	'EEUnitGoal::GetStartAction' is not a member of class 'EESEUITerrainColorLB'
 se_color_list_mouse_r_button_up	'EEUnitGoal::GetStartAction' is not a member of class 'EESEUITerrainColorLB'
 se_delete_init	no matching function for call to 'as'
@@ -709,13 +701,11 @@ se_elevation_init	no matching member function for call to 'EEUIFSEElevation'
 se_paint_area_init	no matching function for call to 'as'
 se_random_map_init	no matching function for call to 'as'
 se_save_init	no matching function for call to 'as'
-se_terrain_color_type_push	not yet (not reached in a game): layer: push_back on EEUIFSETerrain's colour-type vector (the member behind se_terrain_color_types_at)
 se_terrain_destroy	too many arguments to function call, expected 0, have 1
-se_terrain_init	no matching member function for call to 'EEUIFSETerrain'
+se_terrain_init	refused: engine owns editor panel lifetime and dispatches made and closed events
 se_test_init	no matching function for call to 'as'
-se_unit_delete_by_id	not yet (not reached in a game): layer: construct a real EESEADeleteUnit with mUnitId and mPlayer set, then call its Virtual4 (run)
 se_unit_destroy	too many arguments to function call, expected 0, have 1
-se_unit_init	no matching member function for call to 'EESEUnit'
+se_unit_init	refused: engine owns editor panel lifetime and dispatches made and closed events
 sel_pack	use of undeclared identifier 'CompressUnits'
 select_msg_init	read as adapter: Agree. EEMSelectUnits(const GERectangle&, long, unsigned char) is // FUNCTION: EXE 0x4c5d7f (EEMessage.cpp:6831, the only 3-argument rectangle constructor) and float[4] is a GERectangle, but his storage is the retail 0x138 (game_new(size_eem_select_units), messages.c:201; static mem
 server_sent_at	reinterpret_cast from 'volatile unsigned long *' to 'uint32_t *' (aka 'unsigned int *') casts away qualifiers
@@ -736,7 +726,6 @@ status_button_init	no matching member function for call to 'EEUIFMGStatusButton'
 strategy_init	read as adapter: Agree: 0x477084 is the default ctor (EECPCombatStrategy.h:15 '// 0x77084', functions.tsv row 477084), but ag_launch (attack.c:742-746) constructs into uint8_t strat_mem[0x50] while our 64-bit EECPCombatStrategy is 0x58 bytes (vptr 8 + std::vector 24 + 4 floats + long + short + 7 lon
 task_init	read as adapter: Agree with the first reader: 0x44162F is the default ctor (EECPAGTask.h:13 '// 0x4162f', functions.tsv row 44162f; the empty argument list cannot pick the copy ctor), but ag_launch (dll/ai/attack.c:742-744) constructs into uint8_t task_mem[0x40] while our 64-bit EECPAGTask is 0x48 b
 terrain_pool_move	retail only: x86 code patch in retail Low-Level Engine.dll; OpenEE64 has its own renderer
-terrain_refresh	not yet (not reached in a game): a layer terrain_refresh (or map_terrain_current_at) over OpenEE64's terrain mesh: the flag/static GETerrainMesh::UpdateVisibleTerrain checks before re-reading the corner colours (spec/game/map.cs:550 terrain_current), i.e. mark the visible terrain dirty so the colour
 tile_has_tree	use of undeclared identifier 'GetTileHasTree'
 transform_mul_export	retail only: retail Low-Level Engine.dll export; collect_install calls it unconditionally at install, so the missing.h stub logs once, and the NULL it returns is the right answer
 ts_cs_import	retail only: retail Low-Level Engine.dll export; the UI and ghost locks need layer versions of ui_lock_try/ui_lock_leave/ghosts_enter, not this

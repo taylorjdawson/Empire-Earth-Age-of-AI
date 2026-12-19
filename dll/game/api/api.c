@@ -49,6 +49,20 @@ void native_clear_draw_bars(void *rec);
 uintptr_t native_shadow_key(const ee_dmg_model *g);
 #define draw_shadow_key native_shadow_key
 #define draw_anim_key(g, anim) ((uintptr_t)graphics_anim_texture((g), (anim)))
+int native_editor_units(void (*made)(ee_se_unit *, int *, ee_ui_form *), void (*closed)(ee_se_unit *),
+                        void (*update)(ee_se_unit *), int (*listed)(int));
+int native_editor_terrain(void (*made)(ee_se_terrain *, int *, ee_ui_form *, void *), void (*closed)(ee_se_terrain *));
+ee_ui_control *native_editor_search(unsigned id, const float rect[4], ee_ui_form *form, int *index,
+                                    void (*changed)(ee_ui_control *));
+void native_editor_delete(ee_ui_control *control);
+unsigned long *native_color_slots(uint8_t *sets, unsigned i, unsigned *n);
+ee_color_type *native_editor_color_type(unsigned i);
+void native_editor_set_color(void *mesh, unsigned long x, unsigned long y, unsigned long set);
+void native_editor_set_water(void *mesh, unsigned long x, unsigned long y);
+void *native_editor_effects(void);
+void native_editor_preview(float *loc, int block);
+void native_editor_retain(ee_unit *unit);
+void native_editor_release(ee_unit *unit);
 ee_ui_control *native_diplomacy_edit(unsigned id, unsigned long chars, const float rect[4], ee_ui_form *form,
                                      int *index, long (*keyboard)(ee_ui_control *, int, long));
 // Native training uses an actual EETown. The expansion is a mod of the same game.

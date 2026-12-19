@@ -17,8 +17,10 @@
 internal int g_es_on;
 internal ee_se_unit *g_es_panel;       // the editor's units panel, while it is
 internal ee_ui_control *g_es_box;
+#ifndef EE_MOD_NATIVE
 internal void *g_es_vt[40];            // the box's vtable (+1), its RTTI pointer first
 internal ui_control_update_keyboard_fn g_es_keyboard;   // UIEditBox's
+#endif
 internal char g_es_text[64];           // the box's text the list was last built for
 internal char g_es_word[ES_WORDS][32];
 internal int g_es_words;
@@ -67,13 +69,13 @@ internal int es_match(int type) {
     return 1;
 }
 
-internal void __thiscall hook_es_add(ee_se_unit_list *list, int type) {
-    if (g_es_words && !es_match(type)) { g_es_left_out++; return; }
-    se_unit_list_add(list, type);
+internal int es_listed(int type) {
+    if (!g_es_words || es_match(type)) return 1;
+    g_es_left_out++;
+    return 0;
 }
 
-internal int __thiscall hook_es_keyboard(ee_ui_control *box) {
-    int r = g_es_keyboard(box);
+internal void es_changed(ee_ui_control *box) {
     const char *t = box == g_es_box && g_es_panel ? edit_text(box) : NULL;
     char now[sizeof g_es_text];
     os_strcpyn(now, t ? t : "", sizeof now);
@@ -85,20 +87,35 @@ internal int __thiscall hook_es_keyboard(ee_ui_control *box) {
         g_es_refills++;
         if (g_log) log_locked("# editor: unit search \"%s\": %u types left out\n", g_es_text, g_es_left_out - before);
     }
-    return r;
 }
 
-internal void *__thiscall hook_es_init(ee_se_unit *p, int *index, ee_ui_form *form, void *font, uint32_t arg) {
-    void *r = se_unit_init(p, index, form, font, arg);
+#ifndef EE_MOD_NATIVE
+internal void __thiscall hook_es_add(ee_se_unit_list *list, int type) {
+    if (es_listed(type)) se_unit_list_add(list, type);
+}
+
+internal int __thiscall hook_es_keyboard(ee_ui_control *box) {
+    int r = g_es_keyboard(box);
+    es_changed(box);
+    return r;
+}
+#endif
+
+internal void es_made(ee_se_unit *p, int *index, ee_ui_form *form) {
     ee_ui_control *list = (ee_ui_control *)se_unit_get_list(p);
-    if (!list) return r;   // (a box of a panel before this one is its form's: a form deletes its panels with it)
+    if (!list) return;   // (a box of a panel before this one is its form's: a form deletes its panels with it)
     ep_panel_init(p, list, form, index);
-    if (!g_es_on) return r;
+    if (!g_es_on) return;
     float top = ui_control_get_top(list), left = ui_control_get_left(list);
     float rect[4] = { top - ES_GAP, left, left + ES_WIDTH - 1.0f, top - ES_GAP - ES_HEIGHT };   // bottom, left, right, top
+#ifdef EE_MOD_NATIVE
+    ee_ui_control *box = native_editor_search(ES_ID, rect, form, index, es_changed);
+    if (!box) return;
+#else
     ee_ui_control *box = edit_box_new(ES_ID, rect, form, index);
-    if (!box) return r;
+    if (!box) return;
     *(void ***)box = g_es_vt + 1;
+#endif
     ui_control_set_bg_opacity(box, 0.4f);   // as the panel's own controls
     editor_units_add_control(form, box);
     g_es_panel = p;
@@ -106,25 +123,48 @@ internal void *__thiscall hook_es_init(ee_se_unit *p, int *index, ee_ui_form *fo
     es_set_text("");
     if (g_log) log_locked("# editor: unit search box at %.0f,%.0f (the list %.0f,%.0f - %.0f,%.0f)\n", left, rect[3],
                           left, top, ui_control_get_right(list), ui_control_get_bottom(list));
+}
+
+#ifndef EE_MOD_NATIVE
+internal void *__thiscall hook_es_init(ee_se_unit *p, int *index, ee_ui_form *form, void *font, uint32_t arg) {
+    void *r = se_unit_init(p, index, form, font, arg);
+    es_made(p, index, form);
     return r;
 }
+#endif
 
 // the panel deleted (the editor closed): the box first - the panel deletes its own controls only, the moment they go
 // (a control's destructor doesn't take it out of its form: the form is going too)
-internal void *__thiscall hook_es_delete(ee_se_unit *p, uint8_t flags) {
+internal void es_closed(ee_se_unit *p) {
     ep_panel_delete(p);
     if (p == g_es_panel) {
+#ifdef EE_MOD_NATIVE
+        native_editor_delete(g_es_box);
+        es_set_text("");
+#else
         if (g_es_box) OBJ_DELETE(g_es_box);
+#endif
         g_es_box = NULL;
         g_es_panel = NULL;
         if (g_log) log_locked("# editor: unit search box deleted with the panel (%u searches)\n", g_es_refills);
     }
+}
+
+#ifndef EE_MOD_NATIVE
+internal void *__thiscall hook_es_delete(ee_se_unit *p, uint8_t flags) {
+    es_closed(p);
     return eese_unit_destroy(p, flags);
 }
+#endif
 
 internal void editor_search_install(void) {
     g_es_on = g_set.editor_unit_search;
-    int n = 0, of = 0;
+    int of = 0;
+#ifdef EE_MOD_NATIVE
+    int panel = native_editor_units(es_made, es_closed, hook_ep_update, g_es_on ? es_listed : NULL);
+    int search = panel == 3;
+#else
+    int n = 0;
     if (g_es_on) {
         void **kb = edit_box_vtable_copy(g_es_vt, (int)(sizeof g_es_vt / sizeof *g_es_vt));
         if (kb) {
@@ -133,9 +173,11 @@ internal void editor_search_install(void) {
             n = 1 + patch_se_unit_list_add(hook_es_add);
         }
     }
+    int search = n == 2;
     // the panel's two: the sanity check's box is there whatever the search does (editor_place.c)
     int panel = patch_se_unit_init(hook_es_init) + patch_se_unit_delete(hook_es_delete) + patch_se_unit_update(hook_ep_update);
+#endif
     int preview = patch_se_ghost_preview(hook_ep_preview, &of);
-    if (g_log) fprintf(g_log, "# editor: editor_unit_search=%d%s, sanity check box %s\n", g_es_on, !g_es_on ? "" : n == 2 ? " (hooked)" : " (FAILED)",
+    if (g_log) fprintf(g_log, "# editor: editor_unit_search=%d%s, sanity check box %s\n", g_es_on, !g_es_on ? "" : search ? " (hooked)" : " (FAILED)",
                        panel == 3 && preview == of ? "hooked" : "FAILED");
 }

@@ -1316,3 +1316,273 @@ extern "C" uint32_t eeuie_grab_scroll_execute(eeuie_grab_scroll *self, ee_ui_for
     auto* call = CameraDispatch::current;
     return call->forwarded(sNext_camera_grab(layer::obj<EEUIEGrabScroll>(self), layer::obj<UIForm>(form), call->entity));
 }
+
+#include "ee/EEUIFSEUndo.h"
+#include "ee/EEUIFSERedo.h"
+#include "ee/EESEADeleteUnit.h"
+
+extern "C" void se_undo_queue(int redo)
+{
+    EEAction* action = redo ? static_cast<EEAction*>(new EEARedo) : new EEAUndo;
+    gUserInterface->PostAction(action);
+    action->Dereference(); // the queue now holds its own reference
+}
+
+extern "C" void eesea_delete_unit_run(ee_se_delete*);
+extern "C" void se_unit_delete_by_id(int id, int player)
+{
+    unsigned long serial = static_cast<uint32_t>(id);
+    auto* unit = gWorld.GetUnit(serial);
+    if (!unit || !unit->mPlayer || unit->mPlayer->mPlayerID != player) return;
+    EESEADeleteUnit action(EESEADeleteUnit::Immediate{}, serial, player);
+    eesea_delete_unit_run(layer::as<ee_se_delete*>(&action));
+}
+
+static int (*sEditorRead)(void*, int, int, uint8_t);
+extern "C" long (*sNext_se_quick_read)(FSFileSpec&, bool, bool, bool)
+    __asm__(EE_MOD_DECORATED("?LoadSavedGameFile@@YAJAEAVFSFileSpec@@_N11@Z$next", AGE_NEXT_se_quick_read));
+
+long LoadSavedGameFile(FSFileSpec& inFile, bool inArg2, bool inQuiet, bool inResumeGraphics)
+{
+    if (sEditorRead) return sEditorRead(&inFile, inArg2, inQuiet, inResumeGraphics);
+    return sNext_se_quick_read(inFile, inArg2, inQuiet, inResumeGraphics);
+}
+
+extern "C" int patch_se_quick_read(int (*hook)(void*, int, int, uint8_t))
+{
+    sEditorRead = hook;
+    return hook != nullptr;
+}
+
+extern "C" int scenario_read(void *spec, int a, int b, uint8_t c)
+{
+    return static_cast<int>(sNext_se_quick_read(*static_cast<FSFileSpec*>(spec), a, b, c));
+}
+
+#include "ee/EEUIFSEPaint.h"
+#include "ee/EESEAPaint.h"
+#include "ee/EEUIFSETerrain.h"
+
+extern "C" unsigned se_terrain_color_type_count(const ee_se_terrain *p)
+{
+    return static_cast<unsigned>(layer::obj<EEUIFSETerrain>(p)->mColorTypes.size());
+}
+
+extern "C" void se_terrain_color_type_pop(ee_se_terrain *p)
+{
+    layer::obj<EEUIFSETerrain>(p)->mColorTypes.pop_back();
+}
+
+extern "C" void se_terrain_color_type_push(ee_se_terrain *p, ee_color_type *t)
+{
+    layer::obj<EEUIFSETerrain>(p)->mColorTypes.push_back(layer::obj<EETerrainTypeTable>(t));
+}
+
+extern "C" uint32_t se_color_list_count(ee_se_color_list *list)
+{
+    return static_cast<uint32_t>(layer::obj<EESEUITerrainColorLB>(list)->GetLineCount());
+}
+
+extern "C" void se_color_list_remove(ee_se_color_list *list, uint32_t index)
+{
+    layer::obj<EESEUITerrainColorLB>(list)->DeleteLine(index);
+}
+
+extern "C" void se_color_list_select(ee_se_color_list *list, uint32_t index, uint8_t notify, uint8_t scroll)
+{
+    layer::obj<EESEUITerrainColorLB>(list)->ChangeSelectionIndex(index, notify, scroll);
+}
+
+extern "C" void se_color_list_add_colors(ee_se_color_list *list, float (*colors)[3], unsigned n)
+{
+    std::vector<GEColor> line;
+    line.reserve(n);
+    for (unsigned i = 0; i < n; ++i) line.emplace_back(colors[i][0], colors[i][1], colors[i][2]);
+    layer::obj<EESEUITerrainColorLB>(list)->AppendLine(line);
+}
+
+#include "ee/EEScenarioEditorIDs.h"
+#include "ee/EEModNative.h"
+
+namespace layer {
+extern const EEModHost* gModHost;
+extern const EEMod* gMod;
+}
+
+namespace {
+using EditorChanged = void (*)(ee_ui_control*);
+class EditorField final : public UIEditBox {
+    EditorChanged mChanged;
+public:
+    EditorField(unsigned id, unsigned long chars, const GERectangle& rect, UIForm* form,
+                unsigned long index, EditorChanged changed)
+        : UIEditBox(id, gU531930, chars, false, rect, form, index, 2, changed != nullptr, false), mChanged(changed) {}
+
+    long UpdateKeyboard() override
+    {
+        long result = UIEditBox::UpdateKeyboard();
+        if (mChanged) mChanged(layer::as<ee_ui_control*>(static_cast<UIControl*>(this)));
+        return result;
+    }
+
+    long MouseLButtonUp() override
+    {
+        long result = UIEditBox::MouseLButtonUp();
+        if (!mChanged) SelectText();
+        return result;
+    }
+};
+
+bool editorSlot(ee_ui_form* form, int* index)
+{
+    return form && index && *index >= 0 && static_cast<unsigned>(*index) < layer::obj<UIForm>(form)->GetControlCount();
+}
+
+void addEditorControl(ee_ui_form* form, ee_ui_control* c, long tab)
+{
+    auto* editor = static_cast<EEUIFScenarioEditor*>(layer::obj<UIForm>(form));
+    auto* control = layer::obj<UIControl>(c);
+    char name[64];
+    snprintf(name, sizeof name, "Editor%ld_%lu", tab, control->GetIndex());
+    // The panel owns even a refused control. The engine detaches accepted controls before closed.
+    editor->AddModControl(*layer::gMod, name, control, tab);
+}
+
+using UnitsMade = void (*)(ee_se_unit*, int*, ee_ui_form*);
+using UnitsEvent = void (*)(ee_se_unit*);
+using TerrainMade = void (*)(ee_se_terrain*, int*, ee_ui_form*, void*);
+using TerrainClosed = void (*)(ee_se_terrain*);
+static UnitsMade unitsMade;
+static UnitsEvent unitsClosed, unitsUpdate;
+static int (*unitListed)(int);
+static TerrainMade terrainMade;
+static TerrainClosed terrainClosed;
+
+void onUnitsMade(EESEUnit* panel, EEUIFScenarioEditor* editor, unsigned long& index)
+{
+    if (index > INT_MAX) return;
+    int next = static_cast<int>(index);
+    unitsMade(layer::as<ee_se_unit*>(panel), &next, layer::as<ee_ui_form*>(static_cast<UIForm*>(editor)));
+    index = next;
+}
+
+void onUnitsClosed(EESEUnit* panel, EEUIFScenarioEditor*) { unitsClosed(layer::as<ee_se_unit*>(panel)); }
+void onUnitsUpdate(EESEUnit* panel, EEUIFScenarioEditor*) { unitsUpdate(layer::as<ee_se_unit*>(panel)); }
+bool onUnitListed(long type, long, long, bool listed) { return listed && unitListed(static_cast<int>(type)); }
+
+void onTerrainMade(EEUIFSETerrain* panel, EEUIFScenarioEditor* editor, unsigned long& index)
+{
+    if (index > INT_MAX) return;
+    int next = static_cast<int>(index);
+    terrainMade(layer::as<ee_se_terrain*>(panel), &next, layer::as<ee_ui_form*>(static_cast<UIForm*>(editor)),
+                editor->GetTabFont(kEditorTabTerrain));
+    index = next;
+}
+
+void onTerrainClosed(EEUIFSETerrain* panel, EEUIFScenarioEditor*) { terrainClosed(layer::as<ee_se_terrain*>(panel)); }
+
+template <typename Callback>
+bool editorEvent(const char* name, Callback callback)
+{
+    return layer::gModHost && layer::gMod &&
+           layer::gModHost->mOn(*layer::gMod, name, reinterpret_cast<EEModFunction>(callback));
+}
+}
+
+extern "C" int native_editor_units(UnitsMade made, UnitsEvent closed, UnitsEvent update, int (*listed)(int))
+{
+    unitsMade = made;
+    unitsClosed = closed;
+    unitsUpdate = update;
+    unitListed = listed;
+    // Register creation last. A failed registration must never leave a panel with no cleanup.
+    if (!editorEvent<EEModEditorUnitsFunction>("editor_units_closed", onUnitsClosed) ||
+        !editorEvent<EEModEditorUnitsFunction>("editor_units_update", onUnitsUpdate) ||
+        (listed && !editorEvent<EEModEditorUnitListedFunction>("editor_unit_listed", onUnitListed)) ||
+        !editorEvent<EEModEditorUnitsMadeFunction>("editor_units_made", onUnitsMade)) return 0;
+    return 3;
+}
+
+extern "C" int native_editor_terrain(TerrainMade made, TerrainClosed closed)
+{
+    terrainMade = made;
+    terrainClosed = closed;
+    return editorEvent<EEModEditorTerrainFunction>("editor_terrain_closed", onTerrainClosed) &&
+           editorEvent<EEModEditorTerrainMadeFunction>("editor_terrain_made", onTerrainMade) ? 2 : 0;
+}
+
+extern "C" void editor_units_add_control(ee_ui_form *form, ee_ui_control *c)
+{
+    addEditorControl(form, c, kEditorTabUnits);
+}
+
+extern "C" void editor_terrain_add_control(ee_ui_form *form, ee_ui_control *c)
+{
+    addEditorControl(form, c, kEditorTabTerrain);
+}
+
+extern "C" void native_editor_delete(ee_ui_control *control)
+{
+    if (control) delete layer::obj<UIControl>(control);
+}
+
+extern "C" ee_ui_control *native_editor_search(unsigned id, const float rect[4], ee_ui_form *form, int *index,
+                                               EditorChanged changed)
+{
+    if (!gU531930 || !editorSlot(form, index)) return nullptr;
+    UIControl* control = new EditorField(id, 5, controlRectangle(rect), layer::obj<UIForm>(form), *index, changed);
+    ++*index;
+    return layer::as<ee_ui_control*>(control);
+}
+
+extern "C" ee_ui_control *edit_box_line_new(unsigned id, unsigned long chars, const float rect[4],
+                                            ee_ui_form *form, int *index)
+{
+    if (!gU531930 || !editorSlot(form, index)) return nullptr;
+    UIControl* control = new EditorField(id, chars, controlRectangle(rect), layer::obj<UIForm>(form), *index, nullptr);
+    ++*index;
+    return layer::as<ee_ui_control*>(control);
+}
+
+extern "C" ee_ui_control *check_box_new(unsigned id, const void *text, const float rect[4],
+                                        ee_ui_form *form, int *index)
+{
+    if (!gU531934 || !text || !editorSlot(form, index)) return nullptr;
+    UIControl* box = new UICheckBox(id, *static_cast<const UWideString*>(text), gU531934, controlRectangle(rect),
+                                    layer::obj<UIForm>(form), *index, 0, false);
+    ++*index;
+    return layer::as<ee_ui_control*>(box);
+}
+
+extern "C" void ui_check_box_check(ui_check_box *box, int on)
+{
+    layer::obj<UICheckBox>(box)->SetChecked(on != 0);
+}
+
+extern "C" ee_ui_control *combo_box_new(unsigned id, void *font, const float rect[4], ee_ui_form *form, int *index)
+{
+    if (!font || !editorSlot(form, index)) return nullptr;
+    auto* box = new UIComboBox(id, 1, {}, static_cast<GEFont*>(font), controlRectangle(rect), 300,
+                               layer::obj<UIForm>(form), *index, 255, 0);
+    ++*index;
+    box->SetListBoxAlwaysDirty(true);
+    return layer::as<ee_ui_control*>(static_cast<UIControl*>(box));
+}
+
+extern "C" void combo_box_append(ui_combo_box *box, void *wstr)
+{
+    layer::obj<UIComboBox>(box)->AppendLine(*static_cast<UWideString*>(wstr));
+}
+
+extern "C" void combo_box_select(ui_combo_box *box, unsigned line)
+{
+    layer::obj<UIComboBox>(box)->SetCurrentSelection(line);
+}
+
+extern "C" void combo_box_style(ui_combo_box *box)
+{
+    auto* combo = layer::obj<UIComboBox>(box);
+    combo->GetGEText()->SetFgColor(GEColor(0.99607843f, 0.96862745f, 0.1254902f));
+    combo->GetGEText()->SetIsTransparent(true);
+    combo->SetListBoxSelectedBgColor(GEColor(0.0f, 0.0f, 1.0f));
+}

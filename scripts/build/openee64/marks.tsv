@@ -113,3 +113,24 @@ patch_key_scroll_execute	EEUIEKeyboardScroll::ProcessEvent	long EEUIEKeyboardScr
 patch_hot_key_zoom_execute	EEUIEHotKeyZoom::ProcessEvent	long EEUIEHotKeyZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEScrollZoomEvents.cpp
 patch_grab_scroll_execute	EEUIEGrabScroll::ProcessEvent	long EEUIEGrabScroll::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEScrollZoomEvents.cpp
 patch_wheel_zoom_execute	EEUIEWheelZoom::ProcessEvent	long EEUIEWheelZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEWheelZoom.cpp
+patch_se_blank_map	EESEACreateBlankMap::Virtual4	void EESEACreateBlankMap::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEACreateBlankMap.cpp
+patch_se_random_map	EESEACreateRandomMap::Virtual4	void EESEACreateRandomMap::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEACreateRandomMap.cpp
+patch_se_place_unit	EESEAPlaceUnit::Virtual4	void EESEAPlaceUnit::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAPlaceUnit.cpp
+patch_se_place_wall	EESEAPlaceWall::Virtual4	void EESEAPlaceWall::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAPlaceWall.cpp
+patch_se_place_gate	EESEAPlaceGate::Virtual4	void EESEAPlaceGate::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAPlaceGate.cpp
+patch_se_delete	EESEADeleteUnit::Virtual4	void EESEADeleteUnit::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEADeleteUnit.cpp
+patch_se_move	EESEAMoveUnit::Virtual4	void EESEAMoveUnit::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAMoveUnit.cpp
+patch_se_rotate	EESEARotateUnits::Virtual4	void EESEARotateUnits::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEARotateUnits.cpp
+patch_se_paint_area	EESEAPaintArea::Virtual4	void EESEAPaintArea::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAPaintArea.cpp
+patch_se_paint_terrain	EESEAPaintTerrain::Virtual4	void EESEAPaintTerrain::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAPaintTerrain.cpp
+patch_se_paint_elevation	EESEAPaintElevation::Virtual4	void EESEAPaintElevation::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAPaintElevation.cpp
+patch_se_paint_mountains	EESEAPaintMoutains::Virtual4	void EESEAPaintMoutains::Virtual4()	src/Empire Earth/Scenario Editor Actions/EESEAPaintMoutains.cpp
+patch_se_undo	EEAUndo::Virtual4	void EEAUndo::Virtual4()	src/Empire Earth/Scenario Editor/EEUIFSEUndo.cpp
+patch_se_redo	EEARedo::Virtual4	void EEARedo::Virtual4()	src/Empire Earth/Scenario Editor/EEUIFSERedo.cpp
+patch_minimap_redraw	EEMiniMap::RedrawRect	void EEMiniMap::RedrawRect(long inLeft, long inRight, long inBottom, long inTop)	src/Empire Earth/Map/EEMiniMap.cpp
+patch_map_paint_terrain	EEMap::PaintTerrainRect	void EEMap::PaintTerrainRect(long inLeft, long inRight, long inTop, long inBottom, long inTerrain, long inCliff)	src/Empire Earth/Map/EEMap.cpp
+patch_map_paint_colors	EEMap::PaintEditorColors	void EEMap::PaintEditorColors(long inLeft, long inRight, long inTop, long inBottom, long inCliff)	src/Empire Earth/Map/EEMap.cpp
+patch_ambient_can_place	EEEditorCanPlant	bool EEEditorCanPlant(EEPlayer* inPlayer, long inType, long inX, long inY, bool inSkipPlayerChecks, long inIgnoreOwner)	src/Empire Earth/Scenario Editor Actions/EESEAPaintTerrain.cpp
+patch_se_quick_read	LoadSavedGameFile	long LoadSavedGameFile(FSFileSpec& inFile, bool inArg2, bool inQuiet, bool inResumeGraphics)	src/Empire Earth/Persistent/EESaveLoad.cpp
+patch_se_ghost_preview	EEPreviewEditorPlacement	void EEPreviewEditorPlacement(const GE2DPoint& inLocation)	src/Empire Earth/Scenario Editor/EESEUnit.cpp
+patch_mesh_color_table	EEInstallTerrainPalette	void EEInstallTerrainPalette(GETerrainMesh* inMesh, std::vector<GEColor>& inColors)	src/Empire Earth/Map/EEMap.cpp

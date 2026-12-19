@@ -61,7 +61,11 @@ internal LONG g_gc_fx_told;   // boxes told (the pipe's picture draw)
 internal void ground_effects_tell(void) {
     if (!g_gc_fx.on) return;
     g_gc_fx.on = 0;
+#ifdef EE_MOD_NATIVE
+    void *fx = native_editor_effects();
+#else
     void *fx = *(void **)editor_ground_listeners_at();
+#endif
     if (!fx || !game_map()) return;
     ground_changed(fx, g_gc_fx.x0 - GC_FX_MARGIN, g_gc_fx.y1 + GC_FX_MARGIN, g_gc_fx.x1 + GC_FX_MARGIN, g_gc_fx.y0 - GC_FX_MARGIN);
     g_gc_fx_told++;
