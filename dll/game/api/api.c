@@ -36,6 +36,7 @@ ee_attack_group *native_launch_attack_group(ee_player *pl, const int *serials, i
 // Native transports can decline the whole order before the game makes any goals.
 int patch_idle_unload(int (*block)(ee_unit *));
 int patch_ferry_gatherers(int (*block)(ee_unit *, int, int));
+int patch_carrier_idle(int (*keep)(ee_player *, ee_unit *));
 #else
 #include "game/api/types.h"        // the game's objects typed: ee_player *, ee_unit * ...
 #include "game/api/builds.h"       // the exe builds the mod knows: the spec's builds (ee, aoc)

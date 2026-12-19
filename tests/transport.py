@@ -42,9 +42,13 @@ with tempfile.TemporaryDirectory() as folder:
     dock = section(ROOT / 'openee64/api/map.cpp', 'extern "C" int dock_shore_ok(', 'extern "C" ee_grid_cell')
     space = section(ROOT / 'openee64/api/map.cpp', 'extern "C" int space_dock_ok(', 'extern "C" void tile_change_kind(')
     (work / 'docks.inc').write_text(terrain + dock + space)
-    (work / 'filters.inc').write_text(section(landing, 'internal int ld_transport_slot(', '#ifndef EE_MOD_NATIVE'))
+    (work / 'filters.inc').write_text(section(landing, 'internal int ld_transport_slot(', 'internal void ld_fu_watch('))
     (work / 'adapters.inc').write_text(section(ROOT / 'openee64/api/unit.cpp', '// over: EECPPersonnel::UnloadTransport',
                                               '// over: EEBuildWallGhosts'))
+    sources = section(landing, 'enum { LD_FU_SUBGROUP', 'internal void ld_fu_native(')
+    watch = section(landing, 'internal struct ld_fu {', 'internal void ld_fu_check(')
+    dispatch = section(landing, 'internal void ld_fu_watch(', '#else')
+    (work / 'watch.inc').write_text(sources + watch + dispatch + '#endif\n')
     (work / 'retry.inc').write_text(section(landing, 'internal unsigned g_ld_retry_refused;', "// the game's idle-transport"))
     (work / 'destination.inc').write_text(section(ROOT / 'openee64/api/goal.cpp', 'extern "C" int goal_get_unload_x(',
                                                  'extern "C" int goal_get_water2_x('))

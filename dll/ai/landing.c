@@ -337,7 +337,15 @@ __attribute__((naked, used)) void goalset_read_thunk(void) {
 // itself never refuses there; for that caller the goal is taken and not given (the goal's few bytes are lost).
 internal unsigned g_ld_refused, g_ld_kept_goal;
 internal void ld_fu_given(ee_goal *g, int ok);   // below (the game's unload orders to landing transports)
+#ifdef EE_MOD_NATIVE
+// Native orders can be identified at dispatch, without a retail constructor address.
+enum { LD_FU_SUBGROUP, LD_FU_RETRY };
+internal void ld_fu_native(ee_unit *u, ee_goal *goal, int source);
+#endif
 internal char __thiscall hook_asg_give_goal(ee_attack_subgroup *sg, ee_unit *u, ee_goal *goal, int a, int prio) {
+#ifdef EE_MOD_NATIVE
+    ld_fu_native(u, goal, LD_FU_SUBGROUP);
+#endif
     if (!is_vanilla(attack_subgroup_get_player(sg)) && (landing_leads(sg) || fleet_refuses(sg, u) || mass_refuses(sg, u, goal) || expand_refuses(sg, u) || cover_refuses(sg, u) || own_transport(u))) {   // the fleet (fleet.c): its ships in any subgroup; mass.c; expand.c; cover.c
         g_ld_refused++;
         if (from_land_handoff((uintptr_t)__builtin_return_address(0))) { g_ld_kept_goal++; return 1; }
@@ -783,12 +791,12 @@ internal int ld_open_water(ivec2 p, unsigned ocean, ivec2 *o) {
     return 0;
 }
 
-internal void ld_fu_forget(ee_goal *g);   // below (the game's unload orders to landing transports)
+internal void ld_fu_forget(ee_goal *g, const char *reason);   // below (the game's unload orders to landing transports)
 internal int convoy_lifeboat(ee_player *pl, ee_unit *sh);   // convoy.c LIFEBOAT: under fire, to a beach - left alone
 internal void ld_fu_check(uint32_t now);
 internal ee_goal *ld_unload(ee_unit *sh, ivec2 p) {
     ee_goal *g = goal_unload(sh, p.x, p.y, g_land_flag);
-    if (g) ld_fu_forget(g);
+    if (g) ld_fu_forget(g, "replaced by the landing's");
     return g;
 }
 // called off with soldiers aboard: each transport unloads on the land nearest to it (at home)
@@ -2517,8 +2525,14 @@ internal void ld_fu_log(struct ld_fu *f, const char *what, int now_aboard) {
     int k = 0, lx = -1, ly = -1, live = ld_same(f->sh, f->sh_id) && ld_alive(f->sh);
     while (k < l->nships && !(l->ships[k] == f->sh && l->ships_id[k] == f->sh_id)) k++;
     if (k < l->nships) { lx = l->phase == 3 && !l->staged ? l->stage.x : l->unload[k].x; ly = l->phase == 3 && !l->staged ? l->stage.y : l->unload[k].y; }
-    if (g_log) fprintf(g_log, "# ldforeign: P%d 0x%X at %.1f min (phase %d, wave state %d): unload at %d,%d, the landing's point %d,%d, ship at %d,%d - %s, aboard %d -> %d\n",
-                       f->p, (unsigned)unload_site_at(f->site), f->t / 60000.0, f->phase, l->wst, f->x, f->y, lx, ly,
+#ifdef EE_MOD_NATIVE
+    const char *origin = f->site == LD_FU_RETRY ? "TransportIdle" : "subgroup";
+#else
+    char origin[16];
+    snprintf(origin, sizeof origin, "0x%X", (unsigned)unload_site_at(f->site));
+#endif
+    if (g_log) fprintf(g_log, "# ldforeign: P%d %s at %.1f min (phase %d, wave state %d): unload at %d,%d, the landing's point %d,%d, ship at %d,%d - %s, aboard %d -> %d\n",
+                       f->p, origin, f->t / 60000.0, f->phase, l->wst, f->x, f->y, lx, ly,
                        live ? unit_get_x(f->sh) : -1, live ? unit_get_y(f->sh) : -1, what, f->aboard, now_aboard);
     f->sh = NULL;
 }
@@ -2529,9 +2543,9 @@ internal void ld_fu_given(ee_goal *g, int ok) {   // a subgroup's vf57 or the ga
             else ld_fu_log(&g_fu[j], "refused", g_fu[j].aboard);
         }
 }
-internal void ld_fu_forget(ee_goal *g) {   // the landing's own unload goal at that address: the old one is gone
+internal void ld_fu_forget(ee_goal *g, const char *reason) {   // another order at that address: the old one is gone
     for (int j = 0; j < 16; j++)
-        if (g_fu[j].sh && g_fu[j].g == g) ld_fu_log(&g_fu[j], g_fu[j].state == 2 ? "replaced by the landing's" : "never its goal", g_fu[j].aboard);
+        if (g_fu[j].sh && g_fu[j].g == g) ld_fu_log(&g_fu[j], g_fu[j].state == 2 ? reason : "never its goal", g_fu[j].aboard);
 }
 internal void ld_fu_check(uint32_t now) {
     for (int j = 0; j < 16; j++) {
@@ -2571,7 +2585,21 @@ internal int ld_block_ferry(ee_unit *tr, int x, int y) {
     if (g_log) fprintf(g_log, "# landing: P%d's transport %d (phase %d) - the game's transport manager wanted it for a crossing to %d,%d: refused\n", p, k, g_ld[p].phase, x, y);
     return 1;
 }
-#ifndef EE_MOD_NATIVE
+internal void ld_fu_watch(ee_unit *tr, ee_goal *g, int site, int p, int x, int y) {
+    int j = 0;
+    while (j < 15 && g_fu[j].sh) j++;
+    if (g_fu[j].sh) ld_fu_log(&g_fu[j], "dropped from the list", g_fu[j].aboard);
+    g_fu[j] = (struct ld_fu){ tr, g, site, p, x, y, unit_count_inside(tr), 0, g_ld[p].phase, game_time(), unit_get_serial(tr) };
+}
+#ifdef EE_MOD_NATIVE
+internal void ld_fu_native(ee_unit *u, ee_goal *goal, int source) {
+    if (!g_log || !goal || !goal_is_unload(goal)) return;
+    int p = ld_transport_slot(u, NULL);
+    if (p < 0) return;
+    ld_fu_forget(goal, "new dispatch");
+    ld_fu_watch(u, goal, source, p, goal_get_unload_x(goal), goal_get_unload_y(goal));
+}
+#else
 internal ee_goal *__thiscall hook_unload_ctor(ee_goal *g, ee_unit *tr, int x, int y, int flag) {
     uintptr_t ret = (uintptr_t)__builtin_return_address(0) - 5;
     if (unload_from_rm(ret)) return ld_block_ferry(tr, x, y) ? NULL : goal_unload_init(g, tr, x, y, flag);
@@ -2582,13 +2610,7 @@ internal ee_goal *__thiscall hook_unload_ctor(ee_goal *g, ee_unit *tr, int x, in
         g_foreign_unload[site]++;
         if (g_log) fprintf(g_log, "# landing: P%d's transport %d (phase %d) told to unload at %d,%d by the game (call at 0x%X)\n", p, k, g_ld[p].phase, x, y, (unsigned)ret);
         ee_goal *r = goal_unload_init(g, tr, x, y, flag);
-        int j = 0;
-        while (j < 15 && g_fu[j].sh) j++;
-        if (r) {
-            if (g_fu[j].sh) ld_fu_log(&g_fu[j], "dropped from the list", g_fu[j].aboard);
-            g_fu[j] = (struct ld_fu){ tr, r, site, p, x, y, unit_count_inside(tr), 0, g_ld[p].phase,
-                                      game_time(), unit_get_serial(tr) };
-        }
+        if (r) ld_fu_watch(tr, r, site, p, x, y);
         return r;
     }
     return goal_unload_init(g, tr, x, y, flag);
@@ -2602,6 +2624,9 @@ internal ee_goal *__thiscall hook_unload_ctor(ee_goal *g, ee_unit *tr, int x, in
 // otherwise the new goal is deleted, never given (the caller does not touch it after this call)
 internal unsigned g_ld_retry_refused;
 internal void __thiscall hook_unload_retry_give(ee_unit *u, ee_goal *goal, int slot) {
+#ifdef EE_MOD_NATIVE
+    ld_fu_native(u, goal, LD_FU_RETRY);
+#endif
     if (goal && expand_ship(u) && !expand_unload_ok(u, goal_get_unload_x(goal), goal_get_unload_y(goal))) {   // an outpost's ferry (expand.c)
         ld_fu_given(goal, 0);
         OBJ_DELETE(goal);

@@ -175,6 +175,33 @@ extern "C" int is_projectile_class(const void *pc)
     return std::strcmp(layer::class_name(typeid(theClass)), layer::class_name(typeid(EEUCProjectile))) == 0 ? 1 : 0;
 }
 
+// over: EEUnitClass::ActionChanged
+// Both editions call the unmarked UnitGoalDone in the idle case. The naval and space
+// buildings forward it here. Keep the original action (including the expansion's) and
+// mask only the hand-back of a held carrier. With another order queued the computer
+// player already leaves it detached. Transports need the real flag for TransportIdle.
+extern "C" { typedef int (*carrier_idle_filter)(ee_player *, ee_unit *); }
+static carrier_idle_filter sKeepCarrier;
+extern "C" int patch_carrier_idle(carrier_idle_filter keep)
+{
+    sKeepCarrier = keep;
+    return keep != NULL;
+}
+extern "C" void (*sNext_carrier_idle)(EEUnitClass*, EEComplexUnit*) __asm__(EE_MOD_DECORATED("?ActionChanged@EEUnitClass@@UEAAXPEAVEEComplexUnit@@@Z$next", AGE_NEXT_carrier_idle));
+void EEUnitClass::ActionChanged(EEComplexUnit* inUnit)
+{
+    if (sKeepCarrier && inUnit->mCommand && inUnit->mCommand->mType == kActionIdle &&
+        inUnit->mIsDetachedFromAI && inUnit->mPlayer && inUnit->mPlayer->mComputerPlayer == inUnit->mPlayer &&
+        !inUnit->mGoalQueues.empty() && inUnit->mGoalQueues[0].mGoals.size() <= 1 &&
+        sKeepCarrier(layer::as<ee_player *>(inUnit->mPlayer), layer::as<ee_unit *>(inUnit))) {
+        inUnit->mIsDetachedFromAI = false;
+        sNext_carrier_idle(this, inUnit);
+        inUnit->mIsDetachedFromAI = true;
+        return;
+    }
+    sNext_carrier_idle(this, inUnit);
+}
+
 // over: EEUnitClass::FireShot
 // over: EEUnitClass::FireOnAttackFrame
 extern "C" { typedef void (*fire_hook)(ee_unit_type *, ee_unit *); }
