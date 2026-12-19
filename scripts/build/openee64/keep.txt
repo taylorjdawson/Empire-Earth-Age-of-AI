@@ -4,6 +4,7 @@ airport_piece_size
 build_is
 build_mgr_get_base
 build_mgr_has_base
+building_level_ground
 chat_send
 class_is_building
 class_is_ship

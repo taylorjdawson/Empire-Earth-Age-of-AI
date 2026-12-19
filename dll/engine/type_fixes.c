@@ -13,7 +13,12 @@
 internal int g_tf_done;   // all set
 
 internal void type_fixes_step(void) {
-    if (g_tf_done || !build_is("aoc")) return;
+    if (g_tf_done) return;
+#ifdef EE_MOD_NATIVE
+    if (!native_economy_aoc()) return;   // the expansion is an active mod of the same executable
+#else
+    if (!build_is("aoc")) return;
+#endif
     ee_unit_type *td = ut_has(UT(B_ROBOTIC_FARM)) ? type_data(UT(B_ROBOTIC_FARM)) : NULL;
     if (!td) return;   // not loaded yet
     if (unit_type_get_no_slope_rule(td)) {

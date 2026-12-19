@@ -66,6 +66,12 @@ internal void map_ground_set(ee_map *map, const float *h) {
         for (int x = 0; x < n; x++)
             if (tiles[y * n + x]) mesh_compute_shorelines(mesh, (unsigned long)x, (unsigned long)y);
 }
+// These types keep the slope. The native adapter uses the matching EEUnitClass IDs.
+internal inline int building_keeps_ground(int id) {
+    return id == (int)value_unit_type_type_farm || id == (int)value_unit_type_type_camera_marker || id == (int)value_unit_type_type_granary
+        || id == (int)value_unit_type_type_granary_improved;
+}
+
 // THE GROUND UNDER A NEW BUILDING (the player 2026-12-06, the town start's Settlements and towers standing in slopes:
 // "the buildings arent properly placed, flattening the ground or refusing if not possible ... shouldnt there be a
 // single path of how to place a building that would prevent this?"): what every create of the game's does first
@@ -78,8 +84,7 @@ internal void map_ground_set(ee_map *map, const float *h) {
 internal int building_level_ground(ee_map *map, ee_unit_type *td, int x, int y) {
     int s = td ? unit_type_get_size(td) : 0, id = td ? unit_type_get_id(td) : -1, n = map ? (int)map_get_size(map) : 0;
     if (s < 2 || x < 0 || y < 0 || x + s > n || y + s > n || !unit_type_is_land_building(td)) return 0;
-    if (id == (int)value_unit_type_type_farm || id == (int)value_unit_type_type_camera_marker || id == (int)value_unit_type_type_granary
-        || id == (int)value_unit_type_type_granary_improved) return 0;
+    if (building_keeps_ground(id)) return 0;
     float lo = -1;
     for (int cy = y; cy <= y + s; cy++)
         for (int cx = x; cx <= x + s; cx++) {
