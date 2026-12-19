@@ -1,9 +1,9 @@
 # A2 media loading and first-user wall preparation
 
 Pair AI production `14a5e181` and tests `0145043e` (base `f632aa9f`)
-with engine `05bd3ae` (base `57d8967f`). The engine branch tip
-`ac4de60` has the same tree as `05bd3ae`. It cancels an intermediate
-experiment with storage for folded extensions. Only `05bd3ae` is needed.
+with engine `05bd3ae` (base `57d8967f`). The published engine branch uses
+`05bd3ae`. A local experiment with storage for folded extensions was
+reverted and excluded from the integration.
 The AI fixtures used the combined arm64 host at `8d58aaa`.
 
 ## Ownership

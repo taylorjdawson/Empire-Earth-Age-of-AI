@@ -2,9 +2,10 @@
 
 [OpenEE64 #7](https://github.com/taylorjdawson/OpenEE64/issues/7) · [Exact pair and host setup](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
 
-This checkpoint combines the four branches and test harness work from AI `22c001be` with
-engine `57d8967fef4beaa6eda3d2cd6f734d85df90902e`. The module cannot link
-yet. The pinned classic build remains separate.
+The Mac module links against OpenEE64 `8d58aaa406f3ac4c73510f480beaa0f22520204d`.
+All eight previously called blockers are clear. This is an experimental
+local build. Classic 1.0.7 remains separate. Live activation, game progress
+and multiplayer require separate evidence.
 
 ## Reproduce
 
@@ -14,6 +15,10 @@ object directory with its entry IR. From this AI checkout run the following.
 
 ```sh
 export OPENEE64_TARGET=macos-arm64
+for t in aircraft_effects effect_lifetime media_load
+do
+    "$PY" -IB "$OPENEE64/tests/mods/$t.py" 57d8967f || exit 1
+done
 for t in gather_credit exit_credit escape_sort map_list diplomacy_button startup map_persistence player_events
 do
     "$PY" -IB "$OPENEE64/tests/mods/$t.py" --check-target || exit 1
@@ -41,7 +46,8 @@ for t in clipping diplomacy_edit simulation camera_audio draw_records editor_inp
          summary_graphs render_maps diplomacy_button diplomacy_callers diplomacy_ui camera_range \
          startup editor_placement mixer render_walk \
          editor_controls camera_input render_fill player_events menu_guards wall_buffers \
-         chat_waits match_setup scenario_tests render_passes scenario_harness
+         chat_waits match_setup scenario_tests render_passes scenario_harness \
+         aircraft_effects effect_lifetime media_load module_layout module_trial
 do
     "$PY" -IB "tests/$t.py" || exit 1
 done
@@ -52,23 +58,38 @@ done
 "$PY" -IB scripts/build/openee64_posix.py "$OPENEE64" "$OPENEE64_TARGET" 2 --check
 ```
 
-The host accounting and export checks, thirteen binding tests without skips,
-50 offline fixtures and four repository checks passed. The last command
-exited 1 before linking. See [the eight remaining calls](#next-split).
-The Python binding run emitted an existing unclosed-file warning from
-the engine's `tools/ee.py` while reading build lists. No test was skipped.
-Two engine builds produced identical override tables and export sets.
-Both passed the 1,024-launch paratrooper regression and terrain checks
-on the expansion sources. Retail data checks were unavailable.
+After the strict check passes, build and package the module.
+
+```sh
+"$PY" -IB scripts/build/openee64_posix.py "$OPENEE64" "$OPENEE64_TARGET" 8
+GAME="$OPENEE64/build/xbuild/$OPENEE64_TARGET/game"
+```
+
+See [private staging and trial verification](a2-module-layout.md).
+Use a pristine app and a fresh copy of the converted assets for each
+trial. Stage the paired expansion before Age of AI. Sign the copied
+libraries and app locally, then run the following before starting the
+game. APP names the private bundle containing the staged resources.
+
+```sh
+"$PY" -IB tests/macos_bundle.py --game "$GAME" --app "$APP"
+```
+
+The signed bundle check matched all 755 AI and 2,160 expansion imports
+from the executable, including 48 shared override targets. The binding
+suite now requires a successful strict check. The engine checks include
+1,024 paratrooper launches and terrain failure cases. Full retail table
+trees were unavailable. The Python engine and settings readers emitted
+existing file-handle warnings.
 
 | arm64 check | Previous | Combined |
 | --- | ---: | ---: |
-| Matching override references | 240/240 | 279/279 |
+| Matching override references | 279/279 | 286/286 |
 | ABI conflicts | 0 | 0 |
 | Marked targets without a definition | 0 | 0 |
 | Unbound UI adapters | 0 | 0 |
-| Called functions with generated placeholder bodies | 180 | 1 |
-| Called installers that report failure | 47 | 7 |
+| Called functions with generated placeholder bodies | 1 | 0 |
+| Called installers that report failure | 7 | 0 |
 
 The historical reader groups both ResearchNode overloads together and flags
 the name as ambiguous. The control checks the exact symbols, requires the
@@ -79,16 +100,27 @@ The historical reader identifies two manual fallbacks by name even after
 implementation. The production check now inspects the actual call paths
 for attack task validation and creation, both formation guards, registration
 and goal tracking. A negative test removes each connection in turn.
-The compiled source spans 66 translation units. Direct calls include test
+The compiled source spans 69 translation units. Direct calls include test
 and optional code and do not measure what runs during a match.
 
-## Simulation, drawing, chat and scenarios
+## Native loading and effects
 
-This pair adds 36 host entries to the previous 624, with 19 for
-simulation, 16 for presentation and one for AI. The export tests
-preserve all 39,292 earlier symbols among 39,378 exports and check both callers of the lobby
-display helper. All 410 AoC chains must stay unchanged. Both peers
-must use the same source, modules, settings and load order.
+Seven new host entries cover six simulation paths and one presentation
+path. All 660 earlier marks and 39,378 earlier exports remain. The totals
+are now 667 marks and 39,400 exports. All 410 expansion overrides remain.
+Keep source, data, settings and load order identical on both peers.
+
+- [Aircraft](a2-aircraft-effects.md) checks the four impact and splash
+  decisions against the stock fallback, including the expansion airplane.
+- [Effect lifetime](a2-effect-lifetime.md) checks queued removals, live
+  references and pose restoration while the host owns the tick.
+- [Native acquisition](a2-media-load.md) replaces the retail graphics lock and acquire hook.
+  Require the model manager's private preparation path, publication and
+  retry. Wall skirts can use the native renderer. The folded extension
+  builder has no consumer for its unfolding table. Exercise that code in
+  the isolated fixture and reject it in production.
+
+## Previous simulation, drawing, chat and scenario changes
 
 * [Simulation and diplomacy](a2-neutral-state.md) covers team rebuilding,
   gate and healing rules, reload timing, aim, group markers, map choices
@@ -269,41 +301,16 @@ the combined counts and the shared action dispatch.
 
 ## Next split
 
-Set `A2_ENGINE_CALLS=1` as above for one line per outstanding engine
-target. Each line includes its owner and every direct caller, even outside
-the engine. The area totals below count a shared name once. The wider
-directory totals can overlap. The control rejects an unassigned source.
+1. Run the isolated classic control and two computer trial in sequence.
+   Check real override order, player takeover, economy rows and ticks with
+   the [private trial checker](a2-module-layout.md). A successful link or a
+   menu screenshot alone cannot prove those behaviors.
+2. Exercise aircraft crashes, held effects, repeated wall loads, clipping
+   and Option drag on the live build. Keep concurrent drawing disabled.
+3. Compare repeated seeded openings, saves and reloads. Investigate any
+   first divergent tick before trying a paired build.
+4. Use separate Macs with matching settings, modules and load order for
+   join, mixed-build rejection and long-game tests. Keep #7 open.
 
-| Area | Placeholders before → now | Failed installers before → now | Next work |
-| --- | ---: | ---: | --- |
-| clipping | 0 → 0 | 0 → 0 | Check UI lifetimes and color persistence after linking. |
-| simulation | 1 → 0 | 7 → 0 | Check reload randomness and teams on matching peers. |
-| camera-audio | 0 → 0 | 0 → 0 | Exercise live input, timing, audio and capture after linking. |
-| draw-records | 1 → 1 | 20 → 7 | Resolve acquisition and six wreck-effect sites. |
-| Total | 2 → 1 | 27 → 7 | Eight distinct engine targets remain. |
-
-The remaining missing function is `graphics_lock` in `hook_acquire`.
-The installer `patch_acquire` belongs to `draw_many_install`. The other
-six installers belong to `collect_install`. The audit includes optional
-and test code. Game, voice, test, screen and AI files have no direct
-calls to either category.
-
-Suggested assignments for the next round
-
-1. Media acquisition. Establish exclusive ownership inside
-   `EEGraphicObject::LoadMedia` using the loader's own lock. Retain the
-   counted-user, failure and retry cases from the media fixture. Cover
-   `graphics_lock` and `patch_acquire` together.
-2. Plane and helicopter effects. Trace both `Step2` paths and the AoC
-   airplane override. Cover both splash and crash calls for each type
-   with release and stock comparisons.
-3. Effect lifetime. Handle `patch_effects_step` and `patch_unit_remove_effect`
-   at the manager update and unit death sites. Retain both player and
-   tick-end callbacks and check removal while references are held.
-4. Integration. Retest the exact host and AoC exports and all native
-   callers. Attempt a module link only after the strict check succeeds.
-   Check module layout, string data, load order and classic startup
-   separately before reserving any match.
-
-No game, live module load, save/reload, visual or audio check or paired
-LAN trial ran. Keep the installed classic build separate.
+Use `A2_ENGINE_CALLS=1` to identify owners if the direct-call counts
+regress. Optional and test calls remain in the inventory.
