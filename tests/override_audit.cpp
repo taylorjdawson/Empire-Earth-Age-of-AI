@@ -56,7 +56,7 @@ struct EEComplexUnit : host::EEComplexUnit {
     void SetGoal(EEUnitGoal*, bool, long);
 };
 struct EECPUnitManager {
-    bool vanilla = false;
+    bool vanilla = false, hasPlayer = true;
     int wanted = 0, calls = 0;
     void Update(unsigned long);
     long GetWantedCitizens();
@@ -69,7 +69,10 @@ struct { long mCurrentPlayer = 3; } gWorld;
 volatile unsigned g_own_hits = 0;
 
 // The citizen hook, with synthetic player and worker queries.
-extern "C" ee_player* unit_mgr_get_player(ee_unit_mgr* m) { return reinterpret_cast<ee_player*>(m); }
+extern "C" ee_player* unit_mgr_get_player(const ee_unit_mgr* m) {
+    if (!layer::obj<const EECPUnitManager>(m)->hasPlayer) return nullptr;
+    return reinterpret_cast<ee_player*>(const_cast<ee_unit_mgr*>(m));
+}
 extern "C" int is_vanilla(ee_player* p) { return layer::obj<EECPUnitManager>(p)->vanilla; }
 extern "C" int unit_mgr_citizens(ee_unit_mgr*) { return 4; }
 extern "C" int hook_cit_wanted(ee_unit_mgr*);
@@ -116,6 +119,7 @@ int main()
 {
     outer.Update(0x100000001ul);
     assert(outer.wanted == 17 && inner.wanted == 17);
+    assert(!patch_citizens_wanted(nullptr));
     assert(patch_citizens_wanted(hook_cit_wanted) == 1);
     assert(!patch_citizens_wanted([](ee_unit_mgr*) { return -1; }));
     assert(outer.GetWantedCitizens() == 17); // opening demand
@@ -125,11 +129,16 @@ int main()
     outer.vanilla = true;
     outer.Update(0x100000001ul);
     assert(outer.wanted == 17);
+    outer.vanilla = false;
+    outer.hasPlayer = false;
+    outer.Update(0x100000001ul);
+    assert(outer.wanted == 17);
 
     EEComplexUnit u;
     EEUnitGoal first, second, third;
     u.SetGoal(&first, true, 0);
     assert(u.starts == 0 && u.mActiveGoal == &first);
+    assert(!patch_goalset_read(nullptr));
     assert(patch_goalset_read(token) && !patch_goalset_read(other));
     u.SetGoal(&second, true, -1);
     u.SetGoal(&second, true, 1);
@@ -148,6 +157,11 @@ int main()
 
     RTSUnit a, b, c, empty;
     empty.FreeNode();
+    a.mTileNode = new host::Node{nullptr, &host::head};
+    host::head.mFirst = &a;
+    a.FreeNode();
+    assert(host::head.mFirst == &a && !a.mTileNode); // no guard until installed
+    assert(!patch_unit_node_free(nullptr, nullptr));
     int sites = 2;
     assert(patch_unit_node_free(token, &sites) == 2 && sites == 4);
     assert(!patch_unit_node_free(other, nullptr));
@@ -161,10 +175,11 @@ int main()
     assert(host::head.mFirst == &c && c.mTileNode->mPrev == &host::head);
     c.FreeNode();
     empty.FreeNode();
-    assert(!host::head.mFirst && frees == 5);
+    assert(!host::head.mFirst && frees == 6);
 
     victim.TakeHit(&attacker, 0x100000001L, 3, 0);
     assert(alerts == 1 && hits == 1 && !g_own_hits);
+    assert(!patch_attack_alert(nullptr));
     assert(patch_attack_alert(token) && !patch_attack_alert(other));
     victim.TakeHit(&attacker, 0x100000001L, 3, 1);
     assert(alerts == 3 && hits == 3 && g_own_hits == 1);

@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as folder:
 typedef struct ee_unit_mgr ee_unit_mgr;
 typedef struct ee_player ee_player;
 int unit_mgr_citizens_wanted(ee_unit_mgr*);
-ee_player* unit_mgr_get_player(ee_unit_mgr*);
+ee_player* unit_mgr_get_player(const ee_unit_mgr*);
 int is_vanilla(ee_player*);
 int unit_mgr_citizens(ee_unit_mgr*);
 ''' + section(ROOT / 'dll/ai/citizens.c', 'internal int __thiscall hook_cit_wanted('))
