@@ -469,6 +469,29 @@ extern "C" void gfx_remove(int handle)
         gEffectManager->DestroyEffect(theHandle);
 }
 
+// EEUIEDSOpen::ProcessEvent fills one row per opponent between the local
+// resources and OK. The civilization follows the status, chat box and name.
+static constexpr unsigned kOpponentStart = 19;
+static constexpr unsigned kOpponentStride = 11;
+static constexpr unsigned kCivilizationColumn = 3;
+static_assert(kOpponentStart + 15 * kOpponentStride == kDiplomacyOKButton);
+
+extern "C" unsigned diplomacy_rows(void)
+{
+    return (kDiplomacyOKButton - kOpponentStart) / kOpponentStride;
+}
+
+extern "C" void *diplomacy_row_civ(ee_ui_form *f, unsigned row)
+{
+    UIForm* theForm = layer::obj<UIForm>(f);
+    if (!theForm || theForm->GetFormID() != kFormDiplomacy || row >= diplomacy_rows())
+        return nullptr;
+    const unsigned theIndex = kOpponentStart + row * kOpponentStride + kCivilizationColumn;
+    if (!theForm->mControls || theIndex >= theForm->GetControlCount())
+        return nullptr;
+    return dynamic_cast<UITextLabel*>(theForm->GetControl(theIndex));
+}
+
 extern "C" void label_set_text(void *label, void *wstr)
 {
     layer::obj<UITextLabel>(label)->SetText(*static_cast<const UWideString*>(wstr), true);
