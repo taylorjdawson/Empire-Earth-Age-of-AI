@@ -1010,7 +1010,7 @@ internal void __thiscall hook_phys_step(ee_physics *phys) {
 internal int sim_drained(void) {
     ee_server *srv = game_server(); ee_physics *phys = game_physics();
     return srv && phys && server_get_sent(srv) == server_get_done(srv) && physics_get_steps_granted(phys) == 0 &&
-           !g_in_step;
+           !os_atomic_add(&g_in_step, 0);
 }
 // The simulation has been started (physics.running): until then nothing is held - a loaded game's clock is at the save's
 // time from the first moment and its physics comes back with steps granted, which only the started simulation uses up;
@@ -1023,15 +1023,14 @@ internal int sim_started(void) { ee_physics *phys = game_physics(); return phys 
 // handed in them missed it (1 of 8 Small Islands runs parted at minute 0.8, 2026-10-22). So a due tick waits the same
 // way: for the simulation to have used up every tick sent and for the messages handed since the last one. A test game
 // slower than real time then runs slower instead of moving its inputs.
-#ifdef _WIN32
 internal DWORD WINAPI hook_send_wait(DWORD n, const HANDLE *h, BOOL all, DWORD ms) {
-    if (!sim_started()) return WaitForMultipleObjects(n, h, all, ms);   // the game's own wait till the simulation runs
+    if (!sim_started()) return server_wait_any(n, h, all, ms);   // the game's own wait till the simulation runs
     if (!g_turbo || !game_time()) {
         // turbo off (or switched off over the pipe): the real wait, in slices so "turbo 1" takes effect at once
-        DWORD t0 = GetTickCount();
+        DWORD t0 = os_ticks();
         for (;;) {
-            DWORD spent = GetTickCount() - t0, left = ms == INFINITE ? 50 : spent >= ms ? 0 : ms - spent;
-            DWORD r = WaitForMultipleObjects(n, h, all, left < 50 ? left : 50);
+            DWORD spent = os_ticks() - t0, left = ms == INFINITE ? 50 : spent >= ms ? 0 : ms - spent;
+            DWORD r = server_wait_any(n, h, all, left < 50 ? left : 50);
             if (r != WAIT_TIMEOUT) return r;
             if (ms != INFINITE && left <= 50) {
                 if (!game_time()) return r;
@@ -1044,33 +1043,31 @@ internal DWORD WINAPI hook_send_wait(DWORD n, const HANDLE *h, BOOL all, DWORD m
     for (;;) {   // 1 ms waits, no spinning: the client thread must answer each tick before the next carries steps
         if (sim_drained()) {
             ee_server *srv = game_server();
-            LONG handed = g_handed, waiting = handed - g_handed_at_tick;
-            if (!g_srv_send_next || waiting <= 0 || server_get_waiting(srv) >= waiting) {
+            LONG handed = os_atomic_add(&g_handed, 0), waiting = handed - g_handed_at_tick;
+#ifdef EE_MOD_NATIVE
+            // Turbo may never block when already drained. Give pending interval, exit and force events priority.
+            DWORD ready = server_wait_any(n, h, all, 0);
+            if (ready != WAIT_TIMEOUT) return ready;
+#endif
+            LONG queued = g_srv_send_next && waiting > 0 ? server_get_waiting(srv) : 0;
+            if (!g_srv_send_next || waiting <= 0 || queued >= waiting) {
                 g_handed_at_tick = handed;
                 return WAIT_TIMEOUT;
             }
-            if (!since) since = GetTickCount();
-            else if (GetTickCount() - since > 200) {
-                EnterCriticalSection(&g_lock);   // the server's thread: the simulation writes the log too
+            if (!since) since = os_ticks();
+            else if (os_ticks() - since > 200) {
+                os_lock_enter(&g_lock);   // the server's thread: the simulation writes the log too
                 if (g_log) fprintf(g_log, "# tick: at %u ms sent with %ld of %ld messages in the server's list\n", game_time(),
-                                   server_get_waiting(srv), waiting);
-                LeaveCriticalSection(&g_lock);
+                                   (long)queued, (long)waiting);
+                os_lock_leave(&g_lock);
                 g_handed_at_tick = handed;
                 return WAIT_TIMEOUT;
             }
         }
-        DWORD r = WaitForMultipleObjects(n, h, all, 1);
+        DWORD r = server_wait_any(n, h, all, 1);
         if (r != WAIT_TIMEOUT) return r;
     }
 }
-#else
-// Linux/macOS have no WaitForMultipleObjects of the server's thread to stand in for (patch_send_wait puts in nothing)
-internal DWORD WINAPI hook_send_wait(DWORD n, const HANDLE *h, BOOL all, DWORD ms) {
-    (void)n; (void)h; (void)all; (void)ms;
-    return WAIT_TIMEOUT;
-}
-#endif
-
 
 internal void run_on_game_thread(const char *cmd, char *reply, size_t cap) {
     // one still running from an earlier request (timed out after 15 s) reads g_req.cmd and writes g_req.out until it

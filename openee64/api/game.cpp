@@ -885,11 +885,6 @@ extern "C" ee_effect *tech_effect(int id)
     return id < 0 ? NULL : layer::as<ee_effect *>(EEEvent::GetEventEffect(layer::as<unsigned long>(id)));
 }
 
-extern "C" long ts_wait(void *ev, unsigned long ms)
-{
-    return layer::obj<TSEvent>(ev)->Wait(ms);
-}
-
 extern "C" ee_unit_type **type_table(void)
 {
     return layer::as<ee_unit_type **>(gUnitClassTable);
@@ -1007,4 +1002,75 @@ extern "C" uint8_t **color_table(uint8_t ***end)
     }
     *end = tEntries.data() + tEntries.size();
     return tEntries.data();
+}
+
+// over: RTSWaitForTimerTick
+// over: NEWaitForSendTick
+#include <atomic>
+extern "C" long (*sNext_sim_wait)(TSEvent*, unsigned long)
+    __asm__(EE_MOD_DECORATED("?RTSWaitForTimerTick@@YAJPEAVTSEvent@@K@Z$next", AGE_NEXT_sim_wait));
+extern "C" long (*sNext_send_wait)(TSEvent**, unsigned long, unsigned long)
+    __asm__(EE_MOD_DECORATED("?NEWaitForSendTick@@YAJPEAPEAVTSEvent@@KK@Z$next", AGE_NEXT_send_wait));
+
+using SimWait = long (*)(void*, unsigned long);
+using SendWait = DWORD (WINAPI *)(DWORD, const HANDLE*, BOOL, DWORD);
+static std::atomic<SimWait> simWait{nullptr};
+static std::atomic<SendWait> sendWait{nullptr};
+
+extern "C" int patch_sim_wait(SimWait hook)
+{
+    simWait.store(hook);
+    return hook != nullptr;
+}
+
+extern "C" int patch_send_wait(SendWait hook)
+{
+    sendWait.store(hook);
+    return hook != nullptr;
+}
+
+long RTSWaitForTimerTick(TSEvent* event, unsigned long ms)
+{
+    auto hook = simWait.load();
+    return hook ? hook(event, ms) : sNext_sim_wait(event, ms);
+}
+
+extern "C" long ts_wait(void *ev, unsigned long ms)
+{
+    return sNext_sim_wait(layer::obj<TSEvent>(ev), ms);
+}
+
+// The C policies use WAIT_TIMEOUT from base/os.h and only wait for any of the three send events.
+// Copy the borrowed pointers individually. They are TSEvent objects, never operating system handles.
+static constexpr DWORD ageWaitTimeout = 258u;
+static_assert(kTSWaitInfinite == INFINITE);
+extern "C" DWORD server_wait_any(DWORD n, const HANDLE *h, BOOL all, DWORD ms)
+{
+    if (!h || all || n != 3) return UINT32_MAX;
+    TSEvent* events[3];
+    for (DWORD i = 0; i < n; ++i) events[i] = static_cast<TSEvent*>(h[i]);
+    long result = sNext_send_wait(events, n, ms);
+    if (result == kTSWaitTimeout) return ageWaitTimeout;
+    return result >= 0 && result < 3 ? static_cast<DWORD>(result) : UINT32_MAX;
+}
+
+long NEWaitForSendTick(TSEvent** events, unsigned long count, unsigned long ms)
+{
+    auto hook = sendWait.load();
+    if (!hook || count != 3 || ms > UINT32_MAX) return sNext_send_wait(events, count, ms);
+    HANDLE borrowed[] = {events[0], events[1], events[2]};
+    DWORD result = hook(3, borrowed, FALSE, static_cast<DWORD>(ms));
+    if (result == ageWaitTimeout) return kTSWaitTimeout;
+    return result < count ? static_cast<long>(result) : kTSWaitFailed;
+}
+
+extern "C" LONG server_get_waiting(const ee_server *srv)
+{
+    auto* comm = layer::obj<NESynchronousCommunications>(srv);
+    if (!comm || !comm->IsServer()) return 0;
+    auto* server = static_cast<NESynchronousServer*>(comm);
+    server->mIncomingPlayerInputsLock->Enter();
+    size_t count = server->mIncomingPlayerInputs.size();
+    server->mIncomingPlayerInputsLock->Leave();
+    return count > INT32_MAX ? INT32_MAX : static_cast<LONG>(count);
 }
