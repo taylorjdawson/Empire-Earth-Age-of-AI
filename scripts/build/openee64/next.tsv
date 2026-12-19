@@ -1,5 +1,7 @@
 # Hand overrides requiring a specific target signature. Match the full parameter list before using a marked name.
 kill_credit	EEPlayer::CreditKill(EEUnit*, long)
+parse_cmdline	EEParseCommandLine(char const*)
+load_saved	EELoadGameFromCommandLine(UString const&)
 exit_confirm	EEExitAfterConfirmation()
 diplomacy_button	EEUIEMGDisplayDiplomacy::ProcessEvent(UIForm*, UIEntity*)
 gathered_resource	EEPlayer::AddGatheredResource(long, long)

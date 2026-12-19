@@ -55,6 +55,9 @@ ee_ui_control *native_diplomacy_edit(unsigned id, unsigned long chars, const flo
 ee_town *native_training_town(void);
 int native_economy_aoc(void);
 void native_summary_install(void);
+#if defined(__APPLE__)
+void native_startup_install(void (*observe)(int loading, int finished, long result));
+#endif
 // Only the native engine labels gathered credits before ordinary stock accounting.
 int patch_gathered_resource(int (*share)(ee_player *, int, int));
 ee_attack_group *native_launch_attack_group(ee_player *pl, const int *serials, int n, ee_unit *target, int *ok, int *nsg);

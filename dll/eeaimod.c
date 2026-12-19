@@ -1041,14 +1041,21 @@ internal void install(HMODULE self) {
                 a ? "ok" : sim ? "FAILED" : "-", b ? "ok" : sim ? "FAILED" : "-", c ? "ok" : sim ? "FAILED" : "-");
         fprintf(g_log, "# fix scenario_ai: %s (hook %s)\n", g_fix_scenario_ai ? "on" : "off", f ? "ok" : "FAILED");
         fprintf(g_log, "# game ai: the game's computer player %s for the mod's players (aoai_enabled; v_game_ai %d for the variant players)\n", g_game_ai ? "runs" : "is OFF", g_v_game_ai);
+        fprintf(g_log, "# game start hook: %s\n", gs ? "ok" : "FAILED");
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+        native_startup_install(startup_observe);
+        if (g_autotest)
+            fprintf(g_log, "# autotest: skip_intro=%s quit_minutes=%g\n",
+                    g_auto.skip_intro ? (skip_intro_movies() ? "ok" : "FAILED") : "off", g_auto.quit_minutes);
+#else
         BOOL d = patch_parse_cmdline(hook_parse_cmdline);
         BOOL e = patch_load_saved(hook_load_saved);
-        fprintf(g_log, "# game start hook: %s\n", gs ? "ok" : "FAILED");
         fprintf(g_log, "# cmdline hooks: parse=%s load=%s\n", d ? "ok" : "FAILED", e ? "ok" : "FAILED");
         if (g_autotest)
             fprintf(g_log, "# autotest: skip_intro=%s quit_minutes=%g cmdline=%s\n",
                     g_auto.skip_intro ? (skip_intro_movies() ? "ok" : "FAILED") : "off",
                     g_auto.quit_minutes, os_command_line());
+#endif
         if (g_vanilla_mask) {
             fprintf(g_log, "# vanilla: players");
             for (int i = 1; i < 16; i++) if (is_vanilla_idx(i)) fprintf(g_log, " %d", i);
@@ -1180,8 +1187,10 @@ internal void install(HMODULE self) {
         if (g_log) fprintf(g_log, "# autotest: game_seed=%d (srand hook %s, start message hook %s)\n", g_auto.game_seed,
                            ok ? "ok" : "FAILED", start ? "ok" : "FAILED");
     }
+#if !defined(EE_MOD_NATIVE) || !defined(__APPLE__)
     if (g_autotest && g_log)   // the test server reads it from outside: a hung game is one whose time stands still (testd.py watch)
         fprintf(g_log, "# autotest: game clock at [%08lx]+%lx\n", (unsigned long)game_clock_ptr_at(), (unsigned long)game_clock_offset());
+#endif
     if (g_autotest) { watch_start(g_ini); trace_start(g_ini); sync_trace_start(g_ini); mp_start(); dx_probe_start(g_ini); }
 #ifdef _WIN32   // Linux/macOS: no crash log of the mod's (base/watch.c)
     AddVectoredExceptionHandler(1, crash_handler);   // logs the first exceptions (module+offset, backtrace) - also in normal play
