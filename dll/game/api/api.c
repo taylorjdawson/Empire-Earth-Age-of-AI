@@ -30,6 +30,7 @@
 // but the plain C over the API's names (scripts/build/openee64/keep.txt), which keeps its body.
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
+void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
 // Native training uses an actual EETown. The expansion is a mod of the same game.
 ee_town *native_training_town(void);
 int native_economy_aoc(void);

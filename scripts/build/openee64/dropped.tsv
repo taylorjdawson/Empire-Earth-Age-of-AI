@@ -785,4 +785,6 @@ ui_dialog_init	refused: retail constructor needs a native EEUIFError adapter
 dialog_back_init	refused: retail float* is incompatible with the GEColor reference
 stock_add_gathered	refused: retail return addresses only. Native gathered credits enter EEPlayer::AddGatheredResource.
 ee_player_stock_add	refused: retail human vtable original only. Native transfers use the virtual player_stock_add.
-ui_control_vtable_copy	unbound: copying retail vtable slots is not portable
+ui_control_vtable_copy	refused: retail draw table copy. Native panes use UIControl::SetPaneClip.
+ui_vt_draw_polygons	refused: retail draw slot. Native panes clip mapped quads.
+ui_vt_draw_text	refused: retail draw slot. Native panes intersect window text bounds.
