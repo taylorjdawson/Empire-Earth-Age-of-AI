@@ -27,12 +27,18 @@ internal void trace_emit(const char *line) {
 }
 
 #define CALLER() ((uintptr_t)__builtin_return_address(0) - 5)
+#ifdef EE_MOD_NATIVE
+// A native virtual dispatch has no retail five-byte call site to report.
+#define TRACE_SITE(fmt) "native " fmt
+#else
+#define TRACE_SITE(fmt) "@%06x " fmt, (unsigned)CALLER()
+#endif
 
 internal ee_unit *__thiscall tr_find_food(ee_resource_mgr *rm, uintptr_t a, uintptr_t b, ee_unit *u) {
     void *r = resource_mgr_find_food(rm, a, b, u);
     if (tracing(rm)) {
         char buf[300];
-        snprintf(buf, sizeof buf, "@%06x find_food(%u,%u)", (unsigned)CALLER(), (unsigned)(a & 0xFF), (unsigned)(b & 0xFF));
+        snprintf(buf, sizeof buf, TRACE_SITE("find_food(%u,%u)"), (unsigned)(a & 0xFF), (unsigned)(b & 0xFF));
         trace_obj(buf, sizeof buf, "unit", (void *)u);
         trace_obj(buf, sizeof buf, "->", r);
         if (r) { size_t n = strlen(buf); snprintf(buf + n, sizeof buf - n, " gatherers=%u",
@@ -42,22 +48,29 @@ internal ee_unit *__thiscall tr_find_food(ee_resource_mgr *rm, uintptr_t a, uint
     return r;
 }
 
-internal void __thiscall tr_gather(ee_resource_mgr *rm, ee_unit *u, ee_unit *t, int c) {
+#ifdef EE_MOD_NATIVE
+internal void tr_gather(ee_resource_mgr *rm, ee_unit *u, ee_unit *t)
+#else
+internal void __thiscall tr_gather(ee_resource_mgr *rm, ee_unit *u, ee_unit *t, int c)
+#endif
+{
     if (tracing(rm)) {
         char buf[300];
-        snprintf(buf, sizeof buf, "@%06x gather", (unsigned)CALLER());
+        snprintf(buf, sizeof buf, TRACE_SITE("gather"));
         trace_obj(buf, sizeof buf, "unit", (void *)u);
         trace_obj(buf, sizeof buf, "target", (void *)t);
         trace_emit(buf);
     }
+#ifndef EE_MOD_NATIVE
     resource_mgr_assign_as(rm, u, t, c);
+#endif
 }
 
 internal ee_unit *__thiscall tr_find_mine(ee_resource_mgr *rm, int type, ee_unit *u, uintptr_t rev) {
     void *r = resource_mgr_find_mine(rm, (uintptr_t)type, u, rev);
     if (tracing(rm)) {
         char buf[300];
-        snprintf(buf, sizeof buf, "@%06x find_mine(type %u)", (unsigned)CALLER(), (unsigned)type);
+        snprintf(buf, sizeof buf, TRACE_SITE("find_mine(type %u)"), (unsigned)type);
         trace_obj(buf, sizeof buf, "->", r);
         trace_emit(buf);
     }
@@ -68,20 +81,28 @@ internal ee_unit *__thiscall tr_find_wood(ee_resource_mgr *rm, uintptr_t f, ee_u
     void *r = resource_mgr_find_wood(rm, f, u);
     if (tracing(rm)) {
         char buf[300];
-        snprintf(buf, sizeof buf, "@%06x find_wood(%u)", (unsigned)CALLER(), (unsigned)f);
+        snprintf(buf, sizeof buf, TRACE_SITE("find_wood(%u)"), (unsigned)f);
         trace_obj(buf, sizeof buf, "->", r);
         trace_emit(buf);
     }
     return r;
 }
 
+internal int tr_targets(uintptr_t out) {
+#ifdef EE_MOD_NATIVE
+    return native_trace_targets(out);
+#else
+    uint8_t *v = (uint8_t *)out;
+    return FIELD(v, 4, void *) ? (int)((FIELD(v, 8, uint8_t *) - FIELD(v, 4, uint8_t *)) / 4) : 0;
+#endif
+}
+
 internal void *__thiscall tr_hunt(ee_resource_mgr *rm, uintptr_t n, uintptr_t f, uintptr_t out) {
     void *r = resource_mgr_hunt(rm, n, f, out);
     if (tracing(rm)) {
         char buf[200];
-        uint8_t *v = (uint8_t *)out;   // std::vector: +4 begin, +8 end
-        snprintf(buf, sizeof buf, "@%06x hunt(%u,%u) -> %d targets", (unsigned)CALLER(), (unsigned)n, (unsigned)(f & 0xFF),
-                 FIELD(v, 4, void *) ? (int)((FIELD(v, 8, uint8_t *) - FIELD(v, 4, uint8_t *)) / 4) : 0);
+        snprintf(buf, sizeof buf, TRACE_SITE("hunt(%u,%u) -> %d targets"), (unsigned)n, (unsigned)(f & 0xFF),
+                 tr_targets(out));
         trace_emit(buf);
     }
     return r;
@@ -91,9 +112,8 @@ internal void *__thiscall tr_farms(ee_resource_mgr *rm, uintptr_t n, uintptr_t o
     void *r = resource_mgr_farms(rm, n, out);
     if (tracing(rm)) {
         char buf[200];
-        uint8_t *v = (uint8_t *)out;
-        snprintf(buf, sizeof buf, "@%06x farms(%u) -> %d targets", (unsigned)CALLER(), (unsigned)n,
-                 FIELD(v, 4, void *) ? (int)((FIELD(v, 8, uint8_t *) - FIELD(v, 4, uint8_t *)) / 4) : 0);
+        snprintf(buf, sizeof buf, TRACE_SITE("farms(%u) -> %d targets"), (unsigned)n,
+                 tr_targets(out));
         trace_emit(buf);
     }
     return r;
@@ -123,30 +143,55 @@ internal void trace_train(ee_player *pl, int *req, uintptr_t r, const int *befor
     trace_emit(buf);
 }
 
-internal uintptr_t __thiscall tr_train_citizens(ee_unit_mgr *um, uintptr_t a) {
+#ifdef EE_MOD_NATIVE
+internal void tr_train_citizens(ee_unit_mgr *um, ee_unit *unit)
+#else
+internal uintptr_t __thiscall tr_train_citizens(ee_unit_mgr *um, uintptr_t a)
+#endif
+{
     ee_player *pl = player_of_unit_mgr(um);
     int before[7];
     if (pl) for (int k = 0; k < 7; k++) before[k] = player_get_stock(pl, k);
+#ifdef EE_MOD_NATIVE
+    unsigned serial = unit ? (unsigned)unit_get_serial(unit) : UNIT_NONE;
+    native_balance_production(um, unit);
+#else
     uintptr_t r = unit_mgr_train_citizens(um, a);
+#endif
     int now[7] = { 0 };
     if (trace_pl(pl)) for (int k = 0; k < 7; k++) now[k] = player_get_stock(pl, k);
     if (trace_pl(pl) && memcmp(before, now, sizeof before)) {
         char buf[300];
-        snprintf(buf, sizeof buf, "@%06x train_citizens arg=%u -> %u", (unsigned)CALLER(), (unsigned)a, (unsigned)r);
+#ifdef EE_MOD_NATIVE
+        snprintf(buf, sizeof buf, "balance_production unit=%u", serial);
+#else
+        snprintf(buf, sizeof buf, TRACE_SITE("train_citizens arg=%u -> %u"), (unsigned)a, (unsigned)r);
+#endif
         stock_delta(buf, sizeof buf, pl, before);
         trace_emit(buf);
     }
+#ifndef EE_MOD_NATIVE
     return r;
+#endif
 }
+
+#undef TRACE_SITE
 
 internal void trace_start(const char *ini) {
     g_trace_player = ini_int("autotest", "trace_player", -1, ini);
     if (g_trace_player < 0) return;
     g_trace_until_ms = (uint32_t)ini_int("autotest", "trace_until_min", 0, ini) * 60000u;
+#ifdef EE_MOD_NATIVE
+    int total = 2;   // one gather dispatch and one production dispatch
+    int ok = native_trace_orders(tr_gather, tr_train_citizens) +
+             patch_find_food(tr_find_food, &total) + patch_find_wood(tr_find_wood, &total) +
+             patch_hunt(tr_hunt, &total) + patch_farms(tr_farms, NULL, &total) + patch_find_mine(tr_find_mine, &total);
+#else
     int total = 1;   // the citizens trained
     int ok = patch_find_food(tr_find_food, &total) + patch_gather(tr_gather, &total) + patch_find_wood(tr_find_wood, &total) +
              patch_hunt(tr_hunt, &total) + patch_farms(tr_farms, NULL, &total) + patch_train_citizens(tr_train_citizens) +
              patch_find_mine(tr_find_mine, &total);
+#endif
     if (g_log) fprintf(g_log, "# trace: player %d, %d/%d call sites hooked\n", g_trace_player, ok, total);
 }
 

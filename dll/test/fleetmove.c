@@ -38,11 +38,17 @@ internal void fm_tick(void) {
             vec3 q = unit_get_pos(w), fq = unit_get_facing(w);
             vec2 spot;
             if (!ff_spot(w, &spot)) spot = v2(-1, -1);
+            ee_goal *goal = unit_get_goal(w);
+#ifdef EE_MOD_NATIVE
+            unsigned goal_tag = goal ? goal_get_state(goal) : 0;   // mKind, no vtable address
+#else
+            unsigned goal_tag = goal ? *(uintptr_t *)goal : 0;
+#endif
             fprintf(g_log, "# fmwatch %u %06x %.3f %.3f %.1f %.3f %u %u %.2f push %.3f %.3f obst %d contacts %d size %.2f %.2f %.2f class %d ff %d orders %d home %.1f %.1f goal %08x anim %d\n", now, g_fm[i].id & 0xFFFFFF, q.x, q.y,
                     atan2f(fq.x, fq.y) * 57.29578f, unit_get_speed(w), unit_ai_state_id(w), unit_get_foundation(w), unit_get_blocked_ms(w),
-                    FIELD(w, 0x230, float), FIELD(w, 0x234, float), unit_get_blocker(w) != NULL, unit_get_contacts_count(w),
+                    unit_get_push(w).x, unit_get_push(w).y, unit_get_blocker(w) != NULL, unit_get_contacts_count(w),
                     unit_get_size(w), unit_type_get_collider_size(unit_get_type_data(w)), unit_type_get_formation_size(unit_get_type_data(w)), unit_type_get_class_id(unit_get_type_data(w)),
-                    ff_watch_state(w), unit_orders(w), spot.x, spot.y, (unsigned)(unit_get_goal(w) ? *(uintptr_t *)unit_get_goal(w) : 0), unit_get_anim(w));
+                    ff_watch_state(w), unit_orders(w), spot.x, spot.y, goal_tag, unit_get_anim(w));
         }
     if (!g_fm_trace) return;
     ee_unit *u = unit_by_id(g_fm_trace);
@@ -50,7 +56,7 @@ internal void fm_tick(void) {
     vec3 p = unit_get_pos(u), f = unit_get_facing(u);
     ee_goal *g0 = unit_order_at(u, 0), *g1 = unit_order_at(u, 1);
     fprintf(g_log, "# fmtrace %u pos %.3f,%.3f head %.1f spd %.3f state %u wp %d at %.2f,%.2f orders %d (%d %d)\n", now, p.x, p.y, atan2f(f.x, f.y) * 57.29578f,
-            unit_get_speed(u), unit_ai_state_id(u), FIELD(u, 0x8C, int), unit_guard_pos_at(u)->x, unit_guard_pos_at(u)->y, unit_orders(u),
+            unit_get_speed(u), unit_ai_state_id(u), unit_get_waypoints_left(u), unit_guard_pos_at(u)->x, unit_guard_pos_at(u)->y, unit_orders(u),
             g0 ? goal_get_state(g0) : -1, g1 ? goal_get_state(g1) : -1);
     static unsigned last_state;
     unsigned st = unit_ai_state_id(u);
@@ -201,14 +207,20 @@ internal void cmd_fmove(char *out, const char *args) {
     }
     if (!strcmp(what, "stop")) {   // fmove stop P: the order's units (still there) selected and stopped, as by the stop button
         static uint32_t sids[FM_MAX];
+#ifndef EE_MOD_NATIVE
         static __attribute__((aligned(8))) uint8_t smem[0x40];
+#endif
         ee_player *spl = p > 0 ? game_player(p) : NULL;
         int n = 0;
         for (int i = 0; i < g_fm_n; i++) if (unit_by_id(g_fm[i].id)) sids[n++] = g_fm[i].id;
         if (!spl || !n) { REPLY("fmove: no order's units of P%d left\n", p); return; }
         uint32_t *sel[3] = { NULL, sids, sids + n };
         msg_as_select(spl, sel);
+#ifdef EE_MOD_NATIVE
+        native_test_stop(msg_as_begin(spl));
+#else
         msg_execute((ee_msg *)stop_msg_make(smem, (int8_t)msg_as_begin(spl)));
+#endif
         msg_as_end(spl);
         REPLY("fmove: %d units of P%d stopped (%u let go by stops so far)\n", n, p, g_ff_stops);
         return;

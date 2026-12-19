@@ -141,9 +141,19 @@ internal void eco_food(ee_player *pl, ee_resource_mgr *rm, struct eco_food *f) {
             if (st && unit_type_get_family(st) == 0x11) f->fh++; else f->fx++;
         }
     }
+#ifdef EE_MOD_NATIVE
+    unsigned hunt_count;
+    native_test_hunt(rm, 0, &hunt_count);
+#else
     void **hb = resource_mgr_get_hunt_begin(rm), **he = resource_mgr_get_hunt_end(rm);
-    for (void **h = hb; hb && h < he && h - hb < 4096; h++) {
-        ee_unit *a = *h;
+    unsigned hunt_count = hb && he > hb ? (unsigned)(he - hb) : 0;
+#endif
+    for (unsigned i = 0; i < hunt_count && i < 4096; i++) {
+#ifdef EE_MOD_NATIVE
+        ee_unit *a = native_test_hunt(rm, i, NULL);
+#else
+        ee_unit *a = hb[i];
+#endif
         if (!a || !unit_get_valid(a) || unit_get_amount(a) <= 0) continue;
         f->hl++; f->hlF += unit_get_amount(a);
         int d2 = eco_drop_d2(pl, unit_get_x(a), unit_get_y(a));
@@ -160,9 +170,15 @@ internal void eco_food(ee_player *pl, ee_resource_mgr *rm, struct eco_food *f) {
         f->an++;
         if (eco_drop_d2(pl, unit_get_x(u), unit_get_y(u)) > 900) continue;
         f->an30++; f->anF30 += unit_get_amount(u);
+#ifdef EE_MOD_NATIVE
+        unsigned index = 0;
+        while (index < hunt_count && native_test_hunt(rm, index, NULL) != u) index++;
+        if (index == hunt_count) f->anNew30++;
+#else
         void **h = hb;
         while (hb && h < he && *h != u) h++;
         if (!hb || h >= he) f->anNew30++;
+#endif
     }
     ee_civ_mgr *cm = player_get_civ_mgr(pl); ee_build_mgr *bm = cm ? civ_mgr_get_build_mgr(cm) : NULL;
     int bx = bm ? build_mgr_get_base_x(bm) : -10000, by = bm ? build_mgr_get_base_y(bm) : -10000;

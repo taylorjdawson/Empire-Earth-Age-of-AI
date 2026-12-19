@@ -31,6 +31,18 @@
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
 #include "game/api/native_scenario.h"
+int native_trace_orders(void (*gather)(ee_resource_mgr *, ee_unit *, ee_unit *), void (*production)(ee_unit_mgr *, ee_unit *));
+int native_trace_targets(uintptr_t out);
+void native_balance_production(ee_unit_mgr *m, ee_unit *unit);
+ee_unit *native_test_hunt(ee_resource_mgr *m, unsigned i, unsigned *count);
+int native_test_select(ee_ui_control *control, unsigned line);
+int native_test_center(int x, int y);
+int native_test_path_area(int x, int y, unsigned ids[5]);
+ee_unit *native_test_drop(const ee_zone *zone);
+int native_test_computer(ee_player *player);
+int native_test_save(const char *file, const char *directory);
+void native_test_stop(int slot);
+ee_msg *native_test_unit(int type, const float xy[2], int player);
 void native_server_send(ee_server *net, server_send_fn hook, server_send_fn *previous);
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
 #include "api/visible.h"
@@ -191,6 +203,16 @@ int patch_carrier_idle(int (*keep)(ee_player *, ee_unit *));
 #include "game/api/random_map.c"   // the random map's types: the game's list, a type more
 #include "game/api/messages.c"
 #include "game/api/scenario.c"
+#include "game/api/ui.c"
+#include "game/api/engine_display.c"
+#include "game/api/engine_sound.c"
+#include "game/api/graph.c"
+#include "game/api/hooks.c"        // the game's code patched where no object is concerned
+#include "game/api/files.c"        // the data files' search (Low-Level Engine.dll's FSPath)
+#endif
+
+// Keep retail vector aliases outside the API declarations copied by gen_openee64.py.
+#ifndef EE_MOD_NATIVE
 #define sm_triggers scen_mgr_triggers_at
 #define sm_conditions scen_mgr_conds_at
 #define sm_effects_list scen_mgr_effects_at
@@ -199,10 +221,4 @@ int patch_carrier_idle(int (*keep)(ee_player *, ee_unit *));
 #define sm_conditions_of trigger_conds_at
 #define sm_effects_of trigger_effects_at
 #define sm_chars(ws) FIELD((ws), 4, const char *)
-#include "game/api/ui.c"
-#include "game/api/engine_display.c"
-#include "game/api/engine_sound.c"
-#include "game/api/graph.c"
-#include "game/api/hooks.c"        // the game's code patched where no object is concerned
-#include "game/api/files.c"        // the data files' search (Low-Level Engine.dll's FSPath)
 #endif

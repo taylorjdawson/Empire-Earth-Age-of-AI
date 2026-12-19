@@ -213,3 +213,10 @@ patch_ghost_record	EERenderObject::FillGhostRecord	void EERenderObject::FillGhos
 patch_scene_effects	EEReleaseSceneEffects	void EEReleaseSceneEffects()	src/Empire Earth/Graphics Thread/EERenderObject.cpp
 patch_farm_pass2	EEE3DFarm::DrawPass2	long EEE3DFarm::DrawPass2()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
 patch_farm_step	EEE3DFarm::Step	long EEE3DFarm::Step()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
+patch_phys_step	EEPhysics::RunSimulationTick	void EEPhysics::RunSimulationTick()	src/Empire Earth/Physics Thread/EEPhysics.cpp
+patch_start_exec	EEMStartLoading::Execute	void EEMStartLoading::Execute()	src/Empire Earth/Communications/EEMessage.cpp
+patch_save_done_pop	EESaveDonePop	void EESaveDonePop(EEUserInterface* inUI)	src/Empire Earth/Actions/EEASaveGame.cpp
+patch_srand	EESeedGameRandom	void EESeedGameRandom(unsigned int inSeed)	src/Empire Earth/Physics Thread/EEPhysics.cpp
+patch_skip_intro	EEPlayIntroMovies	void EEPlayIntroMovies(bool inSkipMovies)	src/Empire Earth/Empire Earth/Empire Earth.cpp
+patch_train_citizens	EECPUnitManager::BalanceProduction	void EECPUnitManager::BalanceProduction(EEComplexUnit* inUnit)	src/Empire Earth/AI Thread/EECPUnitManager.cpp
+patch_gather	EECPResourceManager::SendToGather	void EECPResourceManager::SendToGather(EEComplexUnit* inUnit, EEUnit* inResource, EEUnit* inStorage)	src/Empire Earth/AI Thread/EECPResourceManager.cpp

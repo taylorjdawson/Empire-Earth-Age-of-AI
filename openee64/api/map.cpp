@@ -677,3 +677,16 @@ void EEEditorWaterColorSet(GETerrainMesh* inMesh, unsigned long inX, unsigned lo
     if (setEditorWater) setEditorWater(inMesh, inX, inY);
     else sNext_mesh_set_water_color_set(inMesh, inX, inY);
 }
+
+// The native continent query reports typed identifiers instead of printing object storage.
+extern "C" int native_test_path_area(int x, int y, unsigned ids[5])
+{
+    const auto* area = gContinentManager.GetPathAreaAt(EETileLocation(x, y));
+    if (!area) return 0;
+    ids[0] = area->mID;
+    ids[1] = area->GetLandMassID();
+    ids[2] = area->GetWaterBodyID();
+    ids[3] = area->GetSurfaceRegionID();
+    ids[4] = area->GetSpaceRegionID();
+    return 1;
+}

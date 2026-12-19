@@ -750,3 +750,40 @@ extern "C" unsigned native_remove_attributes(ee_player *player, int (*matches)(i
     upgrades.erase(end, upgrades.end());
     return removed;
 }
+
+// The harness changes only the seven direct AI switches. Changing Active would also
+// have to tear down or construct managers, as EESMEffect::SetAIToggle does.
+extern "C" int native_test_computer(ee_player *player)
+{
+    return dynamic_cast<EEComputerPlayer*>(layer::obj<EEPlayer>(player)) != nullptr;
+}
+
+extern "C" int player_set_ai_toggle(ee_player *pl, int t, int on)
+{
+    auto* player = dynamic_cast<EEComputerPlayer*>(layer::obj<EEPlayer>(pl));
+    if (!player) return 0;
+    const bool value = on != 0;
+    switch (t) {
+    case SM_AIT_CHEAT: player->SetIsCheating(value); break;
+    case SM_AIT_ATTACK: player->SetCanAttack(value); break;
+    case SM_AIT_DEFEND: player->SetCanDefend(value); break;
+    case SM_AIT_BUILD_REPAIR: player->SetCanBuild(value); break;
+    case SM_AIT_EXPLORE: player->SetCanExplore(value); break;
+    case SM_AIT_IGNORE: player->SetIgnoreOthers(value); break;
+    case SM_AIT_GATHER: player->SetCanGather(value); break;
+    default: return 0;
+    }
+    return 1;
+}
+
+extern "C" void set_diplomacy(ee_player *a, ee_player *b, int stance, int flag)
+{
+    // Current test callers all request the no-map form. Never cast a retail int to a pointer.
+    layer::obj<EEPlayer>(a)->SetDiplomaticStance(layer::obj<EEPlayer>(b), stance, flag ? gWorld.mMap : nullptr);
+}
+
+extern "C" int tech_data_get_requires(const ee_tech_data *o, int i)
+{
+    const auto& required = layer::obj<RTSTechTreeNodeData>(o)->mPrerequisites;
+    return i >= 0 && static_cast<size_t>(i) < required.size() ? static_cast<int>(required[i]) : 0;
+}

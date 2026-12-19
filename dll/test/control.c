@@ -193,6 +193,14 @@ internal int queue_pause_toggle(void) {
 // it was queued from - queued from here that was the game's own screen: the player's game of 2026-11-22 went to the
 // main menu while it played on underneath (another session's "save" through the pipe). So the pipe's action runs
 // through a copy of the class's table whose run marks the save as the pipe's, and the pop after it is skipped.
+#ifdef EE_MOD_NATIVE
+internal int g_ctl_save_hooked;
+internal void hook_save_done_pop(ee_ui *ui, void *form) {
+    (void)ui;
+    (void)form;
+    ctl_log("save: the pipe's save done - no dialog to close");
+}
+#else
 internal void *g_ctl_save_vt[9];         // [0] the RTTI locator (vtable - 4), [1..8] the slots, slot 1 ours
 internal void (__thiscall *g_ctl_save_run)(void *);
 internal volatile LONG g_ctl_saving;     // the pipe's save action runs (the action queue's thread)
@@ -206,6 +214,7 @@ internal void __thiscall hook_save_done_pop(ee_ui *ui, void *form) {
     if (g_ctl_saving) { ctl_log("save: the pipe's save done - no dialog to close"); return; }
     ui_pop(ui, form);
 }
+#endif
 internal void cmd_save(char *out, const char *args) {
     char name[96] = "", path[MAX_PATH];
     int n = 0;
@@ -214,6 +223,12 @@ internal void cmd_save(char *out, const char *args) {
     (void)n;
     // bare file name; 0x540B4A joins <startup dir> + folder + file
     os_sprintf(path, "%s%s", name, strstr(name, ".ees") ? "" : ".ees");
+#ifdef EE_MOD_NATIVE
+    if (!g_ctl_save_hooked || !native_test_save(path, "data" OS_SEP "Saved Games" OS_SEP)) {
+        REPLY("error: save unavailable\n");
+        return;
+    }
+#else
     struct ustring upath, udir;
     ustring_init(&upath); ustring_set(&upath, path);
     ustring_init(&udir); ustring_set(&udir, "data" OS_SEP "Saved Games" OS_SEP);   // relative to the game folder
@@ -235,6 +250,7 @@ internal void cmd_save(char *out, const char *args) {
     }
     *(void ***)act = &g_ctl_save_vt[1];
     queue_action(act);
+#endif
     REPLY("ok: saving %s\n", path);
     ctl_log("save queued: %s", path);
 }
@@ -331,11 +347,15 @@ internal void cmd_camera(char *out, const char *args) {
     if (sscanf(args, "%d %d", &x, &y) == 2) {
         uint32_t size = map_get_size(game_map());
         if (x < 0 || y < 0 || (uint32_t)x >= size || (uint32_t)y >= size) { REPLY("error: tile outside map (size %u)\n", size); return; }
+#ifdef EE_MOD_NATIVE
+        if (!native_test_center(x, y)) { REPLY("error: camera unavailable\n"); return; }
+#else
         void *act = camera_action_alloc();
         if (!act) { REPLY("error: alloc\n"); return; }
         act = center_camera_init(act);
         center_camera_set(act, x, y);
         action_release(act);
+#endif
         REPLY("ok: camera queued to tile %d %d\n", x, y);
         return;
     }
@@ -414,12 +434,21 @@ internal void cmd_foodcheck(char *out, const char *args) {
         ee_unit *s = zone ? zone_site(zone, 2) : NULL;
         if (!s) continue;
         ivec2 pos = unit_get_tile(s);
+#ifdef EE_MOD_NATIVE
+        ee_unit *drop = native_test_drop(zone);
+        const char *drop_label = "drop";
+        int drop_id = drop ? (int)unit_get_serial(drop) : -1;
+#else
+        const char *drop_label = "zone+14";
+        int drop_id = zone_get_drop(zone);
+#endif
         REPLY(" zone %2d active=%d site %d,%d class=%#x region=%d explored=%d gatherers=%u amount=%d state=%d"
-              " zone+14=%d enemy=%d d2=%d\n", t, zone_get_active(zone), pos.x, pos.y, unit_type_id(s),
+              " %s=%d enemy=%d d2=%d\n",
+              t, zone_get_active(zone), pos.x, pos.y, unit_type_id(s),
               (short)map_area(pos, 2),
               explored_by(s, pl),
               site_gatherers(s),
-              unit_get_amount(s), unit_vis_get_flag(unit_get_vis(s)), zone_get_drop(zone),
+              unit_get_amount(s), unit_vis_get_flag(unit_get_vis(s)), drop_label, drop_id,
               build_mgr_enemy_near(bm, pos.x, pos.y), ivec2_dist2(pos, base));
     }
 }
@@ -1272,7 +1301,11 @@ internal void ctl_start(int pipe) {
 // events a list's selection and a button's click run (the game setup screen's map type list: EEUIELEGameMapType);
 // an empty slot of the form's array of them a line with its index alone
 // an event's class: the exe's by its RTTI, one of the mod's own (ui_event_own: its vtable a copy, no RTTI before it) so named
+#ifdef EE_MOD_NATIVE
+internal const char *ui_event_name(void *ev) { return ev ? rtti_name(ev) : "-"; }
+#else
 internal const char *ui_event_name(void *ev) { return !ev ? "-" : spec_in_image(*(uint32_t *)ev, 4) ? rtti_name(ev) : "the mod's own"; }
+#endif
 internal void cmd_controls(char *out, const char *args) {
     void *uim = ui_manager();
     ee_ui_form *form = uim ? ui_current_form(uim) : NULL;
@@ -1299,7 +1332,14 @@ internal void cmd_uifire(char *out, const char *args) {
     if (sscanf(args, "%u %15s %u", &i, what, &line) < 2 || (strcmp(what, "select") && strcmp(what, "click"))) { REPLY("usage: uifire <index> select <line> | click\n"); return; }
     if (!form || i >= ui_form_control_count(form) || !ui_form_control_at(form, i)) { REPLY("error: no control %u\n", i); return; }
     ee_ui_control *c = ui_form_control_at(form, i);
+    const char *name = rtti_name(c);   // an event may destroy its control
+#ifdef EE_MOD_NATIVE
+    if (!strcmp(what, "select")) {
+        if (!native_test_select(c, line)) { REPLY("error: no combo line %u\n", line); return; }
+    }
+#else
     if (!strcmp(what, "select")) { combo_box_select((ui_combo_box *)c, line); ui_control_fire_select(c); }
+#endif
     else ui_control_fire_click(c);
-    REPLY("ok: %s %u (%s) fired\n", what, i, rtti_name(c));
+    REPLY("ok: %s %u (%s) fired\n", what, i, name);
 }

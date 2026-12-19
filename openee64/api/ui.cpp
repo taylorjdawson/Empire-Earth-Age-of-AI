@@ -2257,3 +2257,22 @@ extern "C" ee_ui_control *native_editor_rgb(unsigned id, const float rect[4], ee
     ++*index;
     return layer::as<ee_ui_control*>(box);
 }
+
+extern "C" void *ui_control_select_event(ee_ui_control *c)
+{
+    return layer::obj<UIControl>(c)->GetTriggerEvent(kControlTriggerSelectionChanged);
+}
+
+extern "C" void *ui_control_click_event(ee_ui_control *c)
+{
+    return layer::obj<UIControl>(c)->GetTriggerEvent(kControlTriggerButtonUp);
+}
+
+extern "C" int native_test_select(ee_ui_control *control, unsigned line)
+{
+    auto* combo = dynamic_cast<UIComboBox*>(layer::obj<UIControl>(control));
+    if (!combo || !combo->GetListBox() || line >= combo->GetListBox()->GetLineCount()) return 0;
+    combo->SetCurrentSelection(line);
+    combo->FireTriggerEvent(kControlTriggerSelectionChanged);
+    return 1;
+}
