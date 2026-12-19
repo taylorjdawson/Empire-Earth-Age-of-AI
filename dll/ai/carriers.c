@@ -76,17 +76,27 @@ internal void carriers_new_game(void) { memset(g_ca, 0, sizeof g_ca); memset(g_n
 // carriers: the warships beside it showed no such route, and the force takes its soldiers only from the combat
 // manager's free ones (armies.c) - for the units the AI lends out and doesn't hand back itself, that letting go is how
 // they come back.
-internal void __thiscall hook_cp_goal_done(ee_player *pl, ee_unit *u) {
+internal int ca_keep_held(ee_player *pl, ee_unit *u) {
     ee_unit_type *td = u ? unit_get_type_data(u) : NULL;
-    int keep = td && pl && unit_get_ai_held(u) && unit_get_owner(u) == pl && !is_vanilla(pl) && CARRIERS((unsigned)player_get_index(pl)) &&
-               navy_kind(td) == NV_CARRIER && !landing_has_unit(pl, u);
+    return td && pl && unit_get_ai_held(u) && unit_get_owner(u) == pl && !is_vanilla(pl) && CARRIERS((unsigned)player_get_index(pl)) &&
+           navy_kind(td) == NV_CARRIER && !landing_has_unit(pl, u);
+}
+#ifndef EE_MOD_NATIVE
+internal void __thiscall hook_cp_goal_done(ee_player *pl, ee_unit *u) {
+    int keep = ca_keep_held(pl, u);
     if (keep) unit_set_ai_held(u, 0);
     ee_computer_player_goal_done(pl, u);
     if (keep) unit_set_ai_held(u, 1);
 }
+#endif
 internal void carriers_install(void) {
+#ifdef EE_MOD_NATIVE
+    int ok = patch_carrier_idle(ca_keep_held);
+    if (g_log) fprintf(g_log, "# carriers: idle arrival guard %s\n", ok ? "installed" : "FAILED");
+#else
     int ok = patch_cp_goal_done(hook_cp_goal_done);
     if (g_log) fprintf(g_log, "# carriers: %s\n", ok ? "held through their arrivals (cp_goal_done hooked)" : "the game's goal done not hooked - a carrier is let go at each arrival");
+#endif
 }
 internal int ca_plane(ee_unit_type *td) {   // a carrier's plane: refuels aboard a carrier (2) or a Space Carrier (4)
     int c = td ? unit_type_get_class_id(td) : -1, r = td ? unit_type_get_refuel_at(td) : 0;

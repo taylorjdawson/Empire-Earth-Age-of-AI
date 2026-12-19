@@ -104,10 +104,10 @@ decltype(sNext_ferry_gatherers) sNext_ferry_gatherers = original;
 #define internal static
 static FILE* g_log;
 static struct landing {
-    int phase, wst, nships;
+    int phase, wst, nships, staged;
     ee_unit* ships[2];
     int ships_id[2];
-    struct { int x, y; } unload[2];
+    struct { int x, y; } unload[2], stage;
 } g_ld[16];
 static struct { int tr_crossings; } g_cen[16];
 static unsigned g_foreign_unload[8], g_ld_mgr_refused;
@@ -134,7 +134,15 @@ static int delegated, queued, refused;
 static void fallback(EECPResourceManager*, EEComplexUnit*) { ++delegated; }
 decltype(sNext_unload_retry_give) sNext_unload_retry_give = fallback;
 static bool expand_unload_ok(ee_unit*, int x, int y) { return x == 12 && y == 34; }
-static void ld_fu_given(ee_goal*, int) {}
+#define EE_MOD_NATIVE
+static bool ld_same(ee_unit* u, int id) { return unit_get_serial(u) == id; }
+static bool ld_alive(ee_unit*) { return true; }
+static int unit_get_x(ee_unit*) { return 1; }
+static int unit_get_y(ee_unit*) { return 2; }
+static int unit_count_inside(ee_unit* u) { return layer::obj<EEComplexUnit>(u)->cargo; }
+static uint32_t game_time() { return 1000; }
+static bool goal_is_unload(ee_goal* g) { return layer::obj<EEUnitGoal>(g)->mKind == unload; }
+#include "watch.inc"
 static void unit_give_goal(ee_unit* u, ee_goal* g, int slot)
 {
     assert(u == layer::as<ee_unit*>(&ship) && slot == 0);
@@ -159,6 +167,18 @@ static void retries()
     auto& l = g_ld[15];
     l.ships_id[1] = ship.serial;
     l.unload[1] = {15, 31};
+    ee_unit* u = layer::as<ee_unit*>(&ship);
+    ee_goal* goal = layer::as<ee_goal*>(ship.mActiveGoal);
+    ld_fu_native(u, goal, LD_FU_SUBGROUP);
+    assert(!g_fu[0].sh); // logging off
+    g_log = tmpfile();
+    assert(g_log);
+    ld_fu_native(u, layer::as<ee_goal*>(ship.goals[1].get()), LD_FU_SUBGROUP);
+    assert(!g_fu[0].sh); // a load
+    ld_fu_native(u, goal, LD_FU_SUBGROUP);
+    assert(g_fu[0].sh == u && g_fu[0].x == 12 && g_fu[0].y == 34);
+    ld_fu_given(goal, 0);
+    assert(!g_fu[0].sh);
     l.phase = 2;
     manager.TransportIdle(&ship); // boarding
     l.phase = 3;
@@ -170,6 +190,15 @@ static void retries()
     manager.TransportIdle(&ship); // wave at sea
     l.unload[1].x = 16;
     manager.TransportIdle(&ship); // wrong destination
+    rewind(g_log);
+    char line[512];
+    assert(fgets(line, sizeof line, g_log) && strstr(line, "P15 subgroup") && strstr(line, "refused"));
+    int refusals = 0;
+    while (fgets(line, sizeof line, g_log))
+        if (strstr(line, "# ldforeign: P15 TransportIdle") && strstr(line, "refused")) ++refusals;
+    assert(refusals == 3);
+    fclose(g_log);
+    g_log = nullptr;
     assert(queued == 2 && refused == 3 && g_ld_retry_refused == 3 && delegated == 1);
 }
 

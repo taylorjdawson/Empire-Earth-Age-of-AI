@@ -92,3 +92,4 @@ patch_attack_alert	RTSMiniMap::Ping	void RTSMiniMap::Ping(const GE2DPoint& inPoi
 patch_tile_sight	RTSTile::AddSight	void RTSTile::AddSight(EEPlayer* inPlayer)	src/RTS Engine/Map/RTSTile.cpp
 patch_tile_sight	RTSTile::RemoveSight	void RTSTile::RemoveSight(EEPlayer* inPlayer)	src/RTS Engine/Map/RTSTile.cpp
 patch_unit_node_free	RTSUnit::FreeNode	void RTSUnit::FreeNode()	src/RTS Engine/Units/RTSUnit.cpp
+patch_carrier_idle	EEUnitClass::ActionChanged	void EEUnitClass::ActionChanged(EEComplexUnit* inUnit)	src/Empire Earth/Units/EEUnitAI.cpp

@@ -524,18 +524,47 @@ extern "C" int patch_move_goal(void (*thunk)(void))
     return 1;
 }
 
-extern "C" void (*sNext_move_goal)(EEUnitClass*, EEComplexUnit*)
-    __asm__(EE_MOD_DECORATED("?ActionChanged@EEUnitClass@@UEAAXPEAVEEComplexUnit@@@Z$next", AGE_NEXT_move_goal));
+// Both editions call the unmarked UnitGoalDone in the idle case. The naval and space
+// buildings forward it here. Keep the original action (including the expansion's) and
+// mask only the hand-back of a held carrier. With another order queued the computer
+// player already leaves it detached. Transports need the real flag for TransportIdle.
+extern "C" { typedef int (*carrier_idle_filter)(ee_player *, ee_unit *); }
+static carrier_idle_filter sKeepCarrier;
+extern "C" int patch_carrier_idle(carrier_idle_filter keep)
+{
+    if (!keep || (sKeepCarrier && sKeepCarrier != keep))
+        return 0;
+    sKeepCarrier = keep;
+    return 1;
+}
+
+// Carrier arrivals and movement recovery share the one ActionChanged entry.
+// Recovery re-enters through the unit class so the idle rules still apply.
+extern "C" void (*sNext_action_changed)(EEUnitClass*, EEComplexUnit*)
+    __asm__(EE_MOD_DECORATED("?ActionChanged@EEUnitClass@@UEAAXPEAVEEComplexUnit@@@Z$next", AGE_NEXT_action_changed));
 
 void EEUnitClass::ActionChanged(EEComplexUnit* inUnit)
 {
-    if (!sMoveGoal || inUnit->GetCommandType() != kActionPrepareToMove || inUnit->mGoalState)
-        return sNext_move_goal(this, inUnit);
-    inUnit->ReleaseHealEffect();
-    inUnit->StartAction(kActionIdle);
-    inUnit->GetUnitClass()->ActionChanged(inUnit);
-    if (inUnit->mGoalState && !gWorldClearing)
-        inUnit->mGoalState->SetStartTime(gPhysics->mGameTime);
+    const auto action = inUnit->GetCommandType();
+    if (sMoveGoal && action == kActionPrepareToMove && !inUnit->mGoalState) {
+        inUnit->ReleaseHealEffect();
+        inUnit->StartAction(kActionIdle);
+        inUnit->GetUnitClass()->ActionChanged(inUnit);
+        if (inUnit->mGoalState && !gWorldClearing)
+            inUnit->mGoalState->SetStartTime(gPhysics->mGameTime);
+        return;
+    }
+
+    if (sKeepCarrier && action == kActionIdle && inUnit->mIsDetachedFromAI &&
+        inUnit->mPlayer && inUnit->mPlayer->mComputerPlayer == inUnit->mPlayer &&
+        !inUnit->mGoalQueues.empty() && inUnit->mGoalQueues[0].mGoals.size() <= 1 &&
+        sKeepCarrier(layer::as<ee_player *>(inUnit->mPlayer), layer::as<ee_unit *>(inUnit))) {
+        inUnit->mIsDetachedFromAI = false;
+        sNext_action_changed(this, inUnit);
+        inUnit->mIsDetachedFromAI = true;
+        return;
+    }
+    sNext_action_changed(this, inUnit);
 }
 
 // over: EEComplexUnit::GetInverseMaxVelocity

@@ -1,11 +1,12 @@
 // Real C hook, C++ overrides and both editions' common switch cases over synthetic units.
 #include <cassert>
+#include <vector>
 #include <climits>
 #include "ee/EEModOverride.h"
 #include "api/layer.h"
 #include "actions.inc"
 
-struct ee_player { int index; bool computer, vanilla, stock; } owner;
+struct ee_player { int index; bool computer, vanilla, stock; ee_player* mComputerPlayer = nullptr; } owner;
 struct EEUnitGoal {
     long mPathAttempts = 0, started = -1;
     long GetMaxPathAttempts() { return 1; }
@@ -25,6 +26,10 @@ struct EEComplexUnit {
     long action = kActionPostCalamityFlee, argument = -1;
     unsigned forwarded = 0, starts = 0, releases = 0;
     ee_player* player = &owner;
+    ee_player* mPlayer = &owner;
+    bool mIsDetachedFromAI = false;
+    struct Queue { std::vector<int> mGoals; };
+    std::vector<Queue> mGoalQueues;
     void StartAction(long id) { action = id; ++starts; }
     unsigned long GetCommandType() const { return action; }
     EEUnitClass* GetUnitClass() const { return mUnitClass; }
@@ -53,7 +58,7 @@ static void originalCast(EEComplexUnit* unit, long flag) {
 }
 static void originalAction(EEUnitClass* cls, EEComplexUnit* unit) { cls->dispatch(unit); }
 decltype(sNext_cast_done) sNext_cast_done = originalCast;
-decltype(sNext_move_goal) sNext_move_goal = originalAction;
+decltype(sNext_action_changed) sNext_action_changed = originalAction;
 
 extern "C" void install_cast();
 extern "C" unsigned casts(int);
