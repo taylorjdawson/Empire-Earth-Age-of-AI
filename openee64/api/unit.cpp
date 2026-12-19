@@ -906,3 +906,86 @@ void EEComplexUnit::StartProduction()
     if (theLast != NULL && this->mBuildQueue.empty())
         this->GetPlayer()->RefundTechnology(theLast, this->GetUnitClass()->GetUnitType(), 1.0f);
 }
+
+// over: EEComplexUnit::SetGoal
+// landing_install's goalset_read protects the command read when keeping a queued goal.
+// These installers recognize the retail thunks as registration tokens only. The native
+// guards use the engine's own objects and never execute the x86 register shims.
+static void (*sGoalRead)(void);
+extern "C" int patch_goalset_read(void (*thunk)(void))
+{
+    if (!thunk || (sGoalRead && sGoalRead != thunk))
+        return 0;
+    sGoalRead = thunk;
+    return 1;
+}
+extern "C" void (*sNext_goalset_read)(EEComplexUnit*, EEUnitGoal*, bool, long) __asm__(EE_MOD_DECORATED("?SetGoal@EEComplexUnit@@QEAAXPEAVEEUnitGoal@@_NJ@Z$next", AGE_NEXT_goalset_read));
+void EEComplexUnit::SetGoal(EEUnitGoal* inGoal, bool inKeepCurrent, long inIndex)
+{
+    if (sGoalRead && inKeepCurrent && !mCommand && (unsigned long)inIndex < mGoalQueues.size() &&
+        !mGoalQueues[inIndex].mGoals.empty()) {
+        StartAction(kActionIdle);
+        // A class without an idle script still cannot save the old command. Let the
+        // engine replace that goal and take ownership of the incoming one.
+        if (!mCommand)
+            inKeepCurrent = false;
+    }
+    sNext_goalset_read(this, inGoal, inKeepCurrent, inIndex);
+}
+
+// over: RTSUnit::FreeNode
+// Both retail deletion sites converge here through EEUnit::FreeNode. Leave deletion,
+// pointer clearing and mIsNodeFreed to the next layer. LastDereference is separate.
+static void (*sNodeFree)(void);
+extern "C" int patch_unit_node_free(void (*thunk)(void), int *of)
+{
+    if (of)
+        *of += 2;
+    if (!thunk || (sNodeFree && sNodeFree != thunk))
+        return 0;
+    sNodeFree = thunk;
+    return 2;
+}
+extern "C" void (*sNext_unit_node_free)(RTSUnit*) __asm__(EE_MOD_DECORATED("?FreeNode@RTSUnit@@UEAAXXZ$next", AGE_NEXT_unit_node_free));
+void RTSUnit::FreeNode()
+{
+    if (sNodeFree && mTileNode && (mTileNode->mNext || mTileNode->mPrev))
+        Unlink();
+    sNext_unit_node_free(this);
+}
+
+// over: EEUnit::TakeHit
+// over: RTSMiniMap::Ping
+// aim_install's alert decision needs the attacking player. Only TakeHit knows it.
+// Nested hits temporarily replace the outer context. Damage always runs through
+// the next layer (including AoC when active), even when a flash is suppressed.
+extern "C" volatile unsigned g_own_hits;
+static void (*sAttackAlert)(void);
+static thread_local const unsigned long* tHitPlayer;
+extern "C" int patch_attack_alert(void (*thunk)(void))
+{
+    if (!thunk || (sAttackAlert && sAttackAlert != thunk))
+        return 0;
+    sAttackAlert = thunk;
+    return 1;
+}
+extern "C" void (*sNext_attack_hit)(EEUnit*, EEUnit*, long, unsigned long, long) __asm__(EE_MOD_DECORATED("?TakeHit@EEUnit@@UEAAXPEAV1@JKJ@Z$next", AGE_NEXT_attack_hit));
+extern "C" void (*sNext_attack_alert)(RTSMiniMap*, const GE2DPoint&) __asm__(EE_MOD_DECORATED("?Ping@RTSMiniMap@@QEAAXAEBVGE2DPoint@@@Z$next", AGE_NEXT_attack_alert));
+void EEUnit::TakeHit(EEUnit* inAttacker, long inDamage, unsigned long inPlayerNumber, long inMode)
+{
+    struct Restore {
+        const unsigned long* previous;
+        ~Restore() { tHitPlayer = previous; }
+    } scope{tHitPlayer};
+    tHitPlayer = &inPlayerNumber;
+    sNext_attack_hit(this, inAttacker, inDamage, inPlayerNumber, inMode);
+}
+
+void RTSMiniMap::Ping(const GE2DPoint& inPoint)
+{
+    if (sAttackAlert && tHitPlayer && *tHitPlayer == (unsigned long)::gWorld.mCurrentPlayer) {
+        __atomic_fetch_add(&g_own_hits, 1u, __ATOMIC_RELAXED);
+        return;
+    }
+    sNext_attack_alert(this, inPoint);
+}

@@ -439,8 +439,10 @@ __attribute__((naked, used)) void own_hit_alert_thunk(void) {
 }
 
 internal void aim_install(const char *autotest_ini) {
+#ifndef EE_MOD_NATIVE
     g_alert_fn = game_attack_alert();
     g_local_player_at = local_player_index_at();
+#endif
     BOOL own_hit = patch_attack_alert(own_hit_alert_thunk);
     if (g_log) fprintf(g_log, "# aim: no attack alert for the player's own hits (hook %s)\n", own_hit ? "ok" : "FAILED");
     if (autotest_ini && g_set.aim_hits)
