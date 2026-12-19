@@ -2,8 +2,8 @@
 
 [OpenEE64 #7](https://github.com/taylorjdawson/OpenEE64/issues/7) · [Exact pair and host setup](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
 
-This checkpoint combines the four branches based on AI `bf16aced` with
-engine `7ee247d53f4ea62ec5ba29399f912d00447056f4`. The module cannot link
+This checkpoint combines the four branches based on AI `c9274230` with
+engine `a15081308a142f1abcd308e1e9b656cc068763d8`. The module cannot link
 yet. The pinned classic build remains separate.
 
 ## Reproduce
@@ -14,9 +14,18 @@ object directory with its entry IR. From this AI checkout run the following.
 
 ```sh
 export OPENEE64_TARGET=macos-arm64
-"$PY" -IB "$OPENEE64/tests/mods/gather_credit.py" --check-target
+for t in gather_credit exit_credit escape_sort
+do
+    "$PY" -IB "$OPENEE64/tests/mods/$t.py" --check-target || exit 1
+done
+"$PY" -IB "$OPENEE64/tests/mods/ai_entries.py"
 "$PY" -IB scripts/build/gen_openee64.py
 "$PY" -IB tests/test_openee64.py -v
+for t in visibility range_sort damage_display
+do
+    "$PY" -IB "tests/$t.py" --check-target || exit 1
+done
+"$PY" -IB tests/exit_credit.py --generated
 for t in carriers combat diplomacy economy target_search \
          population_timer hero_goals override_callers attack_group formation_slots \
          override_audit transport ui_adapters space_terrain treaty_income
@@ -31,17 +40,17 @@ done
 ```
 
 The host accounting and export checks, ten binding tests without skips,
-fifteen offline fixtures and four repository checks passed. The last command
+nineteen offline fixtures and four repository checks passed. The last command
 exited 1 before link. A compiler error or a missing control is a different failure.
 
 | arm64 check | Previous | Combined |
 | --- | ---: | ---: |
-| Matching override references | 117/117 | 122/122 |
+| Matching override references | 122/122 | 127/127 |
 | ABI conflicts | 0 | 0 |
 | Marked targets without a definition | 0 | 0 |
 | Unbound UI adapters | 1 | 1 |
-| Called functions with generated placeholder bodies | 560 | 547 |
-| Called installers that report failure | 180 | 174 |
+| Called functions with generated placeholder bodies | 547 | 544 |
+| Called installers that report failure | 174 | 170 |
 
 The historical reader groups both ResearchNode overloads together and flags
 the name as ambiguous. The control checks the exact symbols, requires the
@@ -54,6 +63,25 @@ for attack task validation and creation, both formation guards, registration
 and goal tracking. A negative test removes each connection in turn.
 The compiled source spans 55 translation units. Direct calls include test
 and optional code and do not measure what runs during a match.
+
+## Seven direct AI calls
+
+The paired build preserves the previous 517 host entries and 410 native
+AoC overrides. Five new engine entries support four groups of changes.
+The control checks the actual installers, definitions and next labels,
+and fails if either class of direct AI gap returns.
+
+| Area | Previous calls | Paired result |
+| --- | --- | --- |
+| [Visibility](a2-visibility.md) | `patch_intel_file_hp` | Filter counts and bounds by the observer's sight and memory. A hidden or dead list head cannot seed the bounds. Remembered units still contribute current positions and stats. |
+| [Diplomacy](a2-exit-credit.md) | `patch_exit_confirm`, `patch_kill_stat` | Run after confirmation, respect session guards and observe the credited player and victim once per event in both editions. |
+| [Escape order](a2-range.md) | `patch_range_sort` | Cache one float heading and retain input order on ties, tested through 4,097 units. |
+| [Damage display](a2-damage.md) | `dmg_model_damage_points`, `dmg_model_map_at`, `patch_damage_points` | Replace the two raw map accesses with one typed hook. Check missing media and preserve the borrowed list lifetime. |
+
+The first large-range sort introduced two additional allocation symbols
+during the comparison. The integrated path sorts by heading and original
+index. The control checks that the new LLVM trailing-zero intrinsic
+occurs only in the attack adapter and lowers away on arm64.
 
 ## Combined behavior
 
@@ -83,22 +111,19 @@ the combined counts and the shared action dispatch.
 
 ## Next split
 
-The binding control prints `AI <name> <- <file>:<caller>` and distinct
-counts by directory. Shared names can appear in more than one directory.
-Direct AI callers went from 13 to three placeholder functions and from
-nine to four failed installers. These seven are **part of** the global
-totals. Keep the generated inventory and strict gate intact.
+The inventory counts distinct direct targets by source directory. A shared
+target can appear in multiple rows. No direct calls from `dll/ai` remain
+to either generated placeholders or unavailable installers, down from
+three and four. Indirect calls and runtime behavior still need validation.
 
-| Work area | Remaining calls from AI files | Next engine work |
-| --- | --- | --- |
-| [Diplomacy](a2-diplomacy.md) | `patch_exit_confirm`, `patch_kill_stat` | Expose a confirmed exit and the actual kill credit in both editions. Test cancellation and single credit. |
-| [Intelligence](a2-economy.md) | `patch_intel_file_hp` | Add a visibility decision to the player-file iteration. The offline policy passes but unseen units are still counted without the filter. |
-| [Combat](a2-combat.md) | `patch_range_sort` | Expose the attacker sort and verify equal angles and stable ordering on both peers. |
-| [Damage display](a2-combat.md) | `dmg_model_damage_points`, `dmg_model_map_at`, `patch_damage_points` | Provide a typed tag lookup that handles missing inner maps and preserves object lifetime. |
+1. Finish [typed pane clipping](a2-ui-adapters.md) for
+   `ui_control_vtable_copy`, the last unbound adapter.
+2. Split engine callers by feature and audit dependencies from gameplay.
+   The engine directory has 341 placeholder targets and 145 failed installers.
+3. Audit the test directory's 179 and 11. Keep optional code in the check
+   until there is evidence for its treatment. Cover the remaining screen,
+   game, voice and startup calls too.
 
-Transports and carriers have no remaining direct placeholders in these
-two categories. Keep their live verification open. Separately address
-[typed pane clipping](a2-ui-adapters.md) for `ui_control_vtable_copy`.
-The engine directory has 341 called placeholders and 145 unavailable
-installers. The test directory has 179 and 11. Neither set can be assumed
-unreachable. No game, module load, live save/reload or LAN trial ran.
+No game, module load, live save/reload or LAN trial ran. Validate the first
+AI scan, memory after reload and equal-angle ordering on two peers once
+the strict check passes and the module loads.

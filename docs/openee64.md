@@ -185,9 +185,11 @@ On native builds, `ag_launch` in ai/attack.c uses the engine's task, combat stra
 `openee64/api/attack.cpp`. A valid plan can still produce no group. Run `python -IB tests/attack_group.py`
 for the offline mission fixture. The AI sortie still needs a game test.
 
+On the Mac branch the [damage display adapter](handoffs/a2-damage.md) checks the native model
+and tag map in C++. The 32-bit tree walk stays on the retail path.
+
 ## Not yet
 
-- defence.c's `rb_find` walks a std::map in the 32-bit layout. Its hook (damage points) is not installed here.
 - The test pipe's commands (`dll/test/`, the control pipe off by default) still read some containers in the 32-bit
   layout (scen.c, trace.c).
 - econ.c's census of who asks for a building (`g_on_build_ask`, test games only) is not told of the build manager's

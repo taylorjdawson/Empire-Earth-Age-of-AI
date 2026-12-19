@@ -599,12 +599,15 @@ void EESortEscapeAttackers(EEComplexUnit* inUnit, std::vector<EEUnit*>& ioAttack
 // could make even the pivot compare less than itself.
 extern "C" void range_sort(void **b, void **e, ee_unit *unit)
 {
-    struct Entry { float angle; void* attacker; };
+    struct Entry { float angle; void* attacker; size_t index; };
     std::vector<Entry> entries;
     entries.reserve(e - b);
     for (void** p = b; p != e; ++p)
-        entries.push_back({static_cast<float>(EEGetUnitAngle(layer::obj<EEUnit>(unit), static_cast<EEUnit*>(*p))), *p});
-    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.angle < b.angle; });
+        entries.push_back({static_cast<float>(EEGetUnitAngle(layer::obj<EEUnit>(unit), static_cast<EEUnit*>(*p))), *p, entries.size()});
+    // Break ties by input position without a second temporary allocation.
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return a.angle == b.angle ? a.index < b.index : a.angle < b.angle;
+    });
     for (const Entry& entry : entries)
         *b++ = entry.attacker;
 }

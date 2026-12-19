@@ -173,7 +173,23 @@ class Arm64Control(unittest.TestCase):
         out = t.out / 'game'
         symbol = '_ZN8EEPlayer19AddGatheredResourceEll'
         marks = json.loads((out / 'overridable.json').read_text())
-        self.assertEqual([e for e in marks if e['name'] != symbol], control['marks'])
+        # Five new typed entries, plus the earlier gather hook. Preserve the
+        # entire ordered baseline and require every added symbol exactly once.
+        extra = {
+            '_ZN26EECPIntelligencePlayerFile9CountUnitEP16EEComputerPlayerP6EEUnitb':
+                ('ai', 'i1 (ptr, ptr, ptr, i1)', 'AI Thread/EECPIntelligence.cpp'),
+            '_Z23EEExitAfterConfirmationv': ('simulation', 'void ()', 'UI Events/EEUIEMainGameOptionsEvents.cpp'),
+            '_ZN8EEPlayer10CreditKillEP6EEUnitl': ('simulation', 'void (ptr, ptr, i64)', 'Player/EEPlayer.cpp'),
+            '_Z21EESortEscapeAttackersP13EEComplexUnitRNSt3__16vectorIP6EEUnitNS1_9allocatorIS4_EEEE':
+                ('ai', 'void (ptr, ptr)', 'User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp'),
+            '_Z20EEGetDamageTagPointsP15EEGraphicObjectml':
+                ('presentation', 'ptr (ptr, i64, i64)', 'Data Pre-Loading Thread/EEGraphicObject.cpp'),
+        }
+        added = set(extra) | {symbol}
+        self.assertEqual([e for e in marks if e['name'] not in added], control['marks'])
+        for name, (kind, signature, unit) in extra.items():
+            self.assertEqual([e for e in marks if e['name'] == name], [
+                dict(name=name, kind=kind, signature=signature, unit='Empire Earth/' + unit)])
         self.assertEqual([e for e in marks if e['name'] == symbol], [
             {'name': symbol, 'kind': 'simulation', 'signature': 'void (ptr, i64, i64)',
              'unit': 'Empire Earth/Player/EEPlayer.cpp'}])
@@ -191,17 +207,20 @@ class Arm64Control(unittest.TestCase):
         third = gen.ROOT / 'src/ThirdParty'
         inc = [xbuild.COMPAT, gen.ROOT / 'include', third / 'dmusic/include', third / 'lua/src', third / 'stb']
         plat = xbuild.posix_module(t, out, gen.MOD, inc, ['-O1'])
-        self.assertEqual(set(plat.exported), set(control['exports']) | {symbol, symbol + '$base', symbol + '$slot'})
+        new_exports = {name + suffix for name in added for suffix in ('', '$base', '$slot')}
+        self.assertEqual(set(plat.exported), set(control['exports']) | new_exports)
         self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(),
-                         'b83ae01c45b67e4cd1994e67cf86f6db2e1637680eafe6336ab657c813e749b8')
+                         '08f460d7d9a47ecad91ee61a21dd27cc883fdc6a05e7810374ff5a729e8eddbe')
         symbols = ''.join('_' + n + '\n' for n in sorted(plat.exported))
         self.assertEqual(sha256(symbols.encode()).hexdigest(),
-                         '6fc96d5f8a611301bfa0499c7efaaf67a968ee3b4dc8ade2b5d119bc0610b1ed')
+                         '60ac85da1a5c593132da20300fe58a25b2312c7287be14fb7e78cf222ad228d4')
         texts = check.compile_ir(plat, gen.MOD, 2)
         self.assertEqual(len(texts), 55)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         report_callers(gaps)
+        for key in ('missing_calls', 'left_out_calls'):
+            self.assertFalse(caller_groups(gaps[key]).get('ai'), key)
         self.assertFalse(gaps['c_abi'] or gaps['missing_next'] or gaps['external_cpp'] or gaps['external_c'])
         self.assertFalse(gaps['bad_next'] or gaps['unmarked'] or gaps['missing_exports'])
         # The historical reader groups overloads by qualified name. Check both
@@ -236,6 +255,11 @@ class Arm64Control(unittest.TestCase):
             'EEComplexUnit::FleeAfterCalamity': 'api/unit.cpp',
             'EEUnitClass::ActionChanged': 'api/unit.cpp',
             'EECPCivilizationManager::RepairBuildings': 'api/unit.cpp',
+            'EECPIntelligencePlayerFile::CountUnit': 'api/ai_managers.cpp',
+            'EEPlayer::CreditKill': 'api/player.cpp',
+            'EEExitAfterConfirmation': 'api/game.cpp',
+            'EESortEscapeAttackers': 'api/attack.cpp',
+            'EEGetDamageTagPoints': 'api/engine_display.cpp',
         }
         self.assertEqual(set(result['targets']), set(control['targets']) | set(additions) |
                          {'EEPlayer::AddGatheredResource', research})
@@ -259,7 +283,8 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 122)
+        self.assertEqual(len(overrides), 127)
+        self.assertLessEqual(set(extra), overrides)
         self.assertEqual(overrides, labels)
         targets = {override_texts.demangled(n) for n in overrides}
         self.assertFalse(check.manual_fallbacks(edges, targets, override_texts.demangled))
@@ -274,7 +299,14 @@ class Arm64Control(unittest.TestCase):
         # guard its initialization. The native research log no longer reads a stack frame.
         guards = {'__cxa_guard_acquire', '__cxa_guard_release', '__cxa_guard_abort'}
         expected_externals = set(control['other_externals']) - bound - {'llvm.frameaddress.p0'}
-        self.assertEqual(set(result['other_externals']), expected_externals | guards)
+        # The libc++ sort in the large-range path emits a trailing-zero intrinsic.
+        # Require that it is local to this adapter and lowers without a runtime import.
+        intrinsic = 'llvm.cttz.i64'
+        self.assertEqual(set(result['other_externals']), expected_externals | guards | {intrinsic})
+        self.assertEqual([unit for unit, ir in texts.items() if '@' + intrinsic in ir], ['api/attack.cpp'])
+        assembly = subprocess.check_output(['clang', '-arch', 'arm64', '-S', '-x', 'ir', '-', '-o', '-'],
+                                           input=texts['api/attack.cpp'], text=True)
+        self.assertNotIn(intrinsic, assembly)
         host_imports = set(subprocess.check_output(['nm', '-uj', out / 'empire-earth'], text=True).splitlines())
         for guard in guards:
             self.assertIn('_' + guard, host_imports)
@@ -289,7 +321,8 @@ class Arm64Control(unittest.TestCase):
                    'goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal',
                    'target_ok', 'target_search_get_unit', 'target_search_get_player',
                    'diplomacy_rows', 'diplomacy_row_civ', 'unit_town', 'town_set_id', 'patch_move_goal',
-                   'unit_cast_done', 'unit_rest', 'unit_after_cast', 'ee_computer_player_goal_done', 'unload_site_at'}
+                   'unit_cast_done', 'unit_rest', 'unit_after_cast', 'ee_computer_player_goal_done', 'unload_site_at',
+                   'patch_exit_confirm', 'dmg_model_damage_points', 'dmg_model_map_at'}
         self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys() - removed)
         self.assertNotIn('tile_is_space', result['stubs']['missing'])
         self.assertIn('ai/defence.c:dock_sail_tile', result['direct_calls']['tile_is_space'])
@@ -298,7 +331,8 @@ class Arm64Control(unittest.TestCase):
                          - {'patch_human_stock_add', 'patch_shore_to_unload', 'patch_unload_ctor',
                             'patch_slot_goal', 'patch_attack_alert', 'patch_goalset_read', 'patch_unit_node_free',
                             'patch_target_ok', 'patch_cp_goal_done', 'patch_tech_grant', 'patch_train_town',
-                            'patch_cast_done', 'patch_repair_goal'})
+                            'patch_cast_done', 'patch_repair_goal', 'patch_intel_file_hp', 'patch_damage_points',
+                            'patch_kill_stat', 'patch_range_sort'})
         calls = result['direct_calls']
         for name in ('player_get_next_pop_cap', 'player_set_next_pop_cap'):
             self.assertNotIn(name, result['stubs']['missing'])
@@ -311,7 +345,10 @@ class Arm64Control(unittest.TestCase):
             'ai/carriers.c:carriers_install': ('patch_carrier_idle',),
             'ai/econ.c:econ_install': ('native_training_town', 'patch_train_town', 'town_set_id', 'patch_tech_grant'),
             'ai/econ.c:hook_train_town': ('unit_town',),
-            'ai/attack.c:attack_install': ('patch_move_goal', 'patch_repair_goal'),
+            'ai/attack.c:attack_install': ('patch_move_goal', 'patch_repair_goal', 'patch_range_sort'),
+            'ai/intel.c:intel_install': ('patch_intel_file_hp',),
+            'ai/diplo.c:diplo_install': ('patch_kill_stat', 'patch_exit_confirm'),
+            'ai/defence.c:defence_install': ('patch_damage_points',),
             'ai/attack.c:hook_repair_goal': ('native_discard_repair_goal',),
             'ai/holy.c:holy_install': ('patch_cast_done',),
             'ai/holy.c:hook_cast_done': ('unit_rest', 'unit_cast_done'),
