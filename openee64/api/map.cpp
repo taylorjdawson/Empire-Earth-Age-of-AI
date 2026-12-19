@@ -415,6 +415,9 @@ extern "C" uint16_t *tile_get_sight(const ee_tile *o)
     return reinterpret_cast<uint16_t *>(layer::obj<EETile>(o)->mVisibility);
 }
 
+extern "C" void (*sNext_map_elevation_change)(RTSMap*, long*, long*, long*, long*, float, float, float, float, bool)
+    __asm__(EE_MOD_DECORATED("?Raise@RTSMap@@QEAAXPEAJ000MMMM_N@Z$next", AGE_NEXT_map_elevation_change));
+
 // his map_elevation_change: RTSMap::Raise over his bounds (int), which it takes as longs and may move - copied in and
 // back, 8-byte longs on Linux and macOS
 extern "C" void map_elevation_change(ee_map *map, int *x_lo, int *x_hi, int *y_hi, int *y_lo, float p5, float p6,
@@ -424,7 +427,7 @@ extern "C" void map_elevation_change(ee_map *map, int *x_lo, int *x_hi, int *y_h
     long theBounds[4] = {0, 0, 0, 0};
     for (int i = 0; i < 4; i++)
         theBounds[i] = theHis[i] != NULL ? *theHis[i] : 0;
-    layer::obj<EEMap>(map)->RTSMap::Raise(x_lo ? &theBounds[0] : NULL, x_hi ? &theBounds[1] : NULL,
+    sNext_map_elevation_change(layer::obj<EEMap>(map), x_lo ? &theBounds[0] : NULL, x_hi ? &theBounds[1] : NULL,
                                           y_hi ? &theBounds[2] : NULL, y_lo ? &theBounds[3] : NULL, p5, p6, p7, p8,
                                           p9 != 0);
     for (int i = 0; i < 4; i++)
@@ -531,4 +534,146 @@ extern "C" void native_editor_set_water(void *mesh, unsigned long x, unsigned lo
 extern "C" int terrain_is_cliff(const ee_terrain *t)
 {
     return layer::obj<EETerrainTable>(t)->mTerrainType == kTerrainCliff;
+}
+
+// Terrain and elevation actions share UpdateCliffs. All other callers keep the original pass.
+extern "C" void (*sNext_map_cliff_pass_paint)(EEMap*, long, long, long, long)
+    __asm__(EE_MOD_DECORATED("?UpdateCliffs@EEMap@@QEAAXJJJJ@Z$next", AGE_NEXT_map_cliff_pass_paint));
+extern "C" void (*sNext_map_cliff_pass_load)(EEMap*, long, long, long, long)
+    __asm__(EE_MOD_DECORATED("?EELoadCliffs@@YAXPEAVEEMap@@JJJJ@Z$next", AGE_NEXT_map_cliff_pass_load));
+extern "C" void (*sNext_map_set_texture_load)(EEMap*, long, long, long, bool)
+    __asm__(EE_MOD_DECORATED("?EELoadTileTexture@@YAXPEAVEEMap@@JJJ_N@Z$next", AGE_NEXT_map_set_texture_load));
+extern "C" void (*sNext_map_set_texture_cliff)(EEMap*, long, long, long, bool)
+    __asm__(EE_MOD_DECORATED("?EECliffTileTexture@@YAXPEAVEEMap@@JJJ_N@Z$next", AGE_NEXT_map_set_texture_cliff));
+extern "C" void (*sNext_map_cliff_remove)(EEMap*, long, long, long)
+    __asm__(EE_MOD_DECORATED("?EERemoveCliffTile@@YAXPEAVEEMap@@JJJ@Z$next", AGE_NEXT_map_cliff_remove));
+extern "C" void (*sNext_mesh_set_color_set)(GETerrainMesh*, unsigned long, unsigned long, unsigned long)
+    __asm__(EE_MOD_DECORATED("?EEEditorColorSet@@YAXPEAVGETerrainMesh@@KKK@Z$next", AGE_NEXT_mesh_set_color_set));
+extern "C" void (*sNext_mesh_set_water_color_set)(GETerrainMesh*, unsigned long, unsigned long)
+    __asm__(EE_MOD_DECORATED("?EEEditorWaterColorSet@@YAXPEAVGETerrainMesh@@KK@Z$next", AGE_NEXT_mesh_set_water_color_set));
+
+using EditorPass = void (*)(ee_map*, uint32_t, uint32_t, int, int);
+using EditorTexture = void (*)(ee_map*, int, int, int, int8_t);
+using EditorRemove = void (*)(ee_map*, uint32_t, uint32_t, uint32_t);
+using EditorRaise = void (*)(ee_map*, int*, int*, int*, int*, float, float, float, float, int8_t);
+using EditorColor = void (*)(void*, unsigned long, unsigned long, unsigned long);
+using EditorWater = void (*)(void*, unsigned long, unsigned long);
+static EditorPass cliffLoad, cliffPaint, cliffElevation;
+static EditorTexture textureLoad, textureCliff;
+static EditorRemove removeCliff;
+static EditorRaise raiseGround;
+static EditorColor setEditorColor;
+static EditorWater setEditorWater;
+static thread_local int activeBrush;
+
+extern "C" int native_editor_brush(int brush)
+{
+    int previous = activeBrush;
+    activeBrush = brush;
+    return previous;
+}
+
+extern "C" int patch_map_cliff_pass_load(EditorPass hook) { cliffLoad = hook; return hook != nullptr; }
+extern "C" int patch_map_cliff_pass_paint(EditorPass hook) { cliffPaint = hook; return hook != nullptr; }
+extern "C" int patch_map_cliff_pass_elevation(EditorPass hook) { cliffElevation = hook; return hook != nullptr; }
+extern "C" int patch_map_cliff_remove(EditorRemove hook) { removeCliff = hook; return hook != nullptr; }
+extern "C" int patch_map_set_texture_cliff(EditorTexture hook) { textureCliff = hook; return hook != nullptr; }
+extern "C" int patch_map_elevation_change(EditorRaise hook) { raiseGround = hook; return hook != nullptr; }
+extern "C" int patch_map_set_texture_load(EditorTexture hook, int *of)
+{
+    textureLoad = hook;
+    if (of) *of = 4;
+    return hook ? 4 : 0;
+}
+
+extern "C" void tile_make_cliff(ee_tile *t, int *pos, void *map)
+{
+    tile_change_kind(t, kTerrainCliff, pos, map);
+}
+
+void EELoadCliffs(EEMap* inMap, long inLeft, long inRight, long inBottom, long inTop)
+{
+    if (!cliffLoad) return sNext_map_cliff_pass_load(inMap, inLeft, inRight, inBottom, inTop);
+    cliffLoad(layer::as<ee_map*>(inMap), inLeft, inRight, inBottom, inTop);
+}
+
+void EEMap::UpdateCliffs(long inLeft, long inRight, long inBottom, long inTop)
+{
+    auto hook = activeBrush == 1 ? cliffPaint : activeBrush == 2 ? cliffElevation : nullptr;
+    if (!hook) return sNext_map_cliff_pass_paint(this, inLeft, inRight, inBottom, inTop);
+    hook(layer::as<ee_map*>(this), inLeft, inRight, inBottom, inTop);
+}
+
+extern "C" void map_cliff_pass(ee_map *map, uint32_t x_lo, uint32_t x_hi, int y_lo, int y_hi)
+{
+    // The brush expands by two tiles even at the west edge. Restore the signed left bound on LP64.
+    sNext_map_cliff_pass_paint(layer::obj<EEMap>(map), static_cast<int32_t>(x_lo), static_cast<int32_t>(x_hi), y_lo, y_hi);
+}
+
+void EELoadTileTexture(EEMap* inMap, long inX, long inY, long inTexture, bool inUnload)
+{
+    if (!textureLoad) return sNext_map_set_texture_load(inMap, inX, inY, inTexture, inUnload);
+    textureLoad(layer::as<ee_map*>(inMap), inX, inY, inTexture, inUnload);
+}
+
+void EECliffTileTexture(EEMap* inMap, long inX, long inY, long inTexture, bool inUnload)
+{
+    if (!textureCliff) return sNext_map_set_texture_cliff(inMap, inX, inY, inTexture, inUnload);
+    textureCliff(layer::as<ee_map*>(inMap), inX, inY, inTexture, inUnload);
+}
+
+void EERemoveCliffTile(EEMap* inMap, long inX, long inY, long inTerrain)
+{
+    if (!removeCliff || activeBrush != 2) return sNext_map_cliff_remove(inMap, inX, inY, inTerrain);
+    removeCliff(layer::as<ee_map*>(inMap), inX, inY, inTerrain);
+}
+
+void RTSMap::Raise(long* ioLeft, long* ioRight, long* ioTop, long* ioBottom, float inHeight, float inSlope,
+                   float inEdgeHeight, float inEdgeSlope, bool inRaise)
+{
+    if (!raiseGround || activeBrush != 2)
+        return sNext_map_elevation_change(this, ioLeft, ioRight, ioTop, ioBottom, inHeight, inSlope,
+                                         inEdgeHeight, inEdgeSlope, inRaise);
+    long* bounds[] = {ioLeft, ioRight, ioTop, ioBottom};
+    int values[4], *out[4] = {};
+    for (int i = 0; i < 4; ++i) {
+        if (!bounds[i]) continue;
+        values[i] = static_cast<int>(*bounds[i]);
+        out[i] = values + i;
+    }
+    raiseGround(layer::as<ee_map*>(static_cast<EEMap*>(this)), out[0], out[1], out[2], out[3], inHeight, inSlope,
+                inEdgeHeight, inEdgeSlope, inRaise);
+    for (int i = 0; i < 4; ++i) if (out[i]) *bounds[i] = values[i];
+}
+
+extern "C" int patch_mesh_set_color_set(EditorColor hook, EditorColor *original)
+{
+    if (!hook || !original) return 0;
+    *original = [](void* mesh, unsigned long x, unsigned long y, unsigned long set) {
+        sNext_mesh_set_color_set(static_cast<GETerrainMesh*>(mesh), x, y, set);
+    };
+    setEditorColor = hook;
+    return 1;
+}
+
+extern "C" int patch_mesh_set_water_color_set(EditorWater hook, EditorWater *original)
+{
+    if (!hook || !original) return 0;
+    *original = [](void* mesh, unsigned long x, unsigned long y) {
+        sNext_mesh_set_water_color_set(static_cast<GETerrainMesh*>(mesh), x, y);
+    };
+    setEditorWater = hook;
+    return 1;
+}
+
+void EEEditorColorSet(GETerrainMesh* inMesh, unsigned long inX, unsigned long inY, unsigned long inSet)
+{
+    if (setEditorColor) setEditorColor(inMesh, inX, inY, inSet);
+    else sNext_mesh_set_color_set(inMesh, inX, inY, inSet);
+}
+
+void EEEditorWaterColorSet(GETerrainMesh* inMesh, unsigned long inX, unsigned long inY)
+{
+    if (setEditorWater) setEditorWater(inMesh, inX, inY);
+    else sNext_mesh_set_water_color_set(inMesh, inX, inY);
 }

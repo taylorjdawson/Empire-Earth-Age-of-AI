@@ -150,6 +150,9 @@ internal void tp_list_sync(void) {
 internal void tf_panel_init(ee_se_terrain *p, ee_ui_form *form, int *index, void *font);   // terrain_filter.c
 internal void tf_panel_delete(ee_se_terrain *p);
 internal void tp_made(ee_se_terrain *p, int *index, ee_ui_form *form, void *font) {
+#ifdef EE_MOD_NATIVE
+    native_editor_cliffs(p, word("cliff_rock_1"), word("cliff_rock_2"));
+#endif
     tf_panel_init(p, form, index, font);
     ee_se_color_list *list = se_terrain_get_color_list(p);
     unsigned types = se_terrain_color_type_count(p), items = list ? se_color_list_count(list) : 0;

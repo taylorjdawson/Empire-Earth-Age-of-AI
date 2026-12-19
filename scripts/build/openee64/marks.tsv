@@ -150,3 +150,28 @@ patch_se_quick_read	LoadSavedGameFile	long LoadSavedGameFile(FSFileSpec& inFile,
 patch_se_ghost_preview	EEPreviewEditorPlacement	void EEPreviewEditorPlacement(const GE2DPoint& inLocation)	src/Empire Earth/Scenario Editor/EESEUnit.cpp
 patch_mesh_color_table	EEInstallTerrainPalette	void EEInstallTerrainPalette(GETerrainMesh* inMesh, std::vector<GEColor>& inColors)	src/Empire Earth/Map/EEMap.cpp
 patch_visible_walk	EERenderObject::WalkVisibleTiles	void EERenderObject::WalkVisibleTiles(EEVisibleWalk& ioWalk)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_icon_bar_refresh	EEUICUnitIconBar::Update	void EEUICUnitIconBar::Update()	src/Empire Earth/User Interface Thread/EEUICUnitIconBar.cpp
+patch_icon_bar_draw_text	EEUICUnitIconBar::DrawTextA	long EEUICUnitIconBar::DrawTextA()	src/Empire Earth/User Interface Thread/EEUICUnitIconBar.cpp
+patch_icon_bar_left_up	EEUICUnitIconBar::MouseLButtonUp	long EEUICUnitIconBar::MouseLButtonUp()	src/Empire Earth/User Interface Thread/EEUICUnitIconBar.cpp
+patch_icon_bar_right_up	EEUICUnitIconBar::MouseRButtonUp	long EEUICUnitIconBar::MouseRButtonUp()	src/Empire Earth/User Interface Thread/EEUICUnitIconBar.cpp
+patch_status_button_draw_text	EEUIFMGStatusButton::DrawTextA	long EEUIFMGStatusButton::DrawTextA()	src/Empire Earth/User Interface Thread/EEUIFMGStatusButton.cpp
+patch_se_command_up	EESEUICCommandUnits::MouseRButtonUp	long EESEUICCommandUnits::MouseRButtonUp()	src/Empire Earth/Scenario Editor/EESEUICCommandUnits.cpp
+patch_se_command_move	EESEUICCommandUnits::MouseMove	long EESEUICCommandUnits::MouseMove(const GE2DPoint& inLocation)	src/Empire Earth/Scenario Editor/EESEUICCommandUnits.cpp
+patch_home_rotation_execute	EEUIEReturnToHomeRotation::ProcessEvent	long EEUIEReturnToHomeRotation::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/Scenario Editor/EEUIFScenarioEditor.cpp
+patch_editor_open	EEUIFScenarioEditor::Open	void EEUIFScenarioEditor::Open()	src/Empire Earth/Scenario Editor/EEUIFScenarioEditor.cpp
+patch_editor_opening_mode	EEEditorOpeningMode	long EEEditorOpeningMode()	src/Empire Earth/Scenario Editor/EEUIFScenarioEditor.cpp
+patch_disable_mouse_move_execute	EEUIEDisableMouseMove::ProcessEvent	long EEUIEDisableMouseMove::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIECameraEvents.cpp
+patch_rotate_camera_execute	EEUIERotateCamera::ProcessEvent	long EEUIERotateCamera::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIECameraEvents.cpp
+patch_rotate_free	EEAllowCameraRotation	bool EEAllowCameraRotation()	src/Empire Earth/UI Events/EEUIECameraEvents.cpp
+patch_free_turn	EEFreeCameraTurn	void EEFreeCameraTurn(EECameraControl* inCamera, const GE3DPoint& inAngles)	src/Empire Earth/UI Events/EEUIECameraEvents.cpp
+patch_editor_camera	EEUseFreeCameraRange	bool EEUseFreeCameraRange()	src/Empire Earth/Empire Earth/EECameraControl.cpp
+patch_editor_camera_floor	EEUseFreeCameraFloor	bool EEUseFreeCameraFloor()	src/Empire Earth/Empire Earth/EECameraControl.cpp
+patch_camera_eye_z	EECameraEyeHeight	float EECameraEyeHeight(GETerrainMesh* inMesh, float inX, float inY)	src/Empire Earth/Empire Earth/EECameraControl.cpp
+patch_map_elevation_change	RTSMap::Raise	void RTSMap::Raise(long* ioLeft, long* ioRight, long* ioTop, long* ioBottom, float inHeight, float inSlope, float inEdgeHeight, float inEdgeSlope, bool inRaise)	src/RTS Engine/Map/RTSMap.cpp
+patch_map_cliff_pass_paint	EEMap::UpdateCliffs	void EEMap::UpdateCliffs(long inLeft, long inRight, long inBottom, long inTop)	src/Empire Earth/Map/EEMap.cpp
+patch_mesh_set_color_set	EEEditorColorSet	void EEEditorColorSet(GETerrainMesh* inMesh, unsigned long inX, unsigned long inY, unsigned long inSet)	src/Empire Earth/Map/EEMap.cpp
+patch_mesh_set_water_color_set	EEEditorWaterColorSet	void EEEditorWaterColorSet(GETerrainMesh* inMesh, unsigned long inX, unsigned long inY)	src/Empire Earth/Map/EEMap.cpp
+patch_map_set_texture_load	EELoadTileTexture	void EELoadTileTexture(EEMap* inMap, long inX, long inY, long inTexture, bool inUnload)	src/Empire Earth/Map/EEMap.cpp
+patch_map_set_texture_cliff	EECliffTileTexture	void EECliffTileTexture(EEMap* inMap, long inX, long inY, long inTexture, bool inUnload)	src/Empire Earth/Map/EEMap.cpp
+patch_map_cliff_remove	EERemoveCliffTile	void EERemoveCliffTile(EEMap* inMap, long inX, long inY, long inTerrain)	src/Empire Earth/Map/EEMap.cpp
+patch_map_cliff_pass_load	EELoadCliffs	void EELoadCliffs(EEMap* inMap, long inLeft, long inRight, long inBottom, long inTop)	src/Empire Earth/Map/EEMap.cpp

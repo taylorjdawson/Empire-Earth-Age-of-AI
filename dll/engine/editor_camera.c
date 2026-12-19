@@ -63,6 +63,9 @@ internal float __thiscall hook_ec_eye_z(const void *mesh, float x, float y) {
     return cine || !g_set.camera_above_water ? mesh_z(mesh, x, y) : mesh_surface_z(mesh, x, y);
 }
 internal void __thiscall hook_ec_free_turn(ee_camera *cam, float *d) {
+#ifdef EE_MOD_NATIVE
+    native_editor_turn(cam, d, ec_lift, EC_LIFT);
+#else
     static uint8_t was[EC_CAM_BYTES];
     float before = ec_lift(cam);
     memcpy(was, cam, sizeof was);
@@ -72,6 +75,7 @@ internal void __thiscall hook_ec_free_turn(ee_camera *cam, float *d) {
     memcpy(cam, was, sizeof was);
     float about[3] = { d[0], 0, 0 };
     if (d[0] != 0) camera_turn(cam, about);
+#endif
 }
 
 internal uint32_t __thiscall hook_ec_turn_key(eeuie_disable_mouse_move *self, ee_ui_form *form, uint32_t arg) {

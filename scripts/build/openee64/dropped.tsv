@@ -262,7 +262,6 @@ eeuic_won_net_rooms_box_mouse_r_button_up	'EEUnitGoal::GetStartAction' is not a 
 eeuic_won_net_stat_box_init	no matching function for call to 'as'
 eeuic_won_net_stat_box_mouse_r_button_down	'EEUnitGoal::GetStartAction' is not a member of class 'EEUICWonNetStatBox'
 eeuic_won_net_stat_box_mouse_r_button_up	'EEUnitGoal::GetStartAction' is not a member of class 'EEUICWonNetStatBox'
-eeuie_disable_mouse_move_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_elevation_tool_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_enable_mouse_move_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_formation_change_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
@@ -272,9 +271,7 @@ eeuie_keyboard_scroll_execute	static assertion failed due to requirement 'sizeof
 eeuie_load_scenario_triggers_only_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_new_player_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_open_civ_builder_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
-eeuie_return_to_home_rotation_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_revolve_camera_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
-eeuie_rotate_camera_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_save_scenario_triggers_only_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_select_closest_aircraft_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
 eeuie_terrain_color_change_execute	static assertion failed due to requirement 'sizeof(UIEntity *) == 0': no plain way from his type to ours: a hand-written adapter
@@ -548,7 +545,7 @@ eeuifmgg_civ_builder_init	call to member function 'EEUIFMGGCivBuilder' is ambigu
 eeuifmgg_diplomacy_init	call to member function 'EEUIFMGGDiplomacy' is ambiguous
 eeuifmgg_options_init	call to member function 'EEUIFMGGOptions' is ambiguous
 eeuifmgg_statistics_init	call to member function 'EEUIFMGGStatistics' is ambiguous
-eeuifse_elevation_destroy	too many arguments to function call, expected 0, have 1
+eeuifse_elevation_destroy	refused: engine owns editor panel lifetime and dispatches made and closed events
 eeuifse_main_button_init	no matching function for call to 'as'
 eeuifse_map_init	no matching member function for call to 'EEUIFSEMap'
 eeuifse_paint_elevation_init	no matching function for call to 'as'
@@ -593,8 +590,8 @@ fs_dir_count	retail only: AoC's data search order over Low-Level Engine.dll's FS
 fs_export	retail only: finds retail Low-Level Engine.dll's 32-bit exports by mangled name; OpenEE64 has no such DLL
 fs_path_add	retail only: adds the 2017 update's folder to AoC's search path through Low-Level Engine.dll exports (data_order.c, AoC builds only)
 fs_path_of	retail only: AoC's data search order over Low-Level Engine.dll's FSPath exports (data_order.c, AoC builds only); not installed on OpenEE64
-fs_spec_free	not yet (not reached in a game): A layer function over OpenEE64's FSFileSpec (Low-Level Engine): call layer::obj<FSFileSpec>(spec)->~FSFileSpec(). It only matters once patch_editor_open (editor_orders.c) is served; otherwise dropped.tsv: the editor's back-from-test reread, whose hook is not served
-fs_spec_init	not yet (not reached in a game): A layer function over OpenEE64's FSFileSpec: new (spec) FSFileSpec(UString(path)), with a static_assert that sizeof(FSFileSpec) <= 0x100. It only matters once patch_editor_open and patch_se_quick_read (editor_orders.c / editor_undo.c hook_eu_read) are served; otherwi
+fs_spec_free	refused: native_editor_reload owns the FSFileSpec for the duration of the read
+fs_spec_init	refused: native_editor_reload owns the FSFileSpec for the duration of the read
 game_build	retail only: recognises the retail exe build by file hash and checks the spec against it; OpenEE64 is the game's own code (ageofai_start sets g_exe_build=0)
 garrison_goal_dest_z_at	expected unqualified-id
 garrison_goal_get_dest_z	expected unqualified-id
@@ -697,7 +694,7 @@ se_color_list_mouse_r_button_up	'EEUnitGoal::GetStartAction' is not a member of 
 se_delete_init	no matching function for call to 'as'
 se_delete_init_2	call to member function 'EESEADeleteUnit' is ambiguous
 se_elevation_destroy	too many arguments to function call, expected 0, have 1
-se_elevation_init	no matching member function for call to 'EEUIFSEElevation'
+se_elevation_init	refused: engine owns editor panel lifetime and dispatches made and closed events
 se_paint_area_init	no matching function for call to 'as'
 se_random_map_init	no matching function for call to 'as'
 se_save_init	no matching function for call to 'as'

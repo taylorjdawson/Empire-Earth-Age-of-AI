@@ -38,6 +38,7 @@ internal mesh_set_water_color_set_fn g_tc_set_water;
 internal unsigned g_tc_kept_load, g_tc_kept_paint, g_tc_filled, g_tc_flat;
 
 // the terrain panel's list being filled: the cliffs are in it, under the right names
+#ifndef EE_MOD_NATIVE
 internal const struct { const char *name; int text; } k_tc_names[] = {
     { "Cliffwinter /", 22019 }, { "CliffRock \\", TC_NAME }, { "CliffRock /", TC_NAME + 1 },
 };
@@ -52,6 +53,7 @@ internal void tc_list_cliffs(int on) {
     }
 }
 
+#endif
 internal void __thiscall hook_tc_set_color(void *mesh, unsigned long x, unsigned long y, unsigned long set) {
     if (!g_tc_mute) g_tc_set_color(mesh, x, y, set);
 }
@@ -135,11 +137,12 @@ internal void tc_flat(ee_map *map, int x_lo, int x_hi, int y_lo, int y_hi) {
 }
 
 internal void tc_pass(ee_map *map, int mode, uint32_t x_lo, uint32_t x_hi, int32_t y_lo, int32_t y_hi) {
+    int previous_mode = g_tc_mode, previous_mute = g_tc_mute;
     g_tc_mode = mode;
     g_tc_mute = mode != TC_LAY;      // its corners' colours
     map_cliff_pass(map, x_lo, x_hi, y_lo, y_hi);
-    g_tc_mute = 0;
-    g_tc_mode = TC_LAY;
+    g_tc_mute = previous_mute;
+    g_tc_mode = previous_mode;
     tc_fill(map, (int)x_lo, (int)x_hi, y_lo, y_hi);
     if (mode != TC_LAY) tc_flat(map, (int)x_lo, (int)x_hi, y_lo, y_hi);
 }
@@ -194,9 +197,10 @@ internal void __thiscall hook_tc_remove(ee_map *map, uint32_t x, uint32_t y, uin
 }
 internal void __thiscall hook_tc_elevation(ee_map *map, int32_t *x_lo, int32_t *x_hi, int32_t *y_hi, int32_t *y_lo, float p5, float p6, float p7, float p8, int8_t p9) {
     tc_read_boxes();
+    int previous = g_tc_mute;
     g_tc_mute = !g_tc_water;
     map_elevation_change(map, x_lo, x_hi, y_hi, y_lo, p5, p6, p7, p8, p9);
-    g_tc_mute = 0;
+    g_tc_mute = previous;
 }
 
 // one box of the panel, under what stands at top / left
@@ -214,29 +218,41 @@ internal ee_ui_control *tc_box(unsigned id, const char *text, float left, float 
     return box;
 }
 
-internal void *__thiscall hook_tc_panel_init(ee_se_elevation *p, uint32_t a, uint32_t b, int *index, ee_ui_form *form, void *font) {
-    void *r = se_elevation_init(p, a, b, index, form, font);
+internal void tc_made(ee_se_elevation *p, int *index, ee_ui_form *form) {
     const ee_ui_control *last = (const ee_ui_control *)se_elevation_get_smooth(p);
-    if (!last) return r;
+    if (!last) return;
     float left = ui_control_get_left(last), top = ui_control_get_bottom(last) + TC_GAP;
     g_tc_cliff_box = tc_box(TC_CLIFF_ID, word("cliff_color"), left, top, g_tc_cliff, form, index);
     g_tc_water_box = tc_box(TC_WATER_ID, word("water_color"), left, top + TC_HEIGHT + TC_GAP, g_tc_water, form, index);
     g_tc_panel = p;
     if (g_log) log_locked("# editor: elevation panel's boxes at %.0f,%.0f\n", left, top);
-    return r;
 }
 
-// the panel deleted (the editor closed): the boxes first, as the units panel's search box
+internal void tc_closed(ee_se_elevation *p) {
+    if (p != g_tc_panel) return;
+    tc_read_boxes();
+#ifdef EE_MOD_NATIVE
+    native_editor_delete(g_tc_cliff_box);
+    native_editor_delete(g_tc_water_box);
+#else
+    if (g_tc_cliff_box) OBJ_DELETE(g_tc_cliff_box);
+    if (g_tc_water_box) OBJ_DELETE(g_tc_water_box);
+#endif
+    g_tc_cliff_box = g_tc_water_box = NULL;
+    g_tc_panel = NULL;
+}
+
+#ifndef EE_MOD_NATIVE
+internal void *__thiscall hook_tc_panel_init(ee_se_elevation *p, uint32_t a, uint32_t b, int *index, ee_ui_form *form, void *font) {
+    void *r = se_elevation_init(p, a, b, index, form, font);
+    tc_made(p, index, form);
+    return r;
+}
 internal void *__thiscall hook_tc_panel_delete(ee_se_elevation *p, uint8_t flags) {
-    if (p == g_tc_panel) {
-        tc_read_boxes();
-        if (g_tc_cliff_box) OBJ_DELETE(g_tc_cliff_box);
-        if (g_tc_water_box) OBJ_DELETE(g_tc_water_box);
-        g_tc_cliff_box = g_tc_water_box = NULL;
-        g_tc_panel = NULL;
-    }
+    tc_closed(p);
     return eeuifse_elevation_destroy(p, flags);
 }
+#endif
 
 // pipe: palette ground snap - the map's tiles' kinds and textures and its corners' colours kept; palette ground: what
 // has changed since, the steep tiles and the tiles of a cliff's kind and texture now, the corners under the water
@@ -272,11 +288,21 @@ internal void tc_cmd_ground(char *out, const char *args) {
 }
 
 // how many of its hooks went in, of TC_HOOKS
+#ifdef EE_MOD_NATIVE
+#define TC_HOOKS 14   // localized cliff names are applied directly when adding rows
+#else
 #define TC_HOOKS 15
+#endif
 internal int terrain_cliffs_install(void) {
-    return (game_string_add(TC_NAME, k_tc_own[0]) & game_string_add(TC_NAME + 1, k_tc_own[1])) + patch_mesh_set_color_set(hook_tc_set_color, &g_tc_set_color) + patch_mesh_set_water_color_set(hook_tc_set_water, &g_tc_set_water) +
+#ifdef EE_MOD_NATIVE
+    int panel = native_editor_elevation(tc_made, tc_closed);
+#else
+    int panel = (game_string_add(TC_NAME, k_tc_own[0]) & game_string_add(TC_NAME + 1, k_tc_own[1])) +
+                patch_se_elevation_init(hook_tc_panel_init) + patch_se_elevation_delete(hook_tc_panel_delete);
+#endif
+    return panel + patch_mesh_set_color_set(hook_tc_set_color, &g_tc_set_color) + patch_mesh_set_water_color_set(hook_tc_set_water, &g_tc_set_water) +
            patch_map_cliff_pass_load(hook_tc_pass_load) + patch_map_cliff_pass_paint(hook_tc_pass_paint) +
            patch_map_cliff_pass_elevation(hook_tc_pass_elevation) + patch_map_set_texture_load(hook_tc_load_texture, NULL) +
            patch_map_set_texture_cliff(hook_tc_cliff_texture) + patch_map_cliff_remove(hook_tc_remove) +
-           patch_map_elevation_change(hook_tc_elevation) + patch_se_elevation_init(hook_tc_panel_init) + patch_se_elevation_delete(hook_tc_panel_delete);
+           patch_map_elevation_change(hook_tc_elevation);
 }

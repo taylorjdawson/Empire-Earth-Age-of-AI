@@ -453,3 +453,38 @@ extern "C" int mod_msg_install(void)
 extern "C" void mod_msg_register(void)
 {
 }
+
+// Editor orders execute synchronously for the temporary player selection. Give each message its
+// native constructor, complete object lifetime and virtual dispatch, including the transport case.
+extern "C" void native_editor_order(int kind, int from, unsigned target, int queued, float x, float y,
+                                    float facing, int attack)
+{
+    auto execute = [from](EEMessage& message) {
+        message.SetOriginatingSlot(static_cast<unsigned char>(from));
+        message.Execute();
+    };
+    long id = static_cast<int32_t>(target);
+    switch (kind) {
+    case 1: { EEMGatherResource message(id, queued != 0); execute(message); break; }
+    case 2: { EEMAttackUnit message(id, queued != 0, false); execute(message); break; }
+    case 3: { EEMRepairUnit message(id, queued != 0); execute(message); break; }
+    case 4: { EEMLoadTransport message(id, -1, 0); execute(message); break; }
+    default: {
+        EEMPathTo message(x, y, 0.0f, true, true, queued != 0, false);
+        message.mFacing = facing;
+        if (attack) message.mIsForcedMove = false;
+        execute(message);
+        break;
+    }
+    }
+}
+
+extern "C" int select_these_send(const uint32_t *ids, unsigned n)
+{
+    if (!gCommunications || (n && !ids)) return 0;
+    std::vector<long> selected;
+    selected.reserve(n);
+    for (unsigned i = 0; i < n; ++i) selected.push_back(static_cast<int32_t>(ids[i]));
+    gCommunications->ProcessLocalUserInput(new EEMSelectTheseUnits(selected), kSlotNone);
+    return 1;
+}
