@@ -384,6 +384,8 @@ class EESEARotateUnits;
 #include "ee/EECPPlayerInteractionManager.h"
 #include "ee/EEModOverride.h"
 #include "ee/EECheatCodes.h"
+#include "lle/ISKeyCode.h"
+#include <climits>
 #include "api/layer.h"
 
 // The C callers pass four floats in bottom, left, right, top order. Build
@@ -1093,4 +1095,230 @@ extern "C" vec3 eeseuic_command_units_get_press_at(const eeseuic_command_units *
         return {};
     const auto& point = layer::obj<EESEUICCommandUnits>(o)->mPosition;
     return {point.GetX(), point.GetY(), point.GetZ()};
+}
+
+// over: EECreateEditorForm
+extern "C" EEUIFScenarioEditor* (*sNext_editor_form)(UIManager*)
+    __asm__(EE_MOD_DECORATED("?EECreateEditorForm@@YAPEAVEEUIFScenarioEditor@@PEAVUIManager@@@Z$next", AGE_NEXT_editor_form));
+
+static void *(*editorFactory)(ee_editor_form *, void *);
+extern "C" int patch_editor_form(void *(*hook)(ee_editor_form *, void *))
+{
+    if (!hook || (editorFactory && editorFactory != hook))
+        return 0;
+    editorFactory = hook;
+    return 1;
+}
+
+EEUIFScenarioEditor* EECreateEditorForm(UIManager* inManager)
+{
+    // No unconstructed object crosses the interface. editor_form_init calls the actual factory.
+    return editorFactory ? layer::obj<EEUIFScenarioEditor>(editorFactory(nullptr, inManager))
+                         : sNext_editor_form(inManager);
+}
+
+extern "C" void *editor_form_init(ee_editor_form *, void *owner)
+{
+    return sNext_editor_form(layer::obj<UIManager>(owner));
+}
+
+extern "C" int apply_editor_layout(ee_editor_form *form, int w, int h)
+{
+    // The factory's result is not yet in the manager during construction. On later switches
+    // use the manager's retained form. Keep its design and per-control anchors for hit testing.
+    auto* editor = form ? layer::obj<EEUIFScenarioEditor>(form) :
+                   gUIManager ? gUIManager->GetScenarioEditorForm() : nullptr;
+    if (!editor || !editor->GetIsMapped() || w < 800 || h < 600)
+        return 0;
+    editor->SetRectangle(GERectangle(0, 0, float(w - 1), float(h - 1)));
+    editor->SetAllControlsDirty();
+    return 1;
+}
+
+// over: EEResizeEditor
+extern "C" void (*sNext_editor_resize)(EEUserInterface*, unsigned long, unsigned long)
+    __asm__(EE_MOD_DECORATED("?EEResizeEditor@@YAXPEAVEEUserInterface@@KK@Z$next", AGE_NEXT_editor_resize));
+
+using EditorResize = void (*)(int, int, int, int);
+static EditorResize editorResize;
+extern "C" int patch_editor_resolution(EditorResize hook)
+{
+    if (!hook || (editorResize && editorResize != hook))
+        return 0;
+    editorResize = hook;
+    return 1;
+}
+
+void EEResizeEditor(EEUserInterface* inUI, unsigned long inWidth, unsigned long inHeight)
+{
+    if (!editorResize || inUI != gUserInterface || inWidth > INT_MAX || inHeight > INT_MAX)
+        return sNext_editor_resize(inUI, inWidth, inHeight);
+    editorResize(static_cast<int>(inWidth), static_cast<int>(inHeight), 0, 1);
+}
+
+extern "C" void native_resize_editor(int width, int height)
+{
+    sNext_editor_resize(gUserInterface, width, height);
+}
+
+extern "C" void *key_scroll_new(int dir)
+{
+    return static_cast<UIEvent*>(new EEUIEKeyboardScroll(dir));
+}
+
+extern "C" void *toggle_perspective_new(void)
+{
+    return static_cast<UIEvent*>(new EEUIEMGTogglePerspective);
+}
+
+// AddHotKey takes the caller's event reference. The arrows repeat, F2 and Ctrl-Z/Y fire on press.
+extern "C" void ui_form_add_hotkey(void *form, unsigned long key, void *ev)
+{
+    layer::obj<UIForm>(form)->AddHotKey(key, kKeyNone, kKeyNone, kKeyNone, nullptr, layer::obj<UIEvent>(ev),
+                                        nullptr, nullptr, 0, true);
+}
+
+extern "C" void ui_form_add_press_hotkey(void *form, unsigned long key, void *ev)
+{
+    layer::obj<UIForm>(form)->AddHotKey(key, kKeyNone, kKeyNone, kKeyNone, layer::obj<UIEvent>(ev), nullptr,
+                                        nullptr, nullptr, 0, false);
+}
+
+extern "C" void ui_form_add_ctrl_hotkey(void *form, unsigned long key, void *ev)
+{
+    layer::obj<UIForm>(form)->AddHotKey(key, kKeyControl, kKeyNone, kKeyNone, layer::obj<UIEvent>(ev), nullptr,
+                                        nullptr, nullptr, 0, false);
+}
+
+// Camera events. The retail callbacks only forward the two keyboard words and the other
+// events' last word. Keep the real UI pointers in the synchronous call, including re-entry.
+// If the callback forwarded the result, preserve the whole native long as well.
+namespace {
+struct CameraDispatch {
+    static thread_local CameraDispatch* current;
+    CameraDispatch* previous;
+    UIForm* form;
+    UIEntity* entity;
+    long result = 0;
+
+    CameraDispatch(UIForm* f, UIEntity* e) : previous(current), form(f), entity(e) { current = this; }
+    ~CameraDispatch() { current = previous; }
+
+    uint32_t forwarded(long code)
+    {
+        result = code;
+        return static_cast<uint32_t>(code);
+    }
+
+    long finish(uint32_t code) const
+    {
+        return code == static_cast<uint32_t>(result) ? result : static_cast<int32_t>(code);
+    }
+};
+thread_local CameraDispatch* CameraDispatch::current;
+
+template<class Hook>
+int registerCameraHook(Hook& slot, Hook hook)
+{
+    if (!hook || (slot && slot != hook))
+        return 0;
+    slot = hook;
+    return 1;
+}
+}
+
+// over: EEUIEKeyboardScroll::ProcessEvent
+extern "C" long (*sNext_camera_keyboard)(EEUIEKeyboardScroll*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEKeyboardScroll@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_camera_keyboard));
+using KeyboardScrollHook = uint32_t (*)(ee_key_scroll *, uint32_t, uint32_t);
+static KeyboardScrollHook camera_keyboard;
+extern "C" int patch_key_scroll_execute(KeyboardScrollHook hook)
+{
+    return registerCameraHook(camera_keyboard, hook);
+}
+
+long EEUIEKeyboardScroll::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!camera_keyboard)
+        return sNext_camera_keyboard(this, inForm, inEntity);
+    CameraDispatch call(inForm, inEntity);
+    return call.finish(camera_keyboard(layer::as<ee_key_scroll *>(this), 0, 0));
+}
+
+extern "C" uint32_t eeuie_keyboard_scroll_execute(ee_key_scroll *self, uint32_t, uint32_t)
+{
+    auto* call = CameraDispatch::current;
+    return call->forwarded(sNext_camera_keyboard(layer::obj<EEUIEKeyboardScroll>(self), call->form, call->entity));
+}
+
+// over: EEUIEHotKeyZoom::ProcessEvent
+extern "C" long (*sNext_camera_hot_key)(EEUIEHotKeyZoom*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEHotKeyZoom@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_camera_hot_key));
+using HotKeyZoomHook = uint32_t (*)(eeuie_hot_key_zoom *, ee_ui_form *, uint32_t);
+static HotKeyZoomHook camera_hot_key;
+extern "C" int patch_hot_key_zoom_execute(HotKeyZoomHook hook)
+{
+    return registerCameraHook(camera_hot_key, hook);
+}
+
+long EEUIEHotKeyZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!camera_hot_key)
+        return sNext_camera_hot_key(this, inForm, inEntity);
+    CameraDispatch call(inForm, inEntity);
+    return call.finish(camera_hot_key(layer::as<eeuie_hot_key_zoom *>(this), layer::as<ee_ui_form *>(inForm), 0));
+}
+
+extern "C" uint32_t eeuie_hot_key_zoom_execute(eeuie_hot_key_zoom *self, ee_ui_form *form, uint32_t)
+{
+    auto* call = CameraDispatch::current;
+    return call->forwarded(sNext_camera_hot_key(layer::obj<EEUIEHotKeyZoom>(self), layer::obj<UIForm>(form), call->entity));
+}
+
+// over: EEUIEWheelZoom::ProcessEvent
+extern "C" long (*sNext_camera_wheel)(EEUIEWheelZoom*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEWheelZoom@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_camera_wheel));
+using WheelZoomHook = uint32_t (*)(eeuie_wheel_zoom *, ee_ui_form *, uint32_t);
+static WheelZoomHook camera_wheel;
+extern "C" int patch_wheel_zoom_execute(WheelZoomHook hook)
+{
+    return registerCameraHook(camera_wheel, hook);
+}
+
+long EEUIEWheelZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!camera_wheel)
+        return sNext_camera_wheel(this, inForm, inEntity);
+    CameraDispatch call(inForm, inEntity);
+    return call.finish(camera_wheel(layer::as<eeuie_wheel_zoom *>(this), layer::as<ee_ui_form *>(inForm), 0));
+}
+
+extern "C" uint32_t eeuie_wheel_zoom_execute(eeuie_wheel_zoom *self, ee_ui_form *form, uint32_t)
+{
+    auto* call = CameraDispatch::current;
+    return call->forwarded(sNext_camera_wheel(layer::obj<EEUIEWheelZoom>(self), layer::obj<UIForm>(form), call->entity));
+}
+
+// over: EEUIEGrabScroll::ProcessEvent
+extern "C" long (*sNext_camera_grab)(EEUIEGrabScroll*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEGrabScroll@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_camera_grab));
+using GrabScrollHook = uint32_t (*)(eeuie_grab_scroll *, ee_ui_form *, uint32_t);
+static GrabScrollHook camera_grab;
+extern "C" int patch_grab_scroll_execute(GrabScrollHook hook)
+{
+    return registerCameraHook(camera_grab, hook);
+}
+
+long EEUIEGrabScroll::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!camera_grab)
+        return sNext_camera_grab(this, inForm, inEntity);
+    CameraDispatch call(inForm, inEntity);
+    return call.finish(camera_grab(layer::as<eeuie_grab_scroll *>(this), layer::as<ee_ui_form *>(inForm), 0));
+}
+
+extern "C" uint32_t eeuie_grab_scroll_execute(eeuie_grab_scroll *self, ee_ui_form *form, uint32_t)
+{
+    auto* call = CameraDispatch::current;
+    return call->forwarded(sNext_camera_grab(layer::obj<EEUIEGrabScroll>(self), layer::obj<UIForm>(form), call->entity));
 }

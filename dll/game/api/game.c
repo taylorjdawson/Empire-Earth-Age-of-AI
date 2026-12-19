@@ -90,7 +90,9 @@ internal inline float *camera_eye_far_at(void) { return (float *)data_game_camer
 internal inline float *camera_far_at(void) { return (float *)data_game_camera_far; }
 internal inline float *camera_fov_at(void) { return (float *)data_game_camera_fov; }
 // the two .rdata floats written from now on; and a fixed -30 degrees in 0x515611 turned into the camera's pitch
-internal inline int camera_shape_open(void) {
+typedef void (*camera_update_fn)(void);
+internal inline int camera_shape_open(camera_update_fn update) {
+    (void)update;   // retail runs the update from its own frame hook
     DWORD old;
     return VirtualProtect((void *)data_game_camera_eye_far, 8, PAGE_READWRITE, &old) != 0;
 }

@@ -188,16 +188,27 @@ internal long __fastcall hook_ui_pop(void *uim, void *edx) { return mv_form_op(3
 internal void __stdcall hook_editor_resolution(int w, int h, int force, int flag) {
     mv_leave();   // (the menu view: the game's own size and target first)
     memset(g_players, 0, sizeof g_players);   // into the editor (also back from a test run): the game's players are gone
-    if (!g_editor_layout) { set_resolution(w, h, force, flag); os_atomic_inc(&g_res_switches); return; }   // the build's own size
-    int pw = w, ph = h;
-    editor_picture_size(&pw, &ph);
-    editor_size(&w, &h);
-    int lay = apply_editor_layout(w, h);
-    g_mm_fx = 1.28f / (float)w;
-    g_mm_fy = 1.28f / (float)h;
-    if (g_log) { log_locked("# editor: resolution %dx%d, the picture %dx%d, layout patches %d/%d\n", w, h, pw, ph, lay, (int)N_LAYOUT + 6); }
-    rd_scale_set(w, h, pw, ph);   // before the switch makes the surfaces
+    if (g_editor_layout) {
+        int pw = w, ph = h;
+        editor_picture_size(&pw, &ph);
+        editor_size(&w, &h);
+        int lay = apply_editor_layout(NULL, w, h);
+        g_mm_fx = 1.28f / (float)w;
+        g_mm_fy = 1.28f / (float)h;
+#ifdef EE_MOD_NATIVE
+        if (g_log) log_locked("# editor: resolution %dx%d, mapped layout %d\n", w, h, lay);
+#else
+        if (g_log) log_locked("# editor: resolution %dx%d, the picture %dx%d, layout patches %d/%d\n", w, h, pw, ph, lay, (int)N_LAYOUT + 6);
+#endif
+        rd_scale_set(w, h, pw, ph);
+    }
+#ifdef EE_MOD_NATIVE
+    (void)force;
+    (void)flag;
+    native_resize_editor(w, h);
+#else
     set_resolution(w, h, force, flag);
+#endif
     os_atomic_inc(&g_res_switches);
 }
 
@@ -223,13 +234,25 @@ internal void editor_undo_hotkeys(ee_editor_form *form);   // editor_undo.c
 internal void editor_formation_form(ee_editor_form *form);   // editor_formation.c
 internal void editor_camera_hotkeys(ee_editor_form *form);   // editor_camera.c
 internal void *__thiscall hook_editor_form(ee_editor_form *form, void *owner) {
+#ifdef EE_MOD_NATIVE
+    // The host factory owns allocation and construction. Register only on its returned form.
+    void *r = editor_form_init(form, owner);
+    if (!r) return NULL;
+    form = (ee_editor_form *)r;
+#endif
     if (g_editor_layout) {
         int w = 800, h = 600;
         editor_size(&w, &h);
-        int lay = apply_editor_layout(w, h);
+        int lay = apply_editor_layout(form, w, h);
+#ifdef EE_MOD_NATIVE
+        if (g_log) log_locked("# editor: form %dx%d, mapped layout %d\n", w, h, lay);
+#else
         if (g_log) { log_locked("# editor: building the editor for %dx%d, layout patches %d/%d\n", w, h, lay, (int)N_LAYOUT + 6); }
+#endif
     }
+#ifndef EE_MOD_NATIVE
     void *r = editor_form_init(form, owner);
+#endif
     static const unsigned long keys[4] = { 0xC8, 0xD0, 0xCB, 0xCD };   // DIK_UP, DOWN, LEFT, RIGHT: directions 0..3
     int n = 0;
     for (int i = 0; i < 4; i++) {
@@ -1778,7 +1801,11 @@ internal void display_install(const char *autotest_ini) {
     if (g_log) fprintf(g_log, "# editor: form hook %d/1\n", form);
     const char *mode = g_set.editor_resolution;
     int ok = patch_editor_resolution(hook_editor_resolution);   // the players' reset (hook_editor_resolution), at any size
+#ifdef EE_MOD_NATIVE
+    if (g_log) fprintf(g_log, "# editor: resolution=%s hook %d/1\n", mode, ok);
+#else
     if (g_log) fprintf(g_log, "# editor: resolution=%s hooks %d/2\n", mode, ok);
+#endif
     int ew, eh;
     const char *why;
     if (!editor_key_size(mode, &ew, &eh, &why) || ew < 800 || eh < 600) {
