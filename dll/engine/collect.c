@@ -934,6 +934,13 @@ internal int uc_drawn_of(ee_ro_units *ro, uc_obj *o, const uc_ctile *v, void *me
 // strings' operator=, the picker's add, the maps' insert, the ambient sounds' turn - are the game's own. info: the
 // update's (the unit under the mouse +0, the camera's yaw +4, the fighting units +8, the ambient sounds' turn +0x10).
 typedef struct { ee_unit *picked; float yaw, fighting; uint32_t frame; uint8_t ambient; } uc_info;
+internal void uc_select_record(void *r) {
+#ifdef EE_MOD_NATIVE
+    native_select_unit_record(r);
+#else
+    vector_push(engine_display_bar_records_at(), &r);
+#endif
+}
 internal void uc_bars(uint8_t *rec, const uc_copy *c, const uc_obj *o) {
 #ifdef EE_MOD_NATIVE
     uint32_t n = o->bars_friend ? o->n_inside : 0;
@@ -1045,8 +1052,7 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
                     draw_record_set_circle(rec, r + r);
                 }
                 uc_bars(rec, c, o);
-                void *r = rec;
-                vector_push(engine_display_bar_records_at(), &r);
+                uc_select_record(rec);
             }
         } else if (info->picked == u) {
             wstring_assign(label, unit_stats_name_at(o->cst));
@@ -1121,8 +1127,7 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
 #else
             vector_clear(draw_record_hp_bars_at(rec));
 #endif
-            void *r = rec;
-            vector_push(engine_display_bar_records_at(), &r);
+            uc_select_record(rec);
         }
         long double half = (long double)draw_record_get_size(rec) * oc.half;
         pos[0] = (float)(half + ux);
@@ -1247,8 +1252,12 @@ internal void uc_fill_tree(uc_obj *o, uint8_t *rec, void *sort_map, uc_info *inf
     draw_small_record_set_bar_y(rec, o->open ? unit_type_get_bar_y(ty) : 0.0f);
     if (o->u == player_get_selected_unit(me) || (*game_free_camera_at() && (o->selected || uc_in_bar_ids(o->serial)))) {
         draw_small_record_set_circle(rec, unit_type_get_mark_size(ty));
+#ifdef EE_MOD_NATIVE
+        if (!dry) native_select_tree_record(rec);
+#else
         void *r = rec;
         if (!dry) vector_push_small(engine_display_tree_bar_records_at(), &r);
+#endif
     }
     draw_small_record_set_anim(rec, 0);
     ee_model *m = ((ee_model **)dmg_model_anim_model_at(draw_small_record_get_gfx(rec)))[draw_small_record_get_anim(rec)];
@@ -1623,12 +1632,16 @@ internal void tl_begin(void) {
     if (g_shr.n <= 0 || !g_shr.on || g_shr.off || !g_sh.on || !draw_list_moved()) return;
     if (!g_tl.rec) {
         uint32_t cap = 2 * draw_small_room() > TL_MIN ? 2 * draw_small_room() : TL_MIN;
+#ifdef EE_MOD_NATIVE
+        g_tl.rec = native_tree_list(cap);
+#else
         g_tl.rec = malloc((size_t)cap * DRAW_SMALL_REC);
+#endif
         g_tl.key = malloc(cap * sizeof *g_tl.key);
         g_tl.order = malloc(cap * sizeof *g_tl.order);
         g_tl.swq = malloc(cap * sizeof *g_tl.swq);
         if (!g_tl.rec || !g_tl.key || !g_tl.order || !g_tl.swq) {
-            free(g_tl.rec); free(g_tl.key); free(g_tl.order); free(g_tl.swq); g_tl.rec = NULL; g_tl.swq = NULL;
+            tl_discard();
             return;
         }
         g_tl.cap = cap;
@@ -1663,8 +1676,7 @@ internal int tl_tree(uc_obj *o, const uc_ctile *ct, uc_info *info, int during) {
     if (g_tl.want[0]) { g_tl.normal++; return -2; }
     if (g_tl.n >= g_tl.cap || !tl_hold(o->gfx)) { g_tl.full++; return -1; }
     o->walked = g_uc_walk_gen;
-    uint8_t *rec = g_tl.rec + (size_t)g_tl.n * DRAW_SMALL_REC;
-    memset(rec, 0, DRAW_SMALL_REC);
+    uint8_t *rec = tl_record(g_tl.n, 1);
     draw_small_record_set_opacity(rec, op);
     uc_fill_tree(o, rec, NULL, info, 2);
     g_tl.swq[g_tl.n] = tl_sway_place(rec, o->serial);
@@ -1684,8 +1696,7 @@ internal int tl_dopp(const uc_dopp *p, uint8_t *small, uint32_t *sn, uint32_t sm
         return 1;
     }
     if (g_tl.n >= g_tl.cap || !tl_hold(p->gfx)) { g_tl.full++; return 0; }
-    uint8_t *rec = g_tl.rec + (size_t)g_tl.n * DRAW_SMALL_REC;
-    memset(rec, 0, DRAW_SMALL_REC);
+    uint8_t *rec = tl_record(g_tl.n, 1);
     uint32_t n = g_tl.n;
     if (!uc_fill_dopp_tree(p, rec, &n, NULL, g_tl.cap, x, y, info, 2)) return 1;
     g_tl.swq[g_tl.n] = tl_sway_place(rec, p->serial);

@@ -17,6 +17,37 @@
 // the shadows' switches. What its making added to the shadows' sums (the casters' box, the tallest) is added again each
 // frame. A tree that can't be kept (kt_draw's own fallbacks) is drawn as before, every frame.
 #ifdef _WIN32   // Direct3D 11 buffers: Windows only (Linux and macOS have no own renderer; nothing else calls in here)
+// Cache only the fields the private list fills, except the clock-dependent sway.
+// A cache entry is never a live EERenderShadow.
+#ifdef EE_MOD_NATIVE
+typedef struct {
+    ee_dmg_model *gfx;
+    vec3 pos;
+    float scale, circle, bar_x, bar_y, hp, opacity;
+    int anim, frame, next_frame, flag;
+} tc_key;
+internal void tc_snapshot(tc_key *key, const uint8_t *r) {
+    memset(key, 0, sizeof *key);
+    key->gfx = draw_small_record_get_gfx(r);
+    key->pos = draw_small_record_get_pos(r);
+    key->scale = draw_small_record_get_scale(r);
+    key->circle = draw_small_record_get_circle(r);
+    key->bar_x = draw_small_record_get_bar_x(r);
+    key->bar_y = draw_small_record_get_bar_y(r);
+    key->hp = draw_small_record_get_hp(r);
+    key->opacity = draw_small_record_get_opacity(r);
+    key->anim = draw_small_record_get_anim(r);
+    key->frame = draw_small_record_get_frame(r);
+    key->next_frame = draw_small_record_get_next_frame(r);
+    key->flag = draw_small_record_get_flag(r);
+}
+#else
+typedef uint8_t tc_key[DRAW_SMALL_REC];
+internal void tc_snapshot(tc_key *key, const uint8_t *r) {
+    memcpy(*key, r, DRAW_SMALL_REC);
+    draw_small_record_set_sway(*key, 0.0f);
+}
+#endif
 #define TC_SIDE 64       // a chunk's side, in tiles
 #define TC_STATES 128    // the states the groups are drawn in (all chunks'; full: made anew, every chunk with it)
 #define TC_GENS 5
@@ -28,7 +59,8 @@ typedef struct {
     int built;
     uint32_t gen[TC_GENS], view, cam;   // what it was made with (tc_gens, kt_view_state, g_tc.cam_state)
     uint32_t n, cap;               // its trees: their records with the sway out, in the list's order
-    uint8_t *recs, *loose;         // ... which of them are drawn as before
+    tc_key *recs;
+    uint8_t *loose;         // ... which of them are drawn as before
     uint32_t *kt;                  // ... and each kept one's entry (its number in g_kt.t) and detail
     uint8_t *lod;
     uint32_t kt_cap, loose_cap, lod_cap;
@@ -196,7 +228,7 @@ internal int tc_ent_cmp(const void *x, const void *y) {
 // the trees it took (loose 0) not drawn; -1 not even begun, none drawn
 internal int tc_make(tc_chunk *ch, const uint32_t *ix, uint32_t n, ee_ro_units *ro, float *at, rd_device *d) {
     ch->built = 0;
-    if (!tc_grow((void **)&ch->recs, &ch->cap, n, DRAW_SMALL_REC) || !tc_grow((void **)&ch->kt, &ch->kt_cap, n, sizeof *ch->kt)
+    if (!tc_grow((void **)&ch->recs, &ch->cap, n, sizeof *ch->recs) || !tc_grow((void **)&ch->kt, &ch->kt_cap, n, sizeof *ch->kt)
         || !tc_grow((void **)&ch->loose, &ch->loose_cap, n, 1) || !tc_grow((void **)&ch->lod, &ch->lod_cap, n, 1)) return -1;
     ch->n = n;
     g_tc.nent = g_tc.ncard = 0;
@@ -209,9 +241,8 @@ internal int tc_make(tc_chunk *ch, const uint32_t *ix, uint32_t n, ee_ro_units *
     LONG mo0 = g_mo.resets, in0 = g_in_resets;
     g_tc_taking = 1;
     for (uint32_t i = 0; i < n; i++) {
-        uint8_t *r = g_tl.rec + (size_t)ix[i] * DRAW_SMALL_REC, *k = ch->recs + (size_t)i * DRAW_SMALL_REC;
-        memcpy(k, r, DRAW_SMALL_REC);
-        draw_small_record_set_sway(k, 0.0f);
+        uint8_t *r = tl_record(ix[i], 0);
+        tc_snapshot(&ch->recs[i], r);
         g_tc.q = g_tl.swq[ix[i]] == TL_NO_SWAY ? -1 : g_tl.swq[ix[i]];
         g_tc_took = 0;
         int drawn = ut_record(ro, at, r);
@@ -361,7 +392,7 @@ internal int tc_draw(ee_ro_units *ro, float *at, int fog) {
     memset(g_tc.cnt, 0, (size_t)(nc + 1) * sizeof *g_tc.cnt);
     for (uint32_t i = 0; i < n; i++) {
         if (!tl_of(i, fog)) { g_tc.ci[i] = nc; continue; }
-        vec3 p = draw_small_record_get_pos(g_tl.rec + (size_t)i * DRAW_SMALL_REC);
+        vec3 p = draw_small_record_get_pos(tl_record(i, 0));
         int cx = (int)p.x / TC_SIDE, cy = (int)p.y / TC_SIDE;
         if (cx < 0) cx = 0;
         if (cy < 0) cy = 0;
@@ -376,7 +407,7 @@ internal int tc_draw(ee_ro_units *ro, float *at, int fog) {
     for (uint32_t k = 0; k < nc; k++) g_tc.at[k] -= g_tc.cnt[k];   // (back to each's start)
     int in = g_sl.in, tag = g_sl.tag;
     DWORD rs[RD_RS], tss[RD_TSS];
-    uint8_t rk[DRAW_SMALL_REC];
+    tc_key rk;
     for (uint32_t k = 0; k < nc; k++) {
         uint32_t cn = g_tc.cnt[k];
         if (!cn) continue;
@@ -385,9 +416,8 @@ internal int tc_draw(ee_ro_units *ro, float *at, int fog) {
         int same = ch->built && ch->n == cn && !memcmp(ch->gen, gen, sizeof gen), why = !ch->built ? 0 : ch->n != cn ? 1 : -1;
         for (int g = 0; why < 0 && g < TC_GENS; g++) if (ch->gen[g] != gen[g]) why = 2 + g;
         for (uint32_t i = 0; same && i < cn; i++) {
-            memcpy(rk, g_tl.rec + (size_t)ix[i] * DRAW_SMALL_REC, sizeof rk);
-            draw_small_record_set_sway(rk, 0.0f);
-            same = !memcmp(rk, ch->recs + (size_t)i * DRAW_SMALL_REC, sizeof rk);
+            tc_snapshot(&rk, tl_record(ix[i], 0));
+            same = !memcmp(&rk, &ch->recs[i], sizeof rk);
             if (!same) why = 2 + TC_GENS;
         }
         if (same && (ch->view != view || ch->cam != g_tc.cam_state)) {
@@ -405,7 +435,7 @@ internal int tc_draw(ee_ro_units *ro, float *at, int fog) {
             if (made <= 0) {   // not kept: its trees as before - those it took (or all, not begun) drawn now
                 for (uint32_t i = 0; i < cn; i++) {
                     if (made == 0 && ch->loose[i]) continue;
-                    uint8_t *r = g_tl.rec + (size_t)ix[i] * DRAW_SMALL_REC;
+                    uint8_t *r = tl_record(ix[i], 0);
                     if (!ut_record(ro, at, r)) ro_units_draw_tree(ro, at, r);
                 }
                 ch->built = 0;
@@ -434,7 +464,7 @@ internal int tc_draw(ee_ro_units *ro, float *at, int fog) {
         // those it couldn't keep, as before (tc_make drew them already)
         for (uint32_t i = 0; !made && i < cn; i++) {
             if (!ch->loose[i]) continue;
-            uint8_t *r = g_tl.rec + (size_t)ix[i] * DRAW_SMALL_REC;
+            uint8_t *r = tl_record(ix[i], 0);
             if (!ut_record(ro, at, r)) ro_units_draw_tree(ro, at, r);
             InterlockedIncrement(&g_tc.loose);
         }

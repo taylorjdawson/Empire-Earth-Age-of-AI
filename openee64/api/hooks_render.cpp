@@ -157,3 +157,26 @@ extern "C" uint32_t drawn_room(void) { return draw_room(); }
 extern "C" uint32_t drawn_small_room(void) { return draw_small_room(); }
 extern "C" uint32_t draw_count(void) { return draw_size(EERenderLists::sInstance.mRenderUnitCount); }
 extern "C" uint32_t draw_small_count(void) { return draw_size(EERenderLists::sInstance.mRenderShadowCount); }
+
+// The host uses virtual dispatch for both editions. The collector holds one
+// reference per distinct tree graphic and a separate one for each host record.
+extern "C" void graphics_acquire(ee_dmg_model *g) { layer::obj<EEGraphicObject>(g)->LoadMedia(); }
+extern "C" void graphics_release(ee_dmg_model *g) { layer::obj<EEGraphicObject>(g)->UnloadMedia(); }
+extern "C" void native_select_unit_record(void *rec) {
+    EERenderLists::sInstance.mSelectedUnits.push_back(layer::obj<EERenderUnit>(rec));
+}
+extern "C" void native_select_tree_record(void *rec) {
+    EERenderLists::sInstance.mSelectedObjects.push_back(layer::obj<EERenderShadow>(rec));
+}
+
+// Private tree list only. The engine owns the main render pools.
+#include <new>
+extern "C" uint8_t *native_tree_list(uint32_t count) {
+    return reinterpret_cast<uint8_t *>(new (std::nothrow) EERenderShadow[count]());
+}
+extern "C" void native_tree_delete(uint8_t *list) { delete[] layer::obj<EERenderShadow>(list); }
+extern "C" uint8_t *native_tree_at(uint8_t *list, uint32_t i, int reset) {
+    auto& record = layer::obj<EERenderShadow>(list)[i];
+    if (reset) record = EERenderShadow{};
+    return reinterpret_cast<uint8_t *>(&record);
+}

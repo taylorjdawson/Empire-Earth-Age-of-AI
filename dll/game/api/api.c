@@ -30,6 +30,11 @@
 // but the plain C over the API's names (scripts/build/openee64/keep.txt), which keeps its body.
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
+void native_select_unit_record(void *rec);
+void native_select_tree_record(void *rec);
+uint8_t *native_tree_list(uint32_t count);
+void native_tree_delete(uint8_t *list);
+uint8_t *native_tree_at(uint8_t *list, uint32_t i, int reset);
 void native_draw_bars(void *rec, float own, const uint32_t *cargo, uint32_t count);
 void native_clear_draw_bars(void *rec);
 uintptr_t native_shadow_key(const ee_dmg_model *g);
