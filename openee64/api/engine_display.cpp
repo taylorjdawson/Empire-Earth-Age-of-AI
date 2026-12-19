@@ -165,7 +165,163 @@
 #include "ee/EEGhostUnit.h"
 #include "ee/EEUnitPicker.h"
 #include "ee/EEModOverride.h"
+#include "lle/Input System.h"
+#include "lle/ISEntity.h"
+#include "lle/ISMouse.h"
+#include "ee/EEMouse.h"
+#include "ee/EEGraphics.h"
+#include "ee/EERenderLists.h"
+#include "ee/EEGameOptions.h"
+#include "ee/EEGamePreferences.h"
 #include "api/layer.h"
+
+extern "C" ee_camera *game_camera(void)
+{
+    return layer::as<ee_camera *>(&gWorld.mCameraControl);
+}
+
+extern "C" float *camera_look_at(const ee_camera *cam)
+{
+    // The anchor adjusts the destination Z in place, independently of the start of the blend.
+    static_assert(sizeof(GE3DPoint) == 3 * sizeof(float));
+    return layer::as<float *>(&layer::obj<EECameraControl>(cam)->mEndFocus);
+}
+
+extern "C" void camera_pan(float dx, float dy)
+{
+    gWorld.mCameraControl.Scroll(dx, dy);
+}
+
+extern "C" float camera_yaw(void)
+{
+    return gRenderEnvironment.mCameraYaw;
+}
+
+extern "C" float scroll_speed(void)
+{
+    return gWorld.mCameraControl.GetZoom();
+}
+
+extern "C" float scroll_setting(void)
+{
+    return gGamePreferences.mSettings.GetSideScrollSpeed();
+}
+
+extern "C" float grab_setting(void)
+{
+    return gGamePreferences.mSettings.GetGrabScrollSpeed();
+}
+
+extern "C" int editor_is_on(void)
+{
+    return gFreeCamera;
+}
+
+extern "C" uint8_t *game_cinematic_at(void)
+{
+    return layer::as<uint8_t *>(&gWorld.mInCinematic);
+}
+
+extern "C" uint8_t *game_camera_fixed_at(void)
+{
+    return layer::as<uint8_t *>(&gOrthographicView);
+}
+
+extern "C" int camera_fixed_view(void)
+{
+    return gOrthographicView;
+}
+
+extern "C" uint8_t *game_screen_ready_at(void)
+{
+    return layer::as<uint8_t *>(&gZoomEnabled);
+}
+
+extern "C" int wheel_zoom_free(void)
+{
+    // EEUIEWheelZoom::ProcessEvent resets mode 3 outside cinematics.
+    return gZoomEnabled && (gWorld.mInCinematic || gWorld.mCameraControl.mMode != 3);
+}
+
+extern "C" int ui_form_is_game(const ee_ui_form *f)
+{
+    const UIForm* form = layer::obj<UIForm>(f);
+    return form && typeid(*form) == typeid(EEUIFMainGame);
+}
+
+extern "C" ee_mouse *game_mouse(void)
+{
+    return layer::as<ee_mouse *>(gMouse);
+}
+
+extern "C" ee_input_mouse *input_mouse(void)
+{
+    return layer::as<ee_input_mouse *>(gISMouse);
+}
+
+extern "C" int mouse_wheel_notches(void)
+{
+    ISEntity* theWheel = nullptr;
+    if (gISMouse)
+        gISMouse->GetEntity(kMouseZAxis, theWheel);
+    return theWheel ? layer::as<int>(theWheel->GetNormalizedValue()) : 0;
+}
+
+extern "C" ee_window *game_window(void)
+{
+    return layer::as<ee_window *>(gGameWindow);
+}
+
+// The menu temporarily changes the logical size only. Resize would also resize the platform window.
+extern "C" int window_get_width(const ee_window *o)
+{
+    return layer::as<int>(layer::obj<GEWindow>(o)->GetWidth());
+}
+
+extern "C" int window_get_height(const ee_window *o)
+{
+    return layer::as<int>(layer::obj<GEWindow>(o)->GetHeight());
+}
+
+extern "C" void window_set_width(ee_window *o, int v)
+{
+    layer::obj<GEWindow>(o)->mWidth = static_cast<uint32_t>(v);
+}
+
+extern "C" void window_set_height(ee_window *o, int v)
+{
+    layer::obj<GEWindow>(o)->mHeight = static_cast<uint32_t>(v);
+}
+
+// editor_key_size wants the Game Settings selection even after a windowed resize.
+extern "C" int game_res_w(void)
+{
+    return layer::as<int>(gGamePreferences.mSettings.mGameWindowWidth);
+}
+
+extern "C" int game_res_h(void)
+{
+    return layer::as<int>(gGamePreferences.mSettings.mGameWindowHeight);
+}
+
+extern "C" int mesh_has_tile(const void *mesh, int x, int y)
+{
+    return layer::obj<GETerrainMesh>(mesh)->GetIsValidTile(x, y);
+}
+
+extern "C" float mesh_z(const void *mesh, float x, float y)
+{
+    return static_cast<float>(layer::obj<GETerrainMesh>(mesh)->GetMeshZ(x, y));
+}
+
+extern "C" float mesh_surface_z(const void *mesh, float x, float y)
+{
+    float z = mesh_z(mesh, x, y);
+    if (!(z < 0) || !(x >= 0) || !(y >= 0) || !mesh_has_tile(mesh, (int)x, (int)y))
+        return z;
+    // Keep the seabed in AoC space, otherwise stop the camera at water level.
+    return (layer::obj<GETerrainMesh>(mesh)->GetWaterInfo((int)x, (int)y) & kWaterInfoSpace) ? z : 0.0f;
+}
 
 extern "C" vec3 box_get_max(const ee_box *o)
 {

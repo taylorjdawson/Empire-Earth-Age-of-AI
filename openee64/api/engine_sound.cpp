@@ -138,7 +138,51 @@
 #include "lle/GE3DPoint.h"
 #include "ee/EEGameSound.h"
 #include "ee/EEModOverride.h"
+#include "ee/EEGameOptions.h"
+#include "ee/EEGamePreferences.h"
 #include "api/layer.h"
+
+extern "C" ee_sound_mgr *sound_manager(void)
+{
+    return layer::as<ee_sound_mgr *>(gSoundManager);
+}
+
+extern "C" float sound_percent(void)
+{
+    return gGamePreferences.mSettings.GetMaxNumberOfSounds();
+}
+
+extern "C" int snd_set_max_channels(ee_sound_mgr *sm, int n)
+{
+    return layer::as<int>(layer::obj<SESoundManager>(sm)->SetMaxChannels(static_cast<uint32_t>(n)));
+}
+
+extern "C" ee_sound_node **sound_mgr_get_slots(const ee_sound_mgr *o)
+{
+    return layer::as<ee_sound_node **>(layer::obj<SESoundManager>(o)->mChannels.data());
+}
+
+extern "C" ee_sound_cat **sound_mgr_get_cats_begin(const ee_sound_mgr *o)
+{
+    return layer::as<ee_sound_cat **>(layer::obj<SESoundManager>(o)->mCategories.data());
+}
+
+extern "C" ee_sound_cat **sound_mgr_get_cats_end(const ee_sound_mgr *sm)
+{
+    auto& cats = layer::obj<SESoundManager>(sm)->mCategories;
+    return layer::as<ee_sound_cat **>(cats.data() + cats.size());
+}
+
+extern "C" uint8_t *sound_mgr_get_paused_begin(const ee_sound_mgr *o)
+{
+    return layer::as<uint8_t *>(layer::obj<SESoundManager>(o)->mPaused.data());
+}
+
+extern "C" uint8_t *sound_mgr_get_paused_end(const ee_sound_mgr *sm)
+{
+    auto& paused = layer::obj<SESoundManager>(sm)->mPaused;
+    return layer::as<uint8_t *>(paused.data() + paused.size());
+}
 
 extern "C" void sound_at(float vol, float *pos, float *out_vol, float *out_pan, float *out_pitch, float range) {
     GE3DPoint thePoint(pos[0], pos[1], pos[2]);
