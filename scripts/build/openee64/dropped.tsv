@@ -686,8 +686,6 @@ ro_units_fill_object	read as adapter: Agree with the first reader: EERenderObjec
 ro_units_opacity	no viable conversion from 'Arg<float *>' to 'float'
 rts_graphics_message	static assertion failed due to requirement 'sizeof(void *) == 0': no plain way from his type to ours: a hand-written adapter
 save_action_init	variable has incomplete type 'struct ustring'
-scen_mgr_effect	'EESETSEffect::Deactivate' is not a member of class 'EEScenarioManager'
-scen_mgr_object	'EESETSETObjectToArea::Store' is not a member of class 'EEScenarioManager'
 se_blank_map_init	no matching function for call to 'as'
 se_color_list_mouse_r_button_down	'EEUnitGoal::GetStartAction' is not a member of class 'EESEUITerrainColorLB'
 se_color_list_mouse_r_button_up	'EEUnitGoal::GetStartAction' is not a member of class 'EESEUITerrainColorLB'

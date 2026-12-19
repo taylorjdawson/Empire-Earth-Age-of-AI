@@ -241,3 +241,96 @@ extern "C" uint8_t *deque_slot(const void *dq, unsigned off, unsigned size)
     default: return nullptr;   // a size no deque of his has
     }
 }
+
+// Scenario pipe. Retain the actual list type across the C boundary, including pointer width.
+// The manager getters are deliberately independent of these views for the trig check command.
+#include "ee/EESMTrigger.h"
+#include "ee/EESMCondition.h"
+#include "ee/EESMEffect.h"
+#include "ee/EESMObject.h"
+#include "ee/EESMArea.h"
+#include "game/api/native_scenario.h"
+#include <climits>
+
+template<class T>
+static sm_view scenarioView(const std::vector<T*>& list)
+{
+    return {&list, static_cast<int>(std::min<size_t>(list.size(), INT_MAX)), [](const void* entries, int i) -> void* {
+        const auto& items = *static_cast<const std::vector<T*>*>(entries);
+        return i >= 0 && static_cast<size_t>(i) < items.size() ? items[i] : nullptr;
+    }};
+}
+
+extern "C" ee_scen_mgr *scenario_manager(void)
+{
+    return layer::as<ee_scen_mgr*>(gWorld.mScenarioManager);
+}
+
+extern "C" sm_view sm_triggers(const ee_scen_mgr *m) { return scenarioView(layer::obj<EEScenarioManager>(m)->mTriggers); }
+extern "C" sm_view sm_conditions(const ee_scen_mgr *m) { return scenarioView(layer::obj<EEScenarioManager>(m)->mConditions); }
+extern "C" sm_view sm_effects_list(const ee_scen_mgr *m) { return scenarioView(layer::obj<EEScenarioManager>(m)->mEffects); }
+extern "C" sm_view sm_objects_list(const ee_scen_mgr *m) { return scenarioView(layer::obj<EEScenarioManager>(m)->mObjects); }
+extern "C" sm_view sm_areas_list(const ee_scen_mgr *m) { return scenarioView(layer::obj<EEScenarioManager>(m)->mAreas); }
+extern "C" sm_view sm_conditions_of(const ee_trigger *t) { return scenarioView(layer::obj<EESMTrigger>(t)->mConditions); }
+extern "C" sm_view sm_effects_of(const ee_trigger *t) { return scenarioView(layer::obj<EESMTrigger>(t)->mEffects); }
+
+extern "C" const char *sm_chars(const uint8_t *text)
+{
+    return text ? static_cast<const char*>(*layer::obj<UWideString>(text)) : nullptr;
+}
+
+extern "C" const char *native_sm_chat(const ee_scen_mgr *m)
+{
+    return layer::obj<EEScenarioManager>(m)->mLastChatText;
+}
+
+extern "C" int native_sm_queued_bytes(const ee_scen_mgr *m)
+{
+    const auto count = layer::obj<EEScenarioManager>(m)->mTimedEffects.size();
+    return count > INT_MAX / sizeof(EESMTimedEffect) ? INT_MAX : static_cast<int>(count * sizeof(EESMTimedEffect));
+}
+
+// EEScenarioManager::Update uses kTriggerInterval (translation-unit local), in milliseconds.
+extern "C" float scen_step(void) { return 500.0f; }
+
+extern "C" int scen_effect_get_kind(const ee_scen_effect *ef, int cat)
+{
+    const auto* effect = layer::obj<EESMEffect>(ef);
+    switch (cat) {
+    case 1: return static_cast<int>(effect->mObjectAction);
+    case 2: return static_cast<int>(effect->mPlayerAction);
+    case 3: return static_cast<int>(effect->mTriggerState);
+    case 4: return static_cast<int>(effect->mMediaAction);
+    case 5: return static_cast<int>(effect->mGameAction);
+    case 6: return static_cast<int>(effect->mAIAction);
+    default: return -1;
+    }
+}
+
+extern "C" int scen_object_unit_count(const ee_scen_object *o)
+{
+    return static_cast<int>(std::min<size_t>(layer::obj<EESMObject>(o)->mUnits.size(), INT_MAX));
+}
+
+extern "C" int scen_object_unit_id(const ee_scen_object *o, int i)
+{
+    const auto& ids = layer::obj<EESMObject>(o)->mUnits;
+    return i >= 0 && static_cast<size_t>(i) < ids.size() ? static_cast<int32_t>(ids[i]) : -1;
+}
+
+extern "C" ivec2 scen_area_get_point(const ee_scen_area *a)
+{
+    const auto& point = layer::obj<EESMArea>(a)->mAnchor;
+    return {static_cast<int>(point.mX), static_cast<int>(point.mY)};
+}
+
+extern "C" int sm_cond_holds(ee_scen_cond *c) { return layer::obj<EESMCondition>(c)->Evaluate(); }
+extern "C" int sm_object_holds(ee_scen_object *o, int dead) { return layer::obj<EESMObject>(o)->Evaluate(dead != 0); }
+extern "C" int sm_pick_player(ee_scen_mgr *m, enum sm_player_spec spec) { return static_cast<int>(layer::obj<EEScenarioManager>(m)->ChoosePlayer(spec, nullptr, true)); }
+
+// The two AcceptsClass implementations have different epoch, family and AI-kind ranges.
+extern "C" int native_economy_aoc();
+extern "C" enum sm_class sm_class_family(int family) { return static_cast<sm_class>((native_economy_aoc() ? 16 : 15) + family); }
+extern "C" enum sm_class sm_class_rps(int rps) { return static_cast<sm_class>((native_economy_aoc() ? 76 : 72) + rps); }
+extern "C" enum sm_class sm_class_group(int group) { return static_cast<sm_class>((native_economy_aoc() ? 117 : 113) + group); }
+// End scenario pipe

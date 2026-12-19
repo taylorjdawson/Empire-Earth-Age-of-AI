@@ -30,6 +30,7 @@
 // but the plain C over the API's names (scripts/build/openee64/keep.txt), which keeps its body.
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
+#include "game/api/native_scenario.h"
 void native_server_send(ee_server *net, server_send_fn hook, server_send_fn *previous);
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
 #include "api/visible.h"
@@ -190,6 +191,14 @@ int patch_carrier_idle(int (*keep)(ee_player *, ee_unit *));
 #include "game/api/random_map.c"   // the random map's types: the game's list, a type more
 #include "game/api/messages.c"
 #include "game/api/scenario.c"
+#define sm_triggers scen_mgr_triggers_at
+#define sm_conditions scen_mgr_conds_at
+#define sm_effects_list scen_mgr_effects_at
+#define sm_objects_list scen_mgr_objects_at
+#define sm_areas_list scen_mgr_areas_at
+#define sm_conditions_of trigger_conds_at
+#define sm_effects_of trigger_effects_at
+#define sm_chars(ws) FIELD((ws), 4, const char *)
 #include "game/api/ui.c"
 #include "game/api/engine_display.c"
 #include "game/api/engine_sound.c"

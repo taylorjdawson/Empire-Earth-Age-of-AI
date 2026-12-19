@@ -26,6 +26,12 @@ internal const char *const k_sm_ai[7] = { "ai-target", "ai-group", "ai-build", "
 internal const char *const k_sm_trig[4] = { "on", "off", "fired", "not-fired" };
 internal const char *const k_sm_op[5] = { "<", "<=", "=", ">=", ">" };
 
+#ifdef EE_MOD_NATIVE
+internal int sm_count(struct sm_view v) { return v.count; }
+internal void *sm_at(struct sm_view v, int i) {
+    return i >= 0 && i < v.count ? v.get(v.entries, i) : NULL;
+}
+#else
 internal int sm_count(uint8_t *vec_begin) {
     uint8_t **b = FIELD(vec_begin, 0, uint8_t **), **e = FIELD(vec_begin, 4, uint8_t **);
     return b && e > b ? (int)(e - b) : 0;
@@ -34,9 +40,10 @@ internal void *sm_at(uint8_t *vec_begin, int i) {   // an element of a vector of
     return i >= 0 && i < sm_count(vec_begin) ? FIELD(vec_begin, 0, uint8_t **)[i] : NULL;
 }
 
-// UWideString text (8-bit chars despite the name, pointer at +4)
+#endif
+
 internal const char *sm_text(uint8_t *ws, char *buf, int n) {
-    const char *w = FIELD(ws, 4, const char *);
+    const char *w = sm_chars(ws);
     int k = 0;
     for (; w && w[k] && k < n - 1; k++) buf[k] = w[k];
     buf[k] = 0;
@@ -49,9 +56,13 @@ internal ee_trigger *sm_find_trigger(const char *arg, int *idx) {
     if (!m) return NULL;
     char *end, name[96];
     long i = strtol(arg, &end, 10);
-    if (end != arg && (*end == 0 || *end == ' ')) { *idx = (int)i; return sm_at(scen_mgr_triggers_at(m), (int)i); }
-    for (int k = 0; k < sm_count(scen_mgr_triggers_at(m)); k++) {
-        ee_trigger *t = sm_at(scen_mgr_triggers_at(m), k);
+    if (end != arg && (*end == 0 || *end == ' ')) {
+        if (i < 0 || i >= sm_count(sm_triggers(m))) return NULL;
+        *idx = (int)i;
+        return sm_at(sm_triggers(m), (int)i);
+    }
+    for (int k = 0; k < sm_count(sm_triggers(m)); k++) {
+        ee_trigger *t = sm_at(sm_triggers(m), k);
         if (t && !os_stricmp(sm_text(trigger_name_at(t), name, sizeof name), arg)) { *idx = k; return t; }
     }
     return NULL;
@@ -59,16 +70,16 @@ internal ee_trigger *sm_find_trigger(const char *arg, int *idx) {
 
 internal void sm_list(char *out, ee_scen_mgr *m, int detail) {
     char name[96];
-    int nt = sm_count(scen_mgr_triggers_at(m));
+    int nt = sm_count(sm_triggers(m));
     REPLY("%d triggers, %d conditions, %d effects, %d objects, %d areas; scenario time %.1f s\n", nt,
-          sm_count(scen_mgr_conds_at(m)), sm_count(scen_mgr_effects_at(m)), sm_count(scen_mgr_objects_at(m)), sm_count(scen_mgr_areas_at(m)), scen_mgr_get_time(m) / 1000.0f);
+          sm_count(sm_conditions(m)), sm_count(sm_effects_list(m)), sm_count(sm_objects_list(m)), sm_count(sm_areas_list(m)), scen_mgr_get_time(m) / 1000.0f);
     for (int k = 0; k < nt; k++) {
-        ee_trigger *t = sm_at(scen_mgr_triggers_at(m), k);
+        ee_trigger *t = sm_at(sm_triggers(m), k);
         if (!t) continue;
         REPLY("%3d \"%s\" %s%s%s true-for %ds:", k, sm_text(trigger_name_at(t), name, sizeof name), trigger_get_on(t) ? "on" : "off",
               trigger_get_fired(t) ? " fired" : "", trigger_get_loop(t) ? " loop" : "", trigger_get_true_for(t));
-        for (int c = 0; c < sm_count(trigger_conds_at(t)); c++) {
-            ee_trig_cond *w = sm_at(trigger_conds_at(t), c); ee_scen_cond *cd = w ? sm_at(scen_mgr_conds_at(m), trig_cond_get_index(w)) : NULL;
+        for (int c = 0; c < sm_count(sm_conditions_of(t)); c++) {
+            ee_trig_cond *w = sm_at(sm_conditions_of(t), c); ee_scen_cond *cd = w ? sm_at(sm_conditions(m), trig_cond_get_index(w)) : NULL;
             if (!w) continue;
             int ty = cd ? scen_cond_get_type(cd) : -1, op = cd ? scen_cond_get_op(cd) : 0;
             REPLY(" %sc%d %s", trig_cond_get_not(w) ? "not " : "", trig_cond_get_index(w), ty >= 0 && ty < 8 ? k_sm_cond[ty] : "?");
@@ -81,8 +92,8 @@ internal void sm_list(char *out, ee_scen_mgr *m, int detail) {
             REPLY("%s", trig_cond_get_join(w) == 1 ? " and" : trig_cond_get_join(w) == 2 ? " or" : "");
         }
         REPLY(" ->");
-        for (int e = 0; e < sm_count(trigger_effects_at(t)); e++) {
-            ee_trig_effect *w = sm_at(trigger_effects_at(t), e); ee_scen_effect *ef = w ? sm_at(scen_mgr_effects_at(m), trig_effect_get_index(w)) : NULL;
+        for (int e = 0; e < sm_count(sm_effects_of(t)); e++) {
+            ee_trig_effect *w = sm_at(sm_effects_of(t), e); ee_scen_effect *ef = w ? sm_at(sm_effects_list(m), trig_effect_get_index(w)) : NULL;
             if (!w) continue;
             if (trig_effect_get_kind(w) == 2) { REPLY(" |"); continue; }
             int cat = ef ? scen_effect_get_category(ef) : -1, sub = -1;
@@ -98,7 +109,7 @@ internal void sm_list(char *out, ee_scen_mgr *m, int detail) {
             if (trig_effect_get_delay(w)) REPLY("+%ds", trig_effect_get_delay(w));
         }
         REPLY("\n");
-        if (detail && FIELD(trigger_desc_at(t), 4, void *)) REPLY("     %s\n", sm_text(trigger_desc_at(t), name, sizeof name));
+        if (detail && sm_chars(trigger_desc_at(t))) REPLY("     %s\n", sm_text(trigger_desc_at(t), name, sizeof name));
     }
 }
 
@@ -116,7 +127,7 @@ internal const char *sm_class_kind(enum sm_class c, int *n) {
 // trig objects: each object's filter and what the game's own evaluation picks now (it may lock the object)
 internal void sm_objects(char *out, ee_scen_mgr *m, int from) {
     char name[96];
-    for (int k = from; k < sm_count(scen_mgr_objects_at(m)) && k < from + SM_PAGE; k++) {
+    for (int k = from; k >= 0 && k < sm_count(sm_objects_list(m)) && k - from < SM_PAGE; k++) {
         ee_scen_object *o = scen_mgr_object(m, k);
         if (!o) continue;
         int cn = 0;
@@ -138,7 +149,7 @@ internal void sm_objects(char *out, ee_scen_mgr *m, int from) {
 // trig areas: each area, and how many units on the map it contains by the game's own test
 internal void sm_areas(char *out, ee_scen_mgr *m) {
     char name[96];
-    for (int k = 0; k < sm_count(scen_mgr_areas_at(m)); k++) {
+    for (int k = 0; k < sm_count(sm_areas_list(m)); k++) {
         ee_scen_area *a = scen_mgr_area(m, k);
         if (!a) continue;
         ivec2 p = scen_area_get_point(a);
@@ -151,7 +162,7 @@ internal void sm_areas(char *out, ee_scen_mgr *m) {
 // trig effects: each effect's category, kind and the values that category reads
 internal void sm_effects(char *out, ee_scen_mgr *m, int from) {
     char name[96];
-    for (int k = from; k < sm_count(scen_mgr_effects_at(m)) && k < from + SM_PAGE; k++) {
+    for (int k = from; k >= 0 && k < sm_count(sm_effects_list(m)) && k - from < SM_PAGE; k++) {
         ee_scen_effect *ef = scen_mgr_effect(m, k);
         if (!ef) continue;
         int cat = scen_effect_get_category(ef), sub = scen_effect_get_kind(ef, cat);
@@ -181,7 +192,7 @@ internal void sm_effects(char *out, ee_scen_mgr *m, int from) {
 }
 // trig eval: each condition by the game's own evaluation now (objects it tests may lock), with its key values
 internal void sm_eval(char *out, ee_scen_mgr *m) {
-    for (int k = 0; k < sm_count(scen_mgr_conds_at(m)); k++) {
+    for (int k = 0; k < sm_count(sm_conditions(m)); k++) {
         ee_scen_cond *c = scen_mgr_cond(m, k);
         if (!c) continue;
         int ty = scen_cond_get_type(c);
@@ -200,18 +211,26 @@ internal void sm_eval(char *out, ee_scen_mgr *m) {
 internal void sm_check(char *out, ee_scen_mgr *m) {
     int bad = 0;
 #define SM_CHECK(c, ...) do { if (c) { bad++; REPLY(__VA_ARGS__); } } while (0)
-    for (int k = 0; k < sm_count(scen_mgr_triggers_at(m)); k++) {
-        SM_CHECK(scen_mgr_trigger(m, k) != sm_at(scen_mgr_triggers_at(m), k), "trigger %d: the getter's %p, the list's %p\n", k, (void *)scen_mgr_trigger(m, k), sm_at(scen_mgr_triggers_at(m), k));
+    for (int k = 0; k < sm_count(sm_triggers(m)); k++) {
+        SM_CHECK(scen_mgr_trigger(m, k) != sm_at(sm_triggers(m), k), "trigger %d: the getter's %p, the list's %p\n", k, (void *)scen_mgr_trigger(m, k), sm_at(sm_triggers(m), k));
     }
-    for (int k = 0; k < sm_count(scen_mgr_conds_at(m)); k++) SM_CHECK(scen_mgr_cond(m, k) != sm_at(scen_mgr_conds_at(m), k), "condition %d\n", k);
-    for (int k = 0; k < sm_count(scen_mgr_effects_at(m)); k++) SM_CHECK(scen_mgr_effect(m, k) != sm_at(scen_mgr_effects_at(m), k), "effect %d\n", k);
-    for (int k = 0; k < sm_count(scen_mgr_objects_at(m)); k++) SM_CHECK(scen_mgr_object(m, k) != sm_at(scen_mgr_objects_at(m), k), "object %d\n", k);
-    for (int k = 0; k < sm_count(scen_mgr_areas_at(m)); k++) SM_CHECK(scen_mgr_area(m, k) != sm_at(scen_mgr_areas_at(m), k), "area %d\n", k);
-    SM_CHECK(scen_mgr_trigger(m, sm_count(scen_mgr_triggers_at(m))) != NULL, "trigger %d (out of range) not NULL\n", sm_count(scen_mgr_triggers_at(m)));
+    for (int k = 0; k < sm_count(sm_conditions(m)); k++) SM_CHECK(scen_mgr_cond(m, k) != sm_at(sm_conditions(m), k), "condition %d\n", k);
+    for (int k = 0; k < sm_count(sm_effects_list(m)); k++) SM_CHECK(scen_mgr_effect(m, k) != sm_at(sm_effects_list(m), k), "effect %d\n", k);
+    for (int k = 0; k < sm_count(sm_objects_list(m)); k++) SM_CHECK(scen_mgr_object(m, k) != sm_at(sm_objects_list(m), k), "object %d\n", k);
+    for (int k = 0; k < sm_count(sm_areas_list(m)); k++) SM_CHECK(scen_mgr_area(m, k) != sm_at(sm_areas_list(m), k), "area %d\n", k);
+    SM_CHECK(scen_mgr_trigger(m, sm_count(sm_triggers(m))) != NULL, "trigger %d (out of range) not NULL\n", sm_count(sm_triggers(m)));
 #undef SM_CHECK
+#ifdef EE_MOD_NATIVE
+    int bytes = native_sm_queued_bytes(m);
+    const char *chat = native_sm_chat(m);
+#else
+    int bytes = (int)(FIELD(scen_mgr_queue_at(m), 4, uint8_t *) - FIELD(scen_mgr_queue_at(m), 0, uint8_t *));
+    const char *chat = sm_chars(scen_mgr_chat_at(m));
+#endif
+    ee_trigger *first = sm_at(sm_triggers(m), 0);
     REPLY("%s: %d mismatches; trigger 0's +0x54 %d; step %.0f ms, queued %d bytes, chat \"%s\"\n", bad ? "error" : "ok", bad,
-          sm_count(scen_mgr_triggers_at(m)) ? trigger_get_0x54(sm_at(scen_mgr_triggers_at(m), 0)) : -1, scen_step(),
-          (int)(FIELD(scen_mgr_queue_at(m), 4, uint8_t *) - FIELD(scen_mgr_queue_at(m), 0, uint8_t *)), FIELD(scen_mgr_chat_at(m), 4, const char *) ? FIELD(scen_mgr_chat_at(m), 4, const char *) : "");
+          first ? trigger_get_0x54(first) : -1, scen_step(),
+          bytes, chat ? chat : "");
 }
 
 // trig [list|desc|areas|eval|check] | trig objects|effects [FROM] | trig attr P A | trig on|off|reset T | trig fire T | trig effect N
@@ -224,9 +243,9 @@ internal void cmd_trig(char *out, const char *args) {
     const char *arg = args + n;
     if (!m) { REPLY("error: no scenario manager\n"); return; }
     if (!strcmp(verb, "list") || !strcmp(verb, "desc")) { sm_list(out, m, verb[0] == 'd'); return; }
-    if (!strcmp(verb, "objects")) { REPLY("ok: objects from %d of %d\n", atoi(arg), sm_count(scen_mgr_objects_at(m))); sm_objects(out, m, atoi(arg)); return; }
+    if (!strcmp(verb, "objects")) { REPLY("ok: objects from %d of %d\n", atoi(arg), sm_count(sm_objects_list(m))); sm_objects(out, m, atoi(arg)); return; }
     if (!strcmp(verb, "areas")) { sm_areas(out, m); return; }
-    if (!strcmp(verb, "effects")) { REPLY("ok: effects from %d of %d\n", atoi(arg), sm_count(scen_mgr_effects_at(m))); sm_effects(out, m, atoi(arg)); return; }
+    if (!strcmp(verb, "effects")) { REPLY("ok: effects from %d of %d\n", atoi(arg), sm_count(sm_effects_list(m))); sm_effects(out, m, atoi(arg)); return; }
     if (!strcmp(verb, "eval")) { sm_eval(out, m); return; }
     if (!strcmp(verb, "check")) { sm_check(out, m); return; }
     if (!strcmp(verb, "attr")) {   // a player's attribute as conditions read it (the first condition as `this`: only attribute 0 uses it)
@@ -238,11 +257,18 @@ internal void cmd_trig(char *out, const char *args) {
         return;
     }
     if (!strcmp(verb, "effect")) {
-        int e = atoi(arg);
-        ee_scen_effect *ef = sm_at(scen_mgr_effects_at(m), e);
+        char *end;
+        long parsed = strtol(arg, &end, 10);
+        if (end == arg || *end || parsed < 0 || parsed >= sm_count(sm_effects_list(m))) {
+            REPLY("error: no effect %s\n", arg);
+            return;
+        }
+        int e = (int)parsed;
+        ee_scen_effect *ef = sm_at(sm_effects_list(m), e);
         if (!ef) { REPLY("error: no effect %d\n", e); return; }
+        int category = scen_effect_get_category(ef);
         scen_effect_run(ef, 0);
-        REPLY("ok: effect %d (category %d) ran\n", e, scen_effect_get_category(ef));
+        REPLY("ok: effect %d (category %d) ran\n", e, category);
         return;
     }
     ee_trigger *t = sm_find_trigger(arg, &idx);
@@ -253,8 +279,8 @@ internal void cmd_trig(char *out, const char *args) {
     else if (!strcmp(verb, "fire")) {
         // every effect now, delays and random groups ignored
         int ran = 0;
-        for (int e = 0; e < sm_count(trigger_effects_at(t)); e++) {
-            ee_trig_effect *w = sm_at(trigger_effects_at(t), e); ee_scen_effect *ef = w && trig_effect_get_kind(w) != 2 ? sm_at(scen_mgr_effects_at(m), trig_effect_get_index(w)) : NULL;
+        for (int e = 0; e < sm_count(sm_effects_of(t)); e++) {
+            ee_trig_effect *w = sm_at(sm_effects_of(t), e); ee_scen_effect *ef = w && trig_effect_get_kind(w) != 2 ? sm_at(sm_effects_list(m), trig_effect_get_index(w)) : NULL;
             if (ef) { scen_effect_run(ef, 0); ran++; }
         }
         trigger_set_fired(t, 1);

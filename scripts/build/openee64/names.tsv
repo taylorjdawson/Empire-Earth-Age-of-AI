@@ -1155,8 +1155,11 @@ function	EESMArea.contains	EESMArea::ContainsUnit	src/Empire Earth/Scenario Mana
 function	EESMObject.class_test	EESMObject::AcceptsClass	src/Empire Earth/Scenario Manager/EESMObject.cpp
 function	EESMObject.eval	EESMObject::Evaluate	src/Empire Earth/Scenario Manager/EESMObject.cpp
 function	EESMTrigger.update	EESMTrigger::Evaluate	src/Empire Earth/Scenario Manager/EESMObject.cpp
-function	EEScenarioManager.effect	EESETSEffect::Deactivate	src/Empire Earth/Scenario Editor/EESETSEffect.cpp
-function	EEScenarioManager.object	EESETSETObjectToArea::Store	src/Empire Earth/Scenario Editor/EESETSETObject.cpp
+function	EEScenarioManager.area	EEScenarioManager::GetArea	src/Empire Earth/Scenario Manager/EEScenarioManager.cpp
+function	EEScenarioManager.object	EEScenarioManager::GetScenarioObject	src/Empire Earth/Scenario Manager/EEScenarioManager.cpp
+function	EEScenarioManager.trigger	EEScenarioManager::GetTrigger	src/Empire Earth/Scenario Manager/EEScenarioManager.cpp
+function	EEScenarioManager.cond	EEScenarioManager::GetCondition	src/Empire Earth/Scenario Manager/EEScenarioManager.cpp
+function	EEScenarioManager.effect	EEScenarioManager::GetEffect	src/Empire Earth/Scenario Manager/EEScenarioManager.cpp
 function	EEScenarioManager.players	EEScenarioManager::ChoosePlayer	src/Empire Earth/Scenario Manager/EEScenarioManager.cpp
 function	EEScenarioManager.queue_effect	EEScenarioManager::AddTimedEffect	src/Empire Earth/Scenario Manager/EEScenarioManager.cpp
 function	EESoundObject.load_media	EESoundObject::LoadMedia	src/Empire Earth/Data Pre-Loading Thread/EESoundObject.cpp
