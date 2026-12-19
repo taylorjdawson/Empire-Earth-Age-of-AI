@@ -93,6 +93,7 @@ int native_economy_aoc(void);
 void native_summary_install(void);
 #if defined(__APPLE__)
 void native_startup_install(void (*observe)(int loading, int finished, long result));
+void native_player_leaving(void (*forget)(ee_player *));
 #endif
 // Only the native engine labels gathered credits before ordinary stock accounting.
 int patch_gathered_resource(int (*share)(ee_player *, int, int));
