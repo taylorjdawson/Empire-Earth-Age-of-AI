@@ -801,6 +801,11 @@ internal int __thiscall hook_tech_grant(ee_tech *node) {
     int r = tech_grant(node);
     if (g_log && !before && tech_get_researched(node)) {
         ee_tech_data *d = tech_get_data(node); ee_tech_tree *owner = tech_get_tree(node);
+#ifdef EE_MOD_NATIVE
+        // The native chain can enter through other modules. No retail stack walk or addresses.
+        fprintf(g_log, "# research: tech %d player %d at %.2f min, node became researched\n",
+                d ? tech_data_get_id(d) : -1, owner ? tech_tree_get_player_index(owner) : -1, game_time() / 60000.0);
+#else
         uintptr_t *fp = (uintptr_t *)__builtin_frame_address(0);
         fprintf(g_log, "# techgrant: tech %d player %d at %.2f min, caller %08x, stack",
                 d ? tech_data_get_id(d) : -1, owner ? tech_tree_get_player_index(owner) : -1, game_time() / 60000.0,
@@ -810,6 +815,7 @@ internal int __thiscall hook_tech_grant(ee_tech *node) {
             if (v >= g_code_lo && v < g_code_hi) fprintf(g_log, " %06x", (unsigned)v);
         }
         fputc(10, g_log);
+#endif
     }
     return r;
 }
@@ -2639,7 +2645,11 @@ internal unsigned g_train_leak[16];  // units a training counted and never queue
 // 33.0: one territory's producers have less room than all) and more soldiers killed by aircraft (pushes' 23.8
 // against 16.2, all 67.8 against 56.2). The anti-air goes with a push from wherever it was trained anyway.
 #define TA_ZONE (-0x7A11)        // no town's id: the game counts them up from 1
+#ifdef EE_MOD_NATIVE
+internal ee_town *g_ta_town;
+#else
 internal uint8_t g_ta_town[0x9C];   // the stand-in: an EETown's size, only its id read
+#endif
 internal struct { int on; unsigned ter; ee_unit *b; } g_ta;   // the pin while train_at's training runs: territory ter, or building b alone
 internal int g_ta_hooked;
 internal int ta_takes(ee_unit *b) {
@@ -2965,7 +2975,12 @@ internal void econ_install(const char *autotest_ini) {
     if (autotest_ini) g_v_catch_ais = ini_int("autotest", "v_catch_up_ais", -1, autotest_ini);
     g_paid_upgrades = g_set_ai[1].paid_upgrades;
     if (autotest_ini) g_tech_log = ini_int("autotest", "tech_log", 0, autotest_ini);
-    if (g_tech_log && build_is("aoc")) {   // AoC's vf6 takes an argument: the hook is the 2017 update's only yet
+#ifdef EE_MOD_NATIVE
+    int grant_aoc = g_tech_log && native_economy_aoc();
+#else
+    int grant_aoc = g_tech_log && build_is("aoc");
+#endif
+    if (grant_aoc) {   // AoC's vf6 takes an argument: only log the classic node
         if (g_log) fprintf(g_log, "# tech_log: free research not logged in this build\n");
     } else if (g_tech_log) {
         patch_tech_grant(hook_tech_grant);
@@ -3006,6 +3021,9 @@ internal void econ_install(const char *autotest_ini) {
     if (g_log) fprintf(g_log, "# population limit (easy/medium/hard): %s/%s/%s (hooks %d/3)\n", g_cfg[0].pop_follow ? "follows the humans" : "game limit",
                        g_cfg[1].pop_follow ? "follows the humans" : "game limit", g_cfg[2].pop_follow ? "follows the humans" : "game limit", pop_ok);
     ok += patch_train_units(hook_train_units, &of);
+#ifdef EE_MOD_NATIVE
+    g_ta_town = native_training_town();
+#endif
     town_set_id((ee_town *)g_ta_town, TA_ZONE);
     g_ta_hooked = patch_train_town(hook_train_town);   // TRAINED WHERE WANTED
     if (g_log) fprintf(g_log, "# economy hooks: %d/%d, trained where wanted %d\n", ok, of, g_ta_hooked);
