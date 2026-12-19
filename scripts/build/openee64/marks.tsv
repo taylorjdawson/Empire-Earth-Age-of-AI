@@ -149,3 +149,4 @@ patch_ambient_can_place	EEEditorCanPlant	bool EEEditorCanPlant(EEPlayer* inPlaye
 patch_se_quick_read	LoadSavedGameFile	long LoadSavedGameFile(FSFileSpec& inFile, bool inArg2, bool inQuiet, bool inResumeGraphics)	src/Empire Earth/Persistent/EESaveLoad.cpp
 patch_se_ghost_preview	EEPreviewEditorPlacement	void EEPreviewEditorPlacement(const GE2DPoint& inLocation)	src/Empire Earth/Scenario Editor/EESEUnit.cpp
 patch_mesh_color_table	EEInstallTerrainPalette	void EEInstallTerrainPalette(GETerrainMesh* inMesh, std::vector<GEColor>& inColors)	src/Empire Earth/Map/EEMap.cpp
+patch_visible_walk	EERenderObject::WalkVisibleTiles	void EERenderObject::WalkVisibleTiles(EEVisibleWalk& ioWalk)	src/Empire Earth/Graphics Thread/EERenderObject.cpp

@@ -37,8 +37,6 @@ static void stock(EEComplexUnit *theComplex, EERenderUnit *outUnit) {
 struct uc_part { uint32_t turn; ee_model *model; };
 struct uc_copy { uc_part *parts; uint32_t n_parts, parts_cap; };
 struct uc_obj { uint32_t a_at, b_at, n_a, n_b; };
-static uint32_t unit_get_list_a_n(ee_unit *u) { return layer::obj<EEComplexUnit>(u)->mNumOrbitals; }
-static uint32_t unit_get_list_b_n(ee_unit *u) { return layer::obj<EEComplexUnit>(u)->mNumWheels; }
 #include "parts.inc"
 
 int main() {
@@ -76,5 +74,11 @@ int main() {
     assert(!cp_turns(&copy, &obj, u) && copy.n_parts == 6);
     copy.n_parts = UINT32_MAX;
     assert(!cp_turns(&copy, &obj, u));
+    copy.n_parts = 0;
+    unit.mNumOrbitals = 1UL << 33;
+    assert(!cp_turns(&copy, &obj, u) && copy.n_parts == 0);
+    unit.mNumOrbitals = 0;
+    unit.mWheels = nullptr;
+    assert(!cp_turns(&copy, &obj, u) && copy.n_parts == 0);
     free(copy.parts);
 }

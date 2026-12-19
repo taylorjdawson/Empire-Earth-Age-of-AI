@@ -910,19 +910,30 @@ internal int uc_drawn(uc_obj *o, const uc_ctile *v, void *met, int dry) {
     if (!(sc < c.zero || sc > c.zero)) return 0;   // fcomp, je: 0 or not a number
     int size = unit_type_get_size(ty);
     if (o->tree) {
+#ifndef EE_MOD_NATIVE
         if (*draw_small_count_at() >= drawn_small_room()) return 0;
+#endif
         int id = o->serial, jx = (id % 3 - 1) * size, jy = (id / 3 % 3 - 1) * size;
         long double half = (long double)size * c.half;
         float x = (float)((long double)jx * tree_shift() + o->x + half);
         float y = (float)((long double)jy * tree_shift() + o->y + half);
         return uc_view_at(o, 2, x, y);
     }
+#ifdef EE_MOD_NATIVE
+    // The caller has already checked the native pool before selecting a slot.
+    if (type_is_path_point(ty) || (o->has_cu && o->dead)) return 0;
+#else
     if (type_is_path_point(ty) || *draw_count_at() >= drawn_room() || (o->has_cu && o->dead)) return 0;
+#endif
     if (unit_type_is_land_building(ty) && !uc_fade_model(o, o->has_cu ? o->anim : 0)) return 0;
     if (size > 1) {
+#ifdef EE_MOD_NATIVE
+        if (!native_first_unit(met, o->u, dry)) return 0;
+#else
         void *found[2], *key = o->u;
         if (*(void **)doppelganger_set_find(met, found, (ee_doppelganger **)&key) != *(void **)((uint8_t *)met + 4)) return 0;
         if (!dry) doppelganger_set_insert(met, found, (ee_doppelganger **)&key);
+#endif
     }
     if (!o->has_cu) {
         long double half = (long double)size * c.half;
@@ -963,7 +974,11 @@ internal int uc_drawn_of(ee_ro_units *ro, uc_obj *o, const uc_ctile *v, void *me
 // key (one with a complex unit also into the third map). Its game calls - the vectors' resize, clear and push, the
 // strings' operator=, the picker's add, the maps' insert, the ambient sounds' turn - are the game's own. info: the
 // update's (the unit under the mouse +0, the camera's yaw +4, the fighting units +8, the ambient sounds' turn +0x10).
+#ifdef EE_MOD_NATIVE
+typedef native_frame uc_info;
+#else
 typedef struct { ee_unit *picked; float yaw, fighting; uint32_t frame; uint8_t ambient; } uc_info;
+#endif
 internal void uc_select_record(void *r) {
 #ifdef EE_MOD_NATIVE
     native_select_unit_record(r);
@@ -1270,7 +1285,11 @@ internal void uc_orient_yaw(float *t, float yaw) {
 }
 internal void uc_fill_tree(uc_obj *o, uint8_t *rec, void *sort_map, uc_info *info, int dry) {
     opacity_consts oc = opacity_consts_now();
+#ifdef EE_MOD_NATIVE
+    tree_consts tc = { 0.025f, 0.017453292f, (uint32_t)info->sway };
+#else
     tree_consts tc = tree_consts_now();
+#endif
     fill_consts fc = fill_consts_now();
     ee_player *me = local_player();
     ee_map *map = game_map();
@@ -1453,7 +1472,11 @@ internal int uc_fill_dopp_tree(const uc_dopp *p, uint8_t *rec, uint32_t *count, 
     // (dry 2: the trees' own list's - the picker's and the ambient sounds' entries, no sort map, no user of its
     // graphics (the list holds one), no view test: the list is made only while every model passes it - shr_hook_view)
     opacity_consts oc = opacity_consts_now();
+#ifdef EE_MOD_NATIVE
+    tree_consts tc = { 0.025f, 0.017453292f, (uint32_t)info->sway };
+#else
     tree_consts tc = tree_consts_now();
+#endif
     fill_consts fc = fill_consts_now();
     ee_map *map = game_map();
     ee_unit_type *ty = p->ty;
@@ -1640,6 +1663,11 @@ internal void walls_after_fill(ee_unit_type *td, int has_physics, ee_unit_stats 
 internal uc_copy g_cp_one;   // the pool of an object copied for the game's walk
 internal void __thiscall collect_fill(void *c, ee_unit *u, float *rec, void *p3, void *p4) {
     if (g_uc_fill != 2) { draw_record_fill(c, u, rec, p3, p4); return; }
+#ifdef EE_MOD_NATIVE
+    uc_info info;
+    native_read_frame(p4, &info);
+    if (info.caster_only) { draw_record_fill(c, u, rec, p3, p4); return; }
+#endif
     uc_obj o;
 #ifdef EE_MOD_NATIVE
     g_cp_one.n_parts = 0;
@@ -1647,7 +1675,12 @@ internal void __thiscall collect_fill(void *c, ee_unit *u, float *rec, void *p3,
     g_cp_one.n_pool = 0, g_cp_one.ok = 1;
     cp_obj(&g_cp_one, &o, u, local_player(), game_map(), show_hidden_mode());
     if (!g_cp_one.ok) { draw_record_fill(c, u, rec, p3, p4); return; }
+#ifdef EE_MOD_NATIVE
+    uc_fill((ee_ro_units *)c, &g_cp_one, &o, (uint8_t *)rec, p3, &info);
+    native_write_fighting(p4, info.fighting);
+#else
     uc_fill((ee_ro_units *)c, &g_cp_one, &o, (uint8_t *)rec, p3, (uc_info *)p4);
+#endif
 }
 
 // the walk's opacity: the game's, the game's held against ours (each object: both, the game's kept, the differences
@@ -1675,7 +1708,7 @@ internal int uc_opacity_of(ee_ro_units *ro, uc_obj *o, float *out) {
 // collected: this walk's rows widened) - and the list emptied (its graphics' users given back). The editor's free camera
 // and godmode too (the player 2026-11-25, the editor zoomed out over a Titanic map: every tree the game's list and loop):
 // there a tree is seen on any tile and the editor's selected trees stay the game's (tl_tree)
-internal void tl_begin(void) {
+internal void tl_begin(const uc_info *info) {
     tl_clear();
     g_tl.on = 0;
     if (!tl_on() || ud_mode() == 0 || g_uc_fill != 2 || g_uc_drawn != 2 || g_uc_opacity != 2) return;
@@ -1696,7 +1729,11 @@ internal void tl_begin(void) {
         }
         g_tl.cap = cap;
     }
+#ifdef EE_MOD_NATIVE
+    g_tl.clock = (uint32_t)info->sway;
+#else
     g_tl.clock = tree_consts_now().clock;
+#endif
     g_tl.on = 1;
     g_tl.want[0] = g_tl.want[1] = 1;
     g_tl.walks++;
@@ -1739,7 +1776,12 @@ internal int tl_tree(uc_obj *o, const uc_ctile *ct, uc_info *info, int during) {
 // the walk's first is the anchor, filled into the game's list
 internal int tl_dopp(const uc_dopp *p, uint8_t *small, uint32_t *sn, uint32_t small_room, int x, int y, uc_info *info) {
     if (g_tl.want[1]) {
+#ifdef EE_MOD_NATIVE
+        uint8_t *rec = native_slot(1, *sn);
+        if (!rec) return 0;
+#else
         uint8_t *rec = small + (size_t)*sn * DRAW_SMALL_REC;
+#endif
         uint32_t n0 = *sn;
         uc_fill_dopp_tree(p, rec, sn, um_map(3), small_room, x, y, info, 0);
         if (*sn != n0) g_tl.anchor[1] = rec, g_tl.want[1] = 0, g_tl.normal++;
@@ -1760,6 +1802,92 @@ internal int tl_dopp(const uc_dopp *p, uint8_t *small, uint32_t *sn, uint32_t sm
 // them (cp_take: the simulation's, or made now) - an explored tile's objects in their order, each the view test lets
 // through and the picker hasn't got into a record of the objects' list or the trees'; on a tile out of sight the
 // buildings and trees the player remembers there
+#ifdef EE_MOD_NATIVE
+// A copied walk takes its snapshot under the host lock. This is the same
+// independently callable collector as on retail, with no stack decoding.
+// Not installed for live frames: world copying and its extra fills still
+// require their own readiness checks. Never mix host fills and copy counts.
+__attribute__((used)) int collect_walk(ee_ro_units *ro, void *context) {
+    native_visible w;
+    if (g_uc_during || g_uc_during_on || g_cp_smooth || g_uc_fill != 2 || g_uc_drawn != 2 ||
+        !native_visible_begin(context, &w)) return 0;
+    long left = LONG_MAX, top = LONG_MAX, right = LONG_MIN, bottom = LONG_MIN;
+    for (unsigned long r = 0; r < w.rows; ++r) {
+        long y, first, last;
+        native_visible_row(context, r, &y, &first, &last);
+        if (first > last) continue;
+        if (first < left) left = first;
+        if (last > right) right = last;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+    }
+    if (top > bottom) return 1;
+    if (left < INT_MIN + UC_MARGIN || top < INT_MIN + UC_MARGIN ||
+        right >= INT_MAX - UC_MARGIN || bottom >= INT_MAX - UC_MARGIN) return 0;
+    uint64_t cols = (int64_t)right - left + 1 + 2 * UC_MARGIN, rows = (int64_t)bottom - top + 1 + 2 * UC_MARGIN;
+    if (cols > INT_MAX || rows > INT_MAX || cols * rows > INT_MAX) return 0;
+    uc_copy *c = cp_take(w.map, w.player, (int)left, (int)top, (int)right, (int)bottom);
+    if (!c) { cp_release(); return 0; }
+    um_walk_begin();
+    ++g_uc_walk_gen;
+    g_uc_show = -1.0;
+    g_uc_clock = g_uc_now = c->clock;
+    tl_begin(&w.info);
+    for (unsigned long r = 0; r < w.rows; ++r) {
+        long y, x0, x1;
+        native_visible_row(context, r, &y, &x0, &x1);
+        if (y < c->y0 || y >= c->y0 + c->h) continue;
+        if (x0 < c->x0) x0 = c->x0;
+        if (x1 > c->x0 + c->w - 1) x1 = c->x0 + c->w - 1;
+        if (x0 > x1) continue;
+        int cr = (int)y - c->y0;
+        for (uint32_t q = cp_ne_from(c, cr, (uint32_t)(x0 - c->x0)); q < c->ne_row[cr + 1] && c->ne[q] <= x1 - c->x0; ++q) {
+            int x = c->x0 + (int)c->ne[q];
+            uc_ctile *ct = &c->tiles[(size_t)cr * c->w + c->ne[q]];
+            if (!ct->t || (!ct->explored && !c->free_cam)) continue;
+            for (uint32_t k = 0; k < ct->n_obj; ++k) {
+                uc_obj *o = &c->objs[c->seq[ct->obj_at + k]];
+                int tl = o->tree && g_tl.on ? tl_tree(o, ct, &w.info, 0) : -1;
+                if (tl >= 0) continue;
+                uint32_t *n = o->tree ? &w.sn : &w.n;
+                uint8_t *rec = native_slot(o->tree, *n);
+                if (!rec || !uc_drawn(o, ct, w.units, 0) || native_listed(o->u)) continue;
+                o->walked = g_uc_walk_gen;
+                if (o->tree) {
+                    int see = uc_opacity_of(ro, o, draw_small_record_opacity(rec));
+                    uc_fill_tree(o, rec, um_map(see ? 4 : 3), &w.info, 0);
+                    if (tl == -2 && !see) g_tl.anchor[0] = rec, g_tl.want[0] = 0;
+                } else {
+                    if (o->has_cu) *w.complex_n += 1.0f;
+                    int see = uc_opacity_of(ro, o, draw_record_opacity(rec));
+                    uc_fill(ro, c, o, rec, um_map(see ? 1 : 0), &w.info);
+                }
+                ++*n;
+            }
+            if (ct->seen || c->free_cam) continue;
+            for (uint32_t k = 0; k < ct->n_dopp; ++k) {
+                const uc_dopp *p = &c->dopps[ct->dopp_at + k];
+                if (p->skip || (unit_type_get_size(p->ty) > 1 && !native_first_memory(w.memories, p->d))) continue;
+                if (unit_type_get_is_tree(p->ty)) {
+                    if (g_tl.on && unit_type_get_size(p->ty) == 1 && tl_dopp(p, NULL, &w.sn, w.small_room, x, (int)y, &w.info)) continue;
+                    uint8_t *rec = native_slot(1, w.sn);
+                    if (rec) uc_fill_dopp_tree(p, rec, &w.sn, um_map(3), w.small_room, x, (int)y, &w.info, 0);
+                } else {
+                    uint8_t *rec = native_slot(0, w.n);
+                    if (rec) uc_fill_dopp(p, rec, &w.n, um_map(unit_type_get_is_obstacle(p->ty) ? 1 : 0), w.room, x, (int)y, &w.info, 0);
+                }
+            }
+        }
+    }
+    uc_corpses_walk(c, NULL, &w.n, w.room, c->free_cam);
+    um_walk_end();
+    native_visible_end(context, &w);
+    g_uc_clock = g_uc_now = -1.0;
+    if (g_cp_on == 2) cp_check(c);
+    cp_release();
+    return 1;
+}
+#else
 __attribute__((used)) void __cdecl collect_walk(uint8_t *f) {
     units_walk w = units_walk_of(f);
     ee_ro_units *ro = w.ro;
@@ -1814,7 +1942,7 @@ __attribute__((used)) void __cdecl collect_walk(uint8_t *f) {
     if (c && g_cp_smooth == 1 && g_cp_cs_ok) pt_clock(), g_uc_show = g_pt_show_ms;
     g_uc_clock = c ? c->clock : -1.0;   // the corpses' clock (uc_dead_ms)
     g_uc_now = g_uc_show >= 0.0 ? g_uc_show : g_uc_clock;
-    tl_begin();   // (after the rows: whether they were widened)
+    tl_begin((uc_info *)info);   // (after the rows: whether they were widened)
     for (unsigned long r = 0; c && r < nrows; r++) {
         long y, x0, x1;
         w.row(mesh, r, &y, &x0, &x1);
@@ -1907,6 +2035,7 @@ internal void picker_grow(void) {
     log_locked("# collect: the picker's room %u -> %u%s\n", was, room, g_uc_grown > 0 ? "" : " FAILED (no memory)");
 }
 
+#endif
 // a frame during a step (render_3d.c): 1 the units' update is to run, from the steps' newest copy (held till the end).
 // Not with the editor's free camera; godmode and godview do run it (the copy is made for their sight, cp_fits) - left
 // out with the free camera since e5030573, their units stood during each step and jumped at its end (the player
@@ -1957,6 +2086,20 @@ internal void collect_during_end(void) {
 }
 
 // the thunk's C, on the render thread at the walk's start: 1 the walk done (ours), 0 the game's to do
+#ifdef EE_MOD_NATIVE
+// Only live collection can borrow this host frame. In particular the
+// retail picker growth, dry records and write-unlock copies are unrelated
+// installations. Keep all of them off, even when units_smooth was requested.
+internal int g_uc_live_installed;
+internal int collect_at(void *owner, void *frame) {
+    if (!g_uc_own || g_uc_during || g_uc_during_on || g_uc_fill || g_uc_drawn || g_uc_opacity ||
+        g_cp_on || g_cp_smooth || g_tl.on) return 0;
+    ++g_uc_walk_gen;
+    g_uc_dopp = native_collect_live(owner, frame);
+    ++g_uc_walks;
+    return 1;
+}
+#else
 __attribute__((used)) int __cdecl collect_at(uint8_t *f) {
     if (!g_uc_grown) picker_grow();
     if (!g_uc_own) return 0;
@@ -1983,6 +2126,7 @@ __attribute__((naked, used)) void collect_thunk(void) {
             "jmp *_g_uc_end");
 }
 
+#endif
 internal int g_uc_installed, g_uc_during_ok;
 internal void collect_install(void) {
 #ifdef _WIN32   // Linux and macOS have no retail engine DLL to take these from: they stay NULL, the walk not installed
@@ -1995,11 +2139,15 @@ internal void collect_install(void) {
     os_lock_init(&g_kc_cs);
     g_kc_cs_ok = 1;
     g_cp_cs_ok = 1;
+#ifdef EE_MOD_NATIVE
+    g_uc_live_installed = patch_visible_walk(collect_at);
+#else
     g_uc_lock_at = (uintptr_t)engine_display_picker_lock_at();
     g_uc_end = (uintptr_t)engine_display_units_walk_end_at();
     uint8_t want[6] = { 0x8B, 0x0D };   // mov ecx, [picker_lock]
     memcpy(want + 2, &g_uc_lock_at, 4);
     g_uc_installed = g_uc_enter && g_uc_leave && patch_insn6_call((uintptr_t)engine_display_units_walk_at(), want, collect_thunk);
+#endif
     int ghosts = g_uc_installed && patch_fill_ghosts(uc_hook_fill_ghosts), fx_of = 0;
     if (!patch_particle3d_draw(pt_hook_draw) && g_log) fprintf(g_log, "# collect: the flying pieces' draw NOT hooked\n");
     if (!patch_particle2d_draw(pt_hook_draw2d) && g_log) fprintf(g_log, "# collect: the flames' and smoke's draw NOT hooked\n");
@@ -2030,13 +2178,22 @@ internal void collect_install(void) {
         if (g_uc_during_ok) g_uc_during_on = 1, g_rwl_during_handoff = 250;
         g_fx_on = 1;
     } else if (g_set.units_smooth && g_log) fprintf(g_log, "# collect: units_smooth off - the own renderer doesn't draw\n");
+#ifdef EE_MOD_NATIVE
+    if (g_log) fprintf(g_log, "# collect: live walk %s (stock by default), copied walk disabled\n",
+                       g_uc_live_installed ? "hooked" : "not hooked");
+#else
     if (g_log) fprintf(g_log, "# collect: the units' walk %s (the game's until the pipe's picture collect own), the ghosts' fill %s\n",
                        g_uc_installed ? "hooked" : "NOT hooked (exe differs)", ghosts ? "hooked" : "NOT hooked");
+#endif
 }
 
 // the pipe's picture collect own | game: 0 done, -1 not installed
 internal int collect_own(int on) {
+#ifdef EE_MOD_NATIVE
+    if (!g_uc_live_installed) return -1;
+#else
     if (!g_uc_installed) return -1;
+#endif
     g_uc_own = on;
     return 0;
 }
@@ -2114,6 +2271,16 @@ internal int collect_fill_mode(int how) {
 internal void collect_print(void) {
     if (!g_uc_print_ask) return;
     g_uc_print_ask = 0;
+#ifdef EE_MOD_NATIVE
+    unsigned long units, trees;
+    uint32_t digest;
+    if (!native_draw_digest(&units, &trees, &digest)) {
+        log_locked("# collect: invalid host record counts\n");
+        return;
+    }
+    log_locked("# collect: objects %lu, trees %lu, opacity/bars/angles %08x, maps %u %u %u %u %u %u\n",
+               units, trees, digest, um_count(0), um_count(1), um_count(2), um_count(3), um_count(4), um_count(5));
+#else
     uint32_t n = *draw_count_at(), sn = *draw_small_count_at(), h = 2166136261u, hs = 2166136261u;
     const uint8_t *recs = draw_records(), *small = draw_small_records();
     for (uint32_t i = 0; i < n; i++) {
@@ -2154,6 +2321,7 @@ internal void collect_print(void) {
                g_uc_own ? "the mod's" : "the game's", n, h, sn, hs, pick_list_get_count((ee_pick_list *)engine_display_pick_list_at()),
                um_count(0), um_count(1), um_count(2),
                um_count(3), um_count(4), um_count(5), g_uc_dopp);
+#endif
     if (g_uc_opacity == 1)
         log_locked("# collect: opacity held against the game's: %u objects, %u differ (land buildings tested by the camera's front plane %u, faded %u)\n",
                    g_uc_op_n, g_uc_op_diff, g_uc_op_land, g_uc_op_near);
