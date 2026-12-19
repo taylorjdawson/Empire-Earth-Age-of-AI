@@ -647,7 +647,17 @@ internal int cp_spare(void) {   // inside g_cp_cs
 // the queues a frame replaces are retired, for the simulation to release at its next step's end (or the game's own
 // release, when a full update finds them in its place: it holds the read lock).
 enum { FX_EMPTY, FX_BUILDING, FX_READY };
+#ifdef EE_MOD_NATIVE
+internal uint8_t *g_fx_p, *g_fx_r;   // a pair owned by native_create_queues
+typedef uintptr_t fx_key;
+#define fx_visit native_visit_queues
+#define fx_live native_live_queues
+#else
+typedef uint32_t fx_key;
+#define fx_visit effect_queues_each
+#define fx_live effect_queues_at
 internal uint8_t g_fx_p[EFFECT_QUEUES_SIZE], g_fx_r[EFFECT_QUEUES_SIZE];   // the next, the retired
+#endif
 internal int g_fx_made;
 internal volatile int g_fx_on;                 // the pipe: 0 off, 1 on, 2 check
 internal int g_fx_sims;                        // the queues in use are the simulation's (collect_fx_sims)
@@ -658,11 +668,15 @@ internal long *g_fx_lo, *g_fx_hi;              // by region row: the first and l
 internal uint32_t g_fx_rows;
 internal LONG g_fx_builds, g_fx_takes, g_fx_queued, g_fx_chk_n, g_fx_chk_diff, g_fx_dead, g_fx_remakes;
 internal LONGLONG g_fx_qpc;
+#ifdef EE_MOD_NATIVE
+internal void fx_empty(uint8_t *q, int release) { native_empty_queues(q, release); }
+#else
 internal int fx_release_one(void *ctx, int q, uint32_t key, void *e) { (void)ctx, (void)q, (void)key; object_release(e); return 1; }
 internal void fx_empty(uint8_t *q, int release) {
     if (release) effect_queues_each(q, fx_release_one, NULL);
     for (int i = 0; i < 5; i++) effect_queue_clear(q + i * 12);
 }
+#endif
 // WHAT THE QUEUES IN USE HOLD. A finished effect (its Step says so: the manager gives back its two references) leaves
 // its map region only when its last reference goes. The game's update releases the old queues before it makes the new
 // ones, so one that only the queues held is gone by then; here the frame still draws the old ones while the new are
@@ -681,8 +695,8 @@ internal fx_hold_e *fx_hold_at(const void *e) {
     while (g_fx_hold[h].gen == g_fx_hold_gen && g_fx_hold[h].e != e) h = (h + 1) & (g_fx_hold_cap - 1);
     return &g_fx_hold[h];
 }
-internal int fx_count_one(void *ctx, int q, uint32_t key, void *e) { (void)q, (void)key, (void)e; ++*(uint32_t *)ctx; return 1; }
-internal int fx_hold_one(void *ctx, int q, uint32_t key, void *e) {
+internal int fx_count_one(void *ctx, int q, fx_key key, void *e) { (void)q, (void)key, (void)e; ++*(uint32_t *)ctx; return 1; }
+internal int fx_hold_one(void *ctx, int q, fx_key key, void *e) {
     (void)key;
     fx_hold_e *h = fx_hold_at(e);
     if (h->gen != g_fx_hold_gen) h->e = e, h->gen = g_fx_hold_gen, memset(h->n, 0, sizeof h->n);
@@ -692,8 +706,8 @@ internal int fx_hold_one(void *ctx, int q, uint32_t key, void *e) {
 // a table of what the queues hold; 0 out of memory
 internal int fx_hold_make(uint8_t *a, uint8_t *b) {
     uint32_t n = 0;
-    effect_queues_each(a, fx_count_one, &n);
-    if (b) effect_queues_each(b, fx_count_one, &n);
+    fx_visit(a, fx_count_one, &n);
+    if (b) fx_visit(b, fx_count_one, &n);
     if ((n + 8) * 2 > g_fx_hold_cap) {
         uint32_t cap = g_fx_hold_cap ? g_fx_hold_cap : 4096;
         while (cap < (n + 8) * 2) cap *= 2;
@@ -703,8 +717,8 @@ internal int fx_hold_make(uint8_t *a, uint8_t *b) {
         g_fx_hold = q, g_fx_hold_cap = cap, g_fx_hold_gen = 0;
     }
     if (++g_fx_hold_gen == 0) { memset(g_fx_hold, 0, (size_t)g_fx_hold_cap * sizeof *g_fx_hold); g_fx_hold_gen = 1; }
-    effect_queues_each(a, fx_hold_one, (void *)1);
-    if (b) effect_queues_each(b, fx_hold_one, (void *)2);
+    fx_visit(a, fx_hold_one, (void *)1);
+    if (b) fx_visit(b, fx_hold_one, (void *)2);
     return 1;
 }
 // whether something besides the queues in use holds the effect (the game's own queues would be gone by now)
@@ -786,10 +800,16 @@ internal void fx_build(ee_map *map) {
                     if (!g_fx_remake_hooked) continue;
                 }
                 if (held) os_lock_enter(&g_fx_remake_cs);
+#ifdef EE_MOD_NATIVE
+                r = native_queue_effect(e[i], g_fx_p);
+                if (held) os_lock_leave(&g_fx_remake_cs);
+                if (r) g_fx_queued++;
+#else
                 effect_prepare(e[i]);
                 r = effect_queue(e[i], g_fx_p);
                 if (held) os_lock_leave(&g_fx_remake_cs);
                 if (!r) { effect_reference(e[i]); g_fx_queued++; }
+#endif
             }
         }
     }
@@ -798,8 +818,12 @@ internal void fx_build(ee_map *map) {
 internal void collect_fx_step(ee_map *map) {
     if (!g_fx_on) return;
     if (!g_fx_made) {
+#ifdef EE_MOD_NATIVE
+        if (!native_create_queues(&g_fx_p, &g_fx_r)) return;
+#else
         memset(g_fx_p, 0, sizeof g_fx_p), memset(g_fx_r, 0, sizeof g_fx_r);
         for (int i = 0; i < 5; i++) effect_queue_new(g_fx_p + i * 12), effect_queue_new(g_fx_r + i * 12);
+#endif
         g_fx_made = 1;
     }
     LONGLONG t0 = qpc_ticks();
@@ -813,7 +837,7 @@ internal void collect_fx_step(ee_map *map) {
     os_lock_leave(&g_cp_cs);
     if (had) fx_empty(g_fx_p, g_fx_map == map);
     g_fx_map = map;
-    if (fx_hold_make(effect_queues_at(), g_fx_retired ? g_fx_r : NULL)) fx_build(map);   // (no take now: not ready)
+    if (fx_hold_make(fx_live(), g_fx_retired ? g_fx_r : NULL)) fx_build(map);   // (no take now: not ready)
     memcpy(g_fx_cam, camera_transformation_at(game_camera()), sizeof g_fx_cam);
     g_fx_builds++;
     g_fx_qpc += qpc_ticks() - t0;
@@ -825,14 +849,18 @@ internal void collect_fx_step(ee_map *map) {
 // frame's draws come after)
 internal void collect_fx_take(void) {
     if (!g_fx_on || !g_fx_made) return;
-    uint8_t *g = effect_queues_at();
     os_lock_enter(&g_cp_cs);
     if (g_fx_state == FX_READY && !g_fx_retired && g_fx_map == game_map()) {
+#ifdef EE_MOD_NATIVE
+        native_rotate_queues(g_fx_p, g_fx_r);
+#else
+        uint8_t *g = fx_live();
         uint8_t t[EFFECT_QUEUES_SIZE];
         memcpy(t, g_fx_r, sizeof t);
         memcpy(g_fx_r, g, sizeof t);
         memcpy(g, g_fx_p, sizeof t);
         memcpy(g_fx_p, t, sizeof t);
+#endif
         g_fx_retired = 1;
         g_fx_state = FX_EMPTY;
         g_fx_takes++;
@@ -855,6 +883,23 @@ internal void __cdecl fx_hook_scene_release(void) {
 #ifdef EE_MOD_NATIVE
     tl_discard();
 #endif
+#ifdef EE_MOD_NATIVE
+    // EEReleaseScene already holds the world read lock. Detach before
+    // releasing effects, whose last reference may call back into the game.
+    os_lock_enter(&g_cp_cs);
+    uint8_t *pending = g_fx_p;
+    ee_map *map = g_fx_map;
+    g_fx_p = g_fx_r = NULL;
+    g_fx_state = FX_EMPTY;
+    g_fx_made = g_fx_retired = g_fx_sims = 0;
+    g_fx_map = NULL;
+    g_cp_view[4] = 0;
+    g_cp_view_map = NULL;
+    g_cp_stale = 1;
+    g_cp_new = g_cp_read = -1;
+    os_lock_leave(&g_cp_cs);
+    if (pending) native_destroy_queues(pending, map && map == game_map());
+#else
     if (g_fx_made && g_rwl_world) {
         g_rwl_read(g_rwl_world);
         os_lock_enter(&g_cp_cs);
@@ -866,9 +911,10 @@ internal void __cdecl fx_hook_scene_release(void) {
         g_rwl_runlock(g_rwl_world);
     }
     scene_release();
+#endif
 }
 typedef struct { uint32_t n, hash; } fx_sum;
-internal int fx_sum_one(void *ctx, int q, uint32_t key, void *e) {
+internal int fx_sum_one(void *ctx, int q, fx_key key, void *e) {
     fx_sum *s = ctx;
     s->n++;
     s->hash = (s->hash ^ (uint32_t)q ^ key * 31 ^ (uint32_t)(uintptr_t)e) * 16777619u;
@@ -880,13 +926,15 @@ internal void collect_fx_check(void) {
         memcmp(g_fx_cam, camera_transformation_at(game_camera()), sizeof g_fx_cam))
         return;
     fx_sum a = { 0, 2166136261u }, b = { 0, 2166136261u };
-    effect_queues_each(effect_queues_at(), fx_sum_one, &a);
-    effect_queues_each(g_fx_p, fx_sum_one, &b);
+    fx_visit(fx_live(), fx_sum_one, &a);
+    fx_visit(g_fx_p, fx_sum_one, &b);
     g_fx_chk_n++;
     if ((a.n != b.n || a.hash != b.hash) && g_fx_chk_diff++ < 8)
         log_locked("# collect: the effects' queues differ from the game's: %u effects, the simulation's %u\n", a.n, b.n);
 }
 
+#undef fx_visit
+#undef fx_live
 internal int cp_fits(const uc_copy *c, ee_map *map, ee_player *pl, int x0, int y0, int x1, int y1) {
     return c->ok && c->map == map && c->pl == pl && c->free_cam == god_see_all() &&
            c->hidden_mode == show_hidden_mode() && x0 >= c->x0 && y0 >= c->y0 && x1 < c->x0 + c->w && y1 < c->y0 + c->h;

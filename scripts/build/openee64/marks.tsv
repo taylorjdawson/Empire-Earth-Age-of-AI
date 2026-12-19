@@ -152,3 +152,4 @@ patch_mesh_color_table	EEInstallTerrainPalette	void EEInstallTerrainPalette(GETe
 patch_visible_walk	EERenderObject::WalkVisibleTiles	void EERenderObject::WalkVisibleTiles(EEVisibleWalk& ioWalk)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
 patch_render_pools	EERenderObject::PrepareRecordPools	void EERenderObject::PrepareRecordPools(bool inUnitsFull, bool inShadowsFull)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
 patch_ghost_record	EERenderObject::FillGhostRecord	void EERenderObject::FillGhostRecord(EEGhostUnit* inGhost, EERenderUnitRecord& outRecord)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_scene_effects	EEReleaseSceneEffects	void EEReleaseSceneEffects()	src/Empire Earth/Graphics Thread/EERenderObject.cpp

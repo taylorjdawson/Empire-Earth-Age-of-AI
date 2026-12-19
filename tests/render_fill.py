@@ -24,7 +24,7 @@ includes = [xbuild.COMPAT, ENGINE / 'include',
 platform = xbuild.posix_module(target, target.out / 'game', ROOT / 'openee64', includes, ['-O1'])
 override_texts.use_itanium()
 texts = {}
-for name in ('ageofai.c', 'api/render_fill.cpp'):
+for name in ('ageofai.c', 'api/render_fill.cpp', 'api/render_effect_queues.cpp'):
     source = ROOT / 'openee64' / name
     texts[name] = subprocess.check_output([*platform.head(source, 'exe', ()), '-g0', '-S', '-emit-llvm',
                                            '-Xclang', '-disable-llvm-passes', '-o', '-', source], cwd=ENGINE, text=True)
@@ -33,7 +33,7 @@ assert not conflicts, conflicts
 unknown = {n for n in external if n.startswith('_Z') and not override_texts.is_runtime(n)}
 assert not unknown, unknown
 
-for name in ('patch_render_pools', 'patch_ghost_record', 'native_hover_record', 'native_bar_id', 'native_fighting',
+for name in ('patch_scene_effects', 'native_destroy_queues', 'patch_render_pools', 'patch_ghost_record', 'native_hover_record', 'native_bar_id', 'native_fighting',
              'native_gate_side', 'native_marker_place', 'game_free_camera_at', 'fill_consts_now', 'map_tile_lit',
              'ground_point', 'arc_cos', 'world_unit', 'group_contains', 'pick_list_entry', 'pick_entry_get_unit'):
     assert name in calls and name not in external, name
@@ -52,9 +52,20 @@ with tempfile.TemporaryDirectory() as temp:
     (out / 'policies.inc').write_text('\n'.join(line for line in body.splitlines()
                                                 if '__asm__' not in line and not line.startswith('#include')))
     (out / 'mode.inc').write_text(c[c.index('internal int uc_ghost_own('):].split('\n}', 1)[0] + '\n}')
-    exe = out / 'render_fill'
-    subprocess.run(['clang++', '-std=c++17', '-ffp-contract=off', '-fsanitize=address,undefined',
-                    '-fno-sanitize-recover=all', '-I', ROOT / 'openee64', '-I', ENGINE / 'include', '-I', out,
-                    ROOT / 'tests/render_fill.cpp', '-o', exe], check=True)
-    subprocess.run([exe], check=True)
-print('render fill: stock placement, host growth, mode guards, hover, selection, terrain and copied inputs passed')
+    queue = (ROOT / 'openee64/api/render_effect_queues.cpp').read_text()
+    hooks = queue[queue.index('// over: EEReleaseSceneEffects'):]
+    (out / 'queues.inc').write_text('\n'.join(line for line in hooks.splitlines() if '__asm__' not in line))
+    effect = (ENGINE / 'include/ee/EEEffect.h').read_text()
+    (out / 'queue_type.inc').write_text(next(line for line in effect.splitlines() if line.endswith(' EEEffectQueue;')))
+    unload = render.split('void EEReleaseSceneEffects()\n{', 1)[1].split('\n}', 1)[0]
+    (out / 'unload.inc').write_text(unload)
+    copy = (ROOT / 'dll/engine/collect_copy.c').read_text()
+    for file, token in [('take', 'internal void collect_fx_take('), ('cleanup', 'internal void __cdecl fx_hook_scene_release(')]:
+        (out / (file + '.inc')).write_text(copy[copy.index(token):].split('\n}', 1)[0] + '\n}')
+    for test in ('render_fill', 'render_queues'):
+        exe = out / test
+        subprocess.run(['clang++', '-std=c++17', '-ffp-contract=off', '-fsanitize=address,undefined',
+                        '-fno-sanitize-recover=all', '-I', ROOT / 'openee64', '-I', ENGINE / 'include', '-I', out,
+                        ROOT / 'tests' / (test + '.cpp'), '-o', exe], check=True)
+        subprocess.run([exe], check=True)
+print('render fill: stock placement, host growth, mode guards, hover, selection, terrain and copied inputs and locked queue teardown passed')

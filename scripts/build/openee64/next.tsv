@@ -60,3 +60,4 @@ mesh_color_table	EEInstallTerrainPalette(GETerrainMesh*, std::vector<GEColor, st
 visible_walk	EERenderObject::WalkVisibleTiles(EEVisibleWalk&)
 render_pools	EERenderObject::PrepareRecordPools(bool, bool)
 ghost_record	EERenderObject::FillGhostRecord(EEGhostUnit*, EERenderUnitRecord&)
+scene_effects	EEReleaseSceneEffects()

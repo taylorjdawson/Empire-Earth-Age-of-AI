@@ -2182,7 +2182,9 @@ internal void collect_install(void) {
     g_uc_installed = g_uc_enter && g_uc_leave && patch_insn6_call((uintptr_t)engine_display_units_walk_at(), want, collect_thunk);
     int ghosts = g_uc_installed && patch_fill_ghosts(uc_hook_fill_ghosts);
 #endif
+#ifndef EE_MOD_NATIVE
     int fx_of = 0;
+#endif
     if (!patch_particle3d_draw(pt_hook_draw) && g_log) fprintf(g_log, "# collect: the flying pieces' draw NOT hooked\n");
     if (!patch_particle2d_draw(pt_hook_draw2d) && g_log) fprintf(g_log, "# collect: the flames' and smoke's draw NOT hooked\n");
     if (!patch_farm_fx_draw(fsw_hook_draw) && g_log) fprintf(g_log, "# collect: the farms' stalks' draw NOT hooked\n");
@@ -2192,8 +2194,10 @@ internal void collect_install(void) {
     if ((!g_mt_apply || !patch_prepare_transforms(mt_hook_prepare, &g_mt_orig)) && g_log)
         fprintf(g_log, "# collect: the models' frame transformations NOT blended (PrepareTransforms not hooked)\n");
     if (!fx_remake_install() && g_log) fprintf(g_log, "# collect: the rain's, snow's and Prophets' effects' draws NOT hooked (left out of the frames during a step)\n");
+#ifdef EE_MOD_NATIVE
+    if (!patch_scene_effects(fx_hook_scene_release) && g_log) fprintf(g_log, "# collect: scene cleanup unavailable\n");
+#else
     if (g_uc_installed) patch_scene_release(fx_hook_scene_release, &fx_of);
-#ifndef EE_MOD_NATIVE
     if (g_uc_installed) collect_maps_install();
 #endif
     if (g_uc_installed && !(patch_effects_step(us_hook_effects_step) && patch_air_crash_effect(us_hook_crash_effect) &&
