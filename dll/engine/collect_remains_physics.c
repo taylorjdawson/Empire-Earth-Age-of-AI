@@ -675,19 +675,30 @@ internal void us_kick(uc_corpse *k, int32_t serial) {
 internal int us_hull_beam(ee_model *m, int frame, int x_long, const float *lo, const float *hi, float *hull) {
     static int up[US_HULL_VERTS], seen[US_HULL_VERTS];   // (the walk's thread alone sets wrecks up)
     static float P3[US_HULL_VERTS][3], bx[US_HULL_VERTS][6];
+#ifdef EE_MOD_NATIVE
+    const WORD *I = NULL;
+    ee_vertices *points = native_hull_vertices(m, frame, &I);
+    if (!points) return 0;
+#else
     ee_vertices **fr = m ? model_get_vertices(m) : NULL;
     if (!fr || frame < 0 || !fr[frame] || vertices_get_type(fr[0])) return 0;
     const float *V = (const float *)vertices_get_data(fr[frame]);
     const WORD *I = polygons_get_indices(model_get_polygons(m)[0]);
+#endif
     ee_material **mats = model_get_materials(m);
     int n = 0, a = x_long ? 1 : 0, l = x_long ? 0 : 1, nm = (int)model_get_material_count(m);
     float weld = US_HULL_WELD * (hi[l] - lo[l]), zlow = lo[2] + (hi[2] - lo[2]) / 3.0f;
     for (int i = 0; i < nm; i++) {   // the vertices, material by material
         uint32_t vf = material_get_vertex_first(mats[i]), nv = material_get_vertex_count(mats[i]);
-        if (n + (int)nv > US_HULL_VERTS) return 0;
+        if (nv > (uint32_t)(US_HULL_VERTS - n)) return 0;
         for (uint32_t j = 0; j < nv; j++, n++) {
+#ifdef EE_MOD_NATIVE
+            if (!native_read_vertex(points, vf + j, P3[n])) return 0;
+            up[n] = n;
+#else
             const float *p = V + (vf + j) * 8;
             P3[n][0] = p[0], P3[n][1] = p[1], P3[n][2] = p[2], up[n] = n;
+#endif
         }
     }
     for (int i = 0; i < n; i++)   // welded by place

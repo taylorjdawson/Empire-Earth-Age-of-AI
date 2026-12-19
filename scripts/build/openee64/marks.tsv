@@ -211,3 +211,5 @@ native_sp_buttons	EEUIESPERandomMap::ProcessEvent	long EEUIESPERandomMap::Proces
 patch_render_pools	EERenderObject::PrepareRecordPools	void EERenderObject::PrepareRecordPools(bool inUnitsFull, bool inShadowsFull)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
 patch_ghost_record	EERenderObject::FillGhostRecord	void EERenderObject::FillGhostRecord(EEGhostUnit* inGhost, EERenderUnitRecord& outRecord)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
 patch_scene_effects	EEReleaseSceneEffects	void EEReleaseSceneEffects()	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_farm_pass2	EEE3DFarm::DrawPass2	long EEE3DFarm::DrawPass2()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
+patch_farm_step	EEE3DFarm::Step	long EEE3DFarm::Step()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
