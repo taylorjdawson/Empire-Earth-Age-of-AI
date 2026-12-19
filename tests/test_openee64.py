@@ -107,6 +107,17 @@ class Selection(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'unsupported'):
             bindings.load('macos-typo', None)
 
+    def test_windows_nullary_overload(self):
+        names = {'?unit': 'public: virtual long __cdecl A::ResearchNode(class Unit *)',
+                 '?plain': 'public: virtual long __cdecl A::ResearchNode(void)',
+                 '?const': 'public: virtual long __cdecl A::ResearchNode(void) const'}
+        def windows():
+            return bindings.Bindings('', [{'name': n} for n in names], names.get)
+        self.assertEqual(windows().select('A::ResearchNode()'), '?plain')
+        names['?another'] = 'long A::ResearchNode()'
+        with self.assertRaisesRegex(SystemExit, 'found 2'):
+            windows().select('A::ResearchNode()')
+
     def test_windows_uses_own_build(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {
                 'undname': SimpleNamespace(undname=lambda name: 'public: void __cdecl A::Order(long)')}):

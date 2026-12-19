@@ -40,6 +40,11 @@ class Bindings:
         if self.target:
             candidates = [(full, name) for full, name in candidates
                           if portable_signature(full) == portable_signature(signature)]
+        elif len(candidates) > 1 and signature == qualified + '()':
+            # MSVC prints a nullary virtual such as ResearchNode as (void).
+            # Keep the unit-taking overload and const variants out of this slot.
+            empty = re.compile(re.escape(qualified) + r'\(\s*(?:void)?\s*\)\s*$')
+            candidates = [(full, name) for full, name in candidates if empty.search(full)]
         if len(candidates) != 1:
             raise SystemExit(f'{self.target or "Windows"}: expected one marked {signature}, found {len(candidates)}')
         return candidates[0][1]
