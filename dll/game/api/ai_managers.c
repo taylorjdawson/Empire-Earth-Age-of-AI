@@ -101,6 +101,11 @@ internal inline int patch_farms(farms_hook h, farms_hook unbuilt, int *of) {   /
 }
 // a citizen sent to work at a site (the calls of the assignment: calls_gather), the citizens trained (trace.c)
 
+#ifdef EE_MOD_NATIVE
+// Called even for a dead list head. first means no unit has been counted in this update.
+typedef int (*intel_file_filter)(ee_player *, ee_intel_file *, ee_unit *, int alive, int first);
+int patch_intel_file_hp(intel_file_filter filter);
+#else
 // THE INTELLIGENCE FILES (intel.c honest_intel): the update's jle over a unit with no hit points (0F 8E rel32) -> call
 // thunk; nop. *skip gets the jle's target (the walk's next unit): the thunk returns to go on with the unit, or jumps
 // there to leave it out. The flags are the hit points' cmp's when the thunk is called; the file in esi, the unit in edi.
@@ -111,3 +116,4 @@ internal inline int patch_intel_file_hp(thunk_fn thunk, uintptr_t *skip) {
     *skip = at + 6 + 0x163;   // before the patch: the thunk may run as soon as it is in
     return patch_insn6_call(at, want, (void *)thunk);
 }
+#endif

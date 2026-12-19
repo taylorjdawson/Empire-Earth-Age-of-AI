@@ -865,3 +865,27 @@ extern "C" int unit_mgr_citizens_wanted(ee_unit_mgr *o)
 {
     return layer::as<int>(sNext_citizens_wanted(layer::obj<EECPUnitManager>(o)));
 }
+
+// over: EECPIntelligencePlayerFile::CountUnit
+// Keep the engine's predicate and any lower filter. The host's first-admission
+// flag belongs to this Update invocation, including during nested observers.
+extern "C" { typedef int (*intel_file_filter)(ee_player*, ee_intel_file*, ee_unit*, int, int); }
+static intel_file_filter sIntelFilter;
+extern "C" int patch_intel_file_hp(intel_file_filter filter)
+{
+    if (!filter || (sIntelFilter && sIntelFilter != filter))
+        return 0;
+    sIntelFilter = filter;
+    return 1;
+}
+extern "C" bool (*sNext_intel_file_hp)(EECPIntelligencePlayerFile*, EEComputerPlayer*, EEUnit*, bool) __asm__(EE_MOD_DECORATED("?CountUnit@EECPIntelligencePlayerFile@@QEAA_NPEAVEEComputerPlayer@@PEAVEEUnit@@_N@Z$next", AGE_NEXT_intel_file_hp));
+bool EECPIntelligencePlayerFile::CountUnit(EEComputerPlayer* inPlayer, EEUnit* inUnit, bool inFirst)
+{
+    const bool alive = sNext_intel_file_hp(this, inPlayer, inUnit, inFirst);
+    if (!sIntelFilter || !inPlayer || mOwner != inPlayer)
+        return alive;
+    // Call even on a rejected head. Its coordinates may already be in mBounds.
+    const int known = sIntelFilter(layer::as<ee_player *>(static_cast<EEPlayer*>(inPlayer)),
+        layer::as<ee_intel_file *>(this), layer::as<ee_unit *>(inUnit), alive, inFirst);
+    return alive && known;
+}
