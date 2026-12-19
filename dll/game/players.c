@@ -8,13 +8,22 @@ internal void ctl_note_player(ee_player *pl) {
 // table was cleared only at the next game's start and on entering the editor, and the pipe's commands run in the menus
 // too: the player's AoC game 2026-12-08, back in the menus after 72 minutes, died on another session's `status` reading
 // a freed player from it (test/control.c cmd_status; no crash box)
-internal void *__thiscall hook_cp_delete(ee_player *pl, uint32_t flags) {
+internal void forget_player(ee_player *pl) {
     for (int i = 0; i < 16; i++) if (g_players[i] == pl) g_players[i] = NULL;
+}
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+internal void players_install(void) {
+    native_player_leaving(forget_player);
+}
+#else
+internal void *__thiscall hook_cp_delete(ee_player *pl, uint32_t flags) {
+    forget_player(pl);
     return ee_computer_player_destroy(pl, flags);
 }
 internal void players_install(void) {
     if (!patch_cp_delete(hook_cp_delete) && g_log) fprintf(g_log, "# players: the computer player's deletion not hooked - the mod's table keeps freed players\n");
 }
+#endif
 // the player whose civilization manager's unit manager um is (the AI's managers know theirs only by it); NULL none
 internal void *player_of_unit_mgr(void *um) {
     for (int i = 0; i < 16; i++) {

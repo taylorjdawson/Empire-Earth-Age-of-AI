@@ -96,25 +96,63 @@
 #include "ee/EEModOverride.h"
 #include "api/layer.h"
 
+#if defined(__APPLE__)
+// Never call the retail deleting destructor on the native object. The engine
+// sends a borrowed base pointer before it releases any of the player's managers.
+static void (*sForgetPlayer)(ee_player *);
+extern "C" void native_player_leaving(void (*forget)(ee_player *))
+{
+    sForgetPlayer = forget;
+}
+extern "C" void (*sNext_player_leaving)(EEPlayer*) __asm__(EE_MOD_DECORATED("", AGE_NEXT_player_leaving));
+
+// over: EEComputerPlayerLeaving
+void EEComputerPlayerLeaving(EEPlayer* inPlayer)
+{
+    if (sForgetPlayer)
+        sForgetPlayer(layer::as<ee_player *>(inPlayer));
+    sNext_player_leaving(inPlayer);
+}
+
+static void *(*sPlayerColor)(uint32_t);
+extern "C" int patch_player_color(void *(*choose)(uint32_t))
+{
+    sPlayerColor = choose;
+    return choose != nullptr;
+}
+extern "C" void (*sNext_slot_color)(unsigned long, GEColor&) __asm__(EE_MOD_DECORATED("", AGE_NEXT_slot_color));
+
+// over: EEComputerSlotColor
+void EEComputerSlotColor(unsigned long inIndex, GEColor& outColor)
+{
+    sNext_slot_color(inIndex, outColor);
+    if (!sPlayerColor || inIndex >= 17)
+        return;
+    // The C callback may return either the game's colour or a personality's
+    // three floats. Do not retain the pointer or treat a float array as a GEColor.
+    const void* source = sPlayerColor(static_cast<uint32_t>(inIndex));
+    if (source) {
+        float rgb[3];
+        static_assert(sizeof(GEColor) == sizeof(rgb));
+        std::memcpy(rgb, source, sizeof(rgb));
+        outColor = GEColor(rgb[0], rgb[1], rgb[2]);
+    }
+}
+#endif
+
 // over: EEGameState::Create
 // EEGameState::Create: his patch_game_start (hook_game_start, dll/eeaimod.c:383)
 extern "C" { typedef char (*game_start_hook)(ee_game_state *, ee_setup *, void *); }
 static game_start_hook sHook_game_start;
 extern "C" int patch_game_start(game_start_hook h) { sHook_game_start = h; return 1; }
 extern "C" bool (*sNext_game_start)(EEGameState*, EEGameOptions&, UWideString&) __asm__(EE_MOD_DECORATED("?Create@EEGameState@@QEAA_NAEAVEEGameOptions@@AEAVUWideString@@@Z$next", "_ZN11EEGameState6CreateER13EEGameOptionsR11UWideString$next"));
-// how deep the calling thread is inside the function underneath Create: for an override of a function Create calls
-// that must act only there (his patch_player_color, once EEGetPlayerColor is marked)
-thread_local int gLayerGameStateCreateDepth;
 // his game_rand's generator (below): seeded again at the first draw of each game
 static bool sGameRandSeeded;
 static uint32_t sGameRand;
 static bool CreateUnderneath(EEGameState* inState, EEGameOptions& inOptions, UWideString& outErrorMessage)
 {
     sGameRandSeeded = false;
-    gLayerGameStateCreateDepth++;
-    bool theResult = sNext_game_start(inState, inOptions, outErrorMessage);
-    gLayerGameStateCreateDepth--;
-    return theResult;
+    return sNext_game_start(inState, inOptions, outErrorMessage);
 }
 bool EEGameState::Create(EEGameOptions& inOptions, UWideString& outErrorMessage)
 {
