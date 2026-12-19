@@ -116,6 +116,7 @@ def activity(mods, window):
     loaded = playing = False
     for line in rows:
         require(not line.startswith(('# session ', 'time_ms,', '# vanilla_compatible:', '# log: ')))
+        require(not line.startswith("# collide: the spaceships' hook FAILED"))
         if line.startswith('# eeaimod loaded:'):
             require(not loaded and line == '# eeaimod loaded: hook targets=ok assign=ok update=ok')
             loaded = True
@@ -130,6 +131,7 @@ def activity(mods, window):
         elif re.match(r'^\d+,', line):
             fields = line.split(',')
             require(len(fields) == len(HEADER.split(',')))
+            require(fields[5:7] == ['0', '0'])
             if fields[2] != 'tick':
                 continue
             require(all(re.fullmatch(r'-?\d+', x) for x in fields[:2] + fields[3:39] + fields[40:46] + fields[-1:]))

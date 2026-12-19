@@ -82,6 +82,8 @@ RETAIL_DRAW = {'ui_control_vtable_copy', 'ui_vt_draw_polygons', 'ui_vt_draw_text
 # Verify the native setup paths before link. A lost call can otherwise
 # reduce the placeholder count by silently disabling a feature.
 REQUIRED_CALLS = {
+    'patch_spaceship': {'collide_install', 'shiproute_install'},
+    'layer_spaceship_collide': {'patch_spaceship'},
     'patch_air_crash_effect': {'collect_install'},
     'patch_air_crash_splash': {'collect_install'},
     'patch_heli_crash_effect': {'collect_install'},

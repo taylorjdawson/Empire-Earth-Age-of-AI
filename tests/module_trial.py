@@ -93,7 +93,8 @@ with tempfile.TemporaryDirectory(prefix=private) as tmp:
     run('harness_progress', frames=[dict(telemetry(50), local=2)])
     run('harness_progress', frames=[telemetry(230)])
     run('harness_progress', frames=samples[::-1])
-    for broken in [log * 2, log[:-4], log.replace('P2', 'P3'), log.replace('10250,3,tick', '10250,3,post_assign'),
+    for broken in [log + "# collide: the spaceships' hook FAILED\n", log.replace('tick,0,0,0,0,', 'tick,0,0,1,0,'),
+                   log * 2, log[:-4], log.replace('P2', 'P3'), log.replace('10250,3,tick', '10250,3,post_assign'),
                    log.replace('10250,2,tick', '10250,1,tick'), log.replace('10250,2', '50000,2'),
                    log.replace('2026-', '2025-'), log.replace('update=ok', 'update=FAILED')]:
         run('ai_activity', activity=broken)

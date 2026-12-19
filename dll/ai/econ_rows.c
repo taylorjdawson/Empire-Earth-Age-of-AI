@@ -5,7 +5,13 @@ internal void log_state(void *rm, const char *phase, uint32_t now) {
     os_lock_enter(&g_lock);
     fprintf(g_log, "%u,%d,%s,%d,%d", now, player_get_index(pl), phase,
             player_get_difficulty(pl), player_get_cheat(pl));
+#ifdef EE_MOD_NATIVE
+    // EEPlayer resets only resource slots 2..6. Preserve the CSV layout without reading unused slots.
+    fputs(",0,0", g_log);
+    for (int i = 2; i < 7; i++) fprintf(g_log, ",%d", player_get_stock(pl, i));
+#else
     for (int i = 0; i < 7; i++) fprintf(g_log, ",%d", player_get_stock(pl, i));
+#endif
     for (int i = 0; i < 7; i++) fprintf(g_log, ",%d", resource_mgr_get_demand(rm, i));
     for (int i = 0; i < 7; i++) fprintf(g_log, ",%u", resource_mgr_get_target(rm, i));
     for (int i = 0; i < 7; i++) fprintf(g_log, ",%u", deque_count(resource_mgr_list_at(rm, i)));
