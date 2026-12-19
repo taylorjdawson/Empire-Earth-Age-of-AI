@@ -29,8 +29,8 @@ static const char *word(const char *key) { return title ? title : key; }
 #define mg_host_send() (++sent)
 #define mapgen_make(setup, players, human, seed, map, start) 23
 #define patch_lobby_check(hook) ((hook) == hook_lobby_check)
-#define mod_msg_on(kind, fn) ((void)0)
-#define mod_msg_install() 0
+#define MG_OPTS 2
+static struct { int got; uint8_t v[MG_OPTS]; int keep; uint32_t seed; } g_mg_host;
 #define mapgen_button_install() ((void)0)
 #include "hooks.inc"
 
@@ -48,4 +48,9 @@ int should_send(void *name)
     sent = 0;
     hook_lobby_check();
     return sent;
+}
+
+int options_received(void)
+{
+    return g_mg_host.got && g_mg_host.v[0] == 8 && g_mg_host.v[1] == 9 && g_mg_host.keep && g_mg_host.seed == 17;
 }

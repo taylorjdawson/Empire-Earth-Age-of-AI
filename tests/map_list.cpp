@@ -8,6 +8,38 @@
 #include "api/layer.h"
 extern "C" void configure(int, int, const char*);
 extern "C" int should_send(void*);
+extern "C" int options_received();
+extern "C" {
+#include "declarations.inc"
+}
+
+// The host registry is available during module startup only. No log stream is open.
+namespace layer {
+static int host, mod, registrations;
+static int *gModHost = &host, *gMod = &mod;
+static bool gModMessageRegistered;
+static mod_msg_fn gModMessageOn[16];
+static void RegisterModMessage(int* h, int& m)
+{
+    assert(h == &host && &m == &mod);
+    ++registrations;
+    gModMessageRegistered = true;
+}
+}
+#include "messages.inc"
+
+static void check_options()
+{
+    assert(layer::registrations == 1);
+    auto receive = layer::gModMessageOn[MOD_MSG_MAP_OPTIONS];
+    assert(receive);
+    uint8_t payload[] = {1, 2, 8, 9, 1, 17, 0, 0, 0};
+    receive(1, payload, sizeof payload);
+    receive(0xfe, payload, sizeof payload - 1);
+    assert(!options_received());
+    receive(0xfe, payload, sizeof payload);
+    assert(options_received());
+}
 
 struct FSFileSpec { int result = 0; std::vector<std::string> names; };
 struct UWideString {
@@ -79,10 +111,11 @@ int main(int argc, char**)
     if (argc == 2) {
         configure(1, 0, nullptr); // normal native startup, before the stock list exists
         assert(types.empty());
+        check_options();
         initialize(3);
         assert(types.back().mName == "Age of AI" && types.back().mDisplayName == "Age of AI");
         choose("Age of AI", true);
-        puts("PASS native cold start and fallback title");
+        puts("PASS native cold start, fallback title and map options without logging");
         return 0;
     }
     initialize(2);
@@ -90,10 +123,12 @@ int main(int argc, char**)
     initialize(2);
     configure(1, 1, nullptr);
     initialize(2);
+    assert(!layer::registrations && !layer::gModMessageOn[MOD_MSG_MAP_OPTIONS]);
     assert(!patch_random_map_types_load(nullptr));
     configure(1, 0, nullptr); // a late installation sees the populated list
     assert(types.size() == 3 && types.back().mDisplayName == "Age of AI");
     configure(1, 0, "A localized title");
+    check_options();
     assert(types.size() == 3 && !patch_random_map_types_load([](void*) { return 1; }));
     for (int i = 0; i < 2; ++i) {
         initialize(3);

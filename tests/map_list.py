@@ -32,6 +32,7 @@ def fixture(work):
     (work / 'hooks.inc').write_text(
         maps[maps.index('#define MG_NAME'):maps.index('// the seed of the options')]
         + maps[maps.index('internal const char *mapgen_name_text('):maps.index('// THE BIOMES')]
+        + body(maps, 'internal void mg_host_seen(')
         + body(maps, 'internal uint8_t __cdecl hook_lobby_check(')
         + body(maps, 'internal int __cdecl hook_random_map_create(')
         + body(maps, 'internal void mapgen_install('))
@@ -39,7 +40,8 @@ def fixture(work):
     prefixes = ('typedef int (__cdecl *random_map_types_load_fn)', 'typedef int (__cdecl *random_map_create_fn)',
                 'int patch_random_map_types_load(', 'int random_map_types_load(', 'int patch_random_map_create(',
                 'int random_map_create(', 'unsigned map_types_count(', 'ee_map_type *map_types_at(',
-                'const char *map_type_name_text(', 'void map_types_add(', 'const char *wstring_text(')
+                'const char *map_type_name_text(', 'void map_types_add(', 'const char *wstring_text(',
+                'enum { MOD_MSG_TEST,', 'typedef void (*mod_msg_fn)', 'int mod_msg_install(', 'void mod_msg_on(')
     declarations = [line for line in bindings if line.startswith(prefixes)]
     assert len(declarations) == len(prefixes)
     (work / 'declarations.inc').write_text('\n'.join(declarations) + '\n')
@@ -47,6 +49,9 @@ def fixture(work):
     assert 'random_map_types_load(' not in (API / 'gen/random_map.cpp').read_text()
     assert 'AGE_NEXT_random_map_types_load "_ZN11EERandomMap10InitializeERK10FSFileSpec$next"' in (
         API / 'gen/next.h').read_text()
+    messages = (API / 'messages.cpp').read_text()
+    (work / 'messages.inc').write_text(
+        body(messages, 'extern "C" void mod_msg_on(') + body(messages, 'extern "C" int mod_msg_install('))
     native = (API / 'random_map.cpp').read_text()
     (work / 'native.inc').write_text(
         body((API / 'game.cpp').read_text(), 'extern "C" const char *wstring_text(')
@@ -80,6 +85,7 @@ def check_target():
     overrides, labels, conflicts, calls, external = openee64_check.inspect_ir(texts, plat)
     name = '_ZN11EERandomMap10InitializeERK10FSFileSpec'
     assert name in overrides and overrides == labels and not conflicts
+    assert 'install' in calls['mod_msg_install'] and 'mapgen_install' in calls['mod_msg_on']
     assert 'mapgen_install' in calls['patch_random_map_types_load']
     assert 'hook_random_map_types_load' in calls['random_map_types_load']
     assert 'hook_random_map_types_load' in calls['mapgen_types_add']
