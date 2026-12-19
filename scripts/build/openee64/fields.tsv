@@ -469,3 +469,7 @@ ee_trig_effect.kind	EESMTEffectWrapper::mOperator
 ee_trig_effect.delay	EESMTEffectWrapper::mDelay
 ee_trig_effect.index	EESMTEffectWrapper::mEffectIndex
 EEScenarioManager.time	EEScenarioManager::mTime
+EEServer.rate_max	EEServer::mMaxPhysicsTicksPerSecond
+EEServer.rate_min	EEServer::mMinPhysicsTicksPerSecond
+EEServer.rate	EEServer::mPTsPerSecond
+EEComplexUnit.contacts_count	EEComplexUnit::mContacts.mCount

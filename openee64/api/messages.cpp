@@ -592,3 +592,92 @@ extern "C" uint8_t msg_get_kind(const ee_msg *msg)
 {
     return layer::obj<NEMessage>(msg)->GetType();
 }
+
+extern "C" void (*sNext_start_exec)(EEMStartLoading*)
+    __asm__(EE_MOD_DECORATED("?Execute@EEMStartLoading@@UEAAXXZ$next", AGE_NEXT_start_exec));
+static void (*testStart)(ee_start_msg*);
+extern "C" int patch_start_exec(void (*hook)(ee_start_msg*))
+{
+    if (!hook) return 0;
+    testStart = hook;
+    return 1;
+}
+
+void EEMStartLoading::Execute()
+{
+    if (!testStart) return sNext_start_exec(this);
+    testStart(layer::as<ee_start_msg*>(this));
+}
+
+extern "C" void start_msg_execute(ee_start_msg *msg)
+{
+    sNext_start_exec(layer::obj<EEMStartLoading>(msg));
+}
+
+extern "C" void native_test_stop(int slot)
+{
+    EEMStopActiveGroup stop;
+    stop.SetOriginatingSlot(static_cast<unsigned char>(slot));
+    stop.Execute();
+}
+
+extern "C" ee_msg *native_test_unit(int type, const float xy[2], int player)
+{
+    auto* msg = new EEMHackANewUnit(static_cast<long>(type), GE2DPoint(xy[0], xy[1]), static_cast<unsigned char>(player));
+    return layer::as<ee_msg*>(static_cast<EEMessage*>(msg));
+}
+
+#include "ee/EEACenterCamera.h"
+#include "ee/EEASaveGame.h"
+
+extern "C" int native_test_center(int x, int y)
+{
+    if (!gUserInterface || !gWorld.mMap || !gWorld.mMap->GetTile(x, y)) return 0;
+    auto* action = new EEACenterCamera;
+    action->SetLocation(x, y);  // posts itself
+    action->Dereference();
+    return 1;
+}
+
+// Scope the successful-save close to the execution of this queued action. A menu
+// save completing on another thread still closes its dialog normally.
+extern "C" void (*sNext_save_done_pop)(EEUserInterface*)
+    __asm__(EE_MOD_DECORATED("?EESaveDonePop@@YAXPEAVEEUserInterface@@@Z$next", AGE_NEXT_save_done_pop));
+static void (*testSaved)(ee_ui*, void*);
+static thread_local bool savingFromPipe;
+
+class PipeSave final : public EEASaveGame {
+public:
+    PipeSave(const char* file, const char* directory) : EEASaveGame(UString(file), true, UString(directory)) {}
+    void Virtual4() override
+    {
+        struct Scope {
+            bool previous = savingFromPipe;
+            Scope() { savingFromPipe = true; }
+            ~Scope() { savingFromPipe = previous; }
+        } scope;
+        EEASaveGame::Virtual4();
+    }
+};
+
+extern "C" int patch_save_done_pop(void (*saved)(ee_ui*, void*))
+{
+    if (!saved) return 0;
+    testSaved = saved;
+    return 1;
+}
+
+void EESaveDonePop(EEUserInterface* inUI)
+{
+    if (savingFromPipe && testSaved) testSaved(layer::as<ee_ui*>(inUI), nullptr);
+    else sNext_save_done_pop(inUI);
+}
+
+extern "C" int native_test_save(const char *file, const char *directory)
+{
+    if (!testSaved || !gUserInterface) return 0;
+    auto* action = new PipeSave(file, directory);
+    gUserInterface->PostAction(action);
+    action->Dereference();
+    return 1;
+}

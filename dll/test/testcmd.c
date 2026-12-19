@@ -452,9 +452,14 @@ internal void cmd_spawn(char *out, const char *args) {
     for (int i = 0; i < n; i++) {
         float xy[2] = { (float)(x + (i % side) * 2) + 0.5f, (float)(y + (i / side) * 2) + 0.5f };
         if (!spawn_on_map(game_map(), xy)) { off++; continue; }
+#ifdef EE_MOD_NATIVE
+        ee_msg *msg = native_test_unit(type, xy, p);
+        if (!msg) { REPLY("error: out of memory\n"); return; }
+#else
         void *msg = new_unit_msg_alloc();
         if (!msg) { REPLY("error: out of memory\n"); return; }
         new_unit_msg_init(msg, &type, xy, (char)p);
+#endif
         server_send_all(srv, msg);
     }
     if (off == n) { REPLY("error: %d,%d is off the map's diamond\n", x, y); return; }
@@ -633,9 +638,14 @@ internal void cmd_spawnline(char *out, const char *args) {
         float xy[2] = { (float)x0 + (len ? (float)(dx * i) / (float)len : 0) + 0.5f,
                         (float)y0 + (len ? (float)(dy * i) / (float)len : 0) + 0.5f };
         if (!map || !spawn_on_map(map, xy)) continue;
+#ifdef EE_MOD_NATIVE
+        ee_msg *msg = native_test_unit(type, xy, p);
+        if (!msg) break;
+#else
         void *msg = new_unit_msg_alloc();
         if (!msg) break;
         new_unit_msg_init(msg, &type, xy, (char)p);
+#endif
         server_send_all(srv, msg);
         n++;
     }
@@ -880,7 +890,11 @@ internal void cmd_wallplace(char *out, const char *args) {
             REPLY("error: %d,%d is off the map (no tile there)\n", ends[i][0], ends[i][1]);
             return;
         }
+#ifdef EE_MOD_NATIVE
+    ee_tile_vec *unused = NULL; // native wall_place owns the output vector
+#else
     void *unused[4] = { NULL };
+#endif
     wall_place((float)x0 + 0.5f, (float)y0 + 0.5f, (float)x1 + 0.5f, (float)y1 + 0.5f, type_data(t), pl, 0, editor, (ee_tile_vec *)unused);
     REPLY("ok: P%d wall %d laid from %d,%d to %d,%d\n", p, t, x0, y0, x1, y1);
 }
@@ -1490,6 +1504,15 @@ internal void cmd_continent(char *out, const char *args) {
     int v[16], n = sscanf(args, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4],
                           &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11], &v[12], &v[13], &v[14], &v[15]);
     for (int k = 0; k + 1 < n; k += 2) {
+#ifdef EE_MOD_NATIVE
+        ivec2 point = iv2(v[k], v[k + 1]);
+        unsigned ids[5];
+        REPLY("%d,%d: land %u ocean %u (the game's region by kind 1-4: %u %u %u %u)", point.x, point.y,
+              cont_at(point), area_id(point, 1), map_area(point, 1), map_area(point, 2), map_area(point, 3), map_area(point, 4));
+        if (native_test_path_area(point.x, point.y, ids))
+            REPLY(", area %u land %u water %u surface %u space %u", ids[0], ids[1], ids[2], ids[3], ids[4]);
+        else REPLY(", no path area");
+#else
         int pt[2] = { v[k], v[k + 1] };
         unsigned w = area_id(iv2(v[k], v[k + 1]), 1);
         uint8_t *o = area_at(pt);
@@ -1497,6 +1520,7 @@ internal void cmd_continent(char *out, const char *args) {
               map_area(iv2(v[k], v[k + 1]), 1), map_area(iv2(v[k], v[k + 1]), 2), map_area(iv2(v[k], v[k + 1]), 3), map_area(iv2(v[k], v[k + 1]), 4), (void *)o,
               o ? *(unsigned *)o : 0);
         if (o) for (int q = 0x40; q < 0x90; q += 4) REPLY(" %x", FIELD(o, q, unsigned));
+#endif
         REPLY("\n");
     }
 }
@@ -1565,6 +1589,9 @@ internal void cmd_aitoggle(char *out, const char *args) {
     int p = 0, t = -1, on = 0, n = sscanf(args, "%d %d %d", &p, &t, &on);
     ee_player *pl = n >= 1 && p > 0 && p < 16 ? player_at(p) : NULL;
     if (!pl || (n != 1 && n != 3)) { REPLY("error: aitoggle P [T 0|1]\n"); return; }
+#ifdef EE_MOD_NATIVE
+    if (!native_test_computer(pl)) { REPLY("error: player is not an AI\n"); return; }
+#endif
     if (n == 3 && !player_set_ai_toggle(pl, t, on)) { REPLY("error: toggle %d can't be set here (0 active: the trigger's own way)\n", t); return; }
     REPLY("P%d:", p);
     for (int i = 0; i < 8; i++) REPLY(" %s %d", nm[i], player_ai_toggle(pl, i));

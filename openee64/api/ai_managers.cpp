@@ -889,3 +889,61 @@ bool EECPIntelligencePlayerFile::CountUnit(EEComputerPlayer* inPlayer, EEUnit* i
         layer::as<ee_intel_file *>(this), layer::as<ee_unit *>(inUnit), alive, inFirst);
     return alive && known;
 }
+
+// The retail trace treated the storage unit as an int and production as returning
+// a machine word. Observe gather without round-tripping its pointers through C.
+extern "C" void (*sNext_gather)(EECPResourceManager*, EEComplexUnit*, EEUnit*, EEUnit*)
+    __asm__(EE_MOD_DECORATED("?SendToGather@EECPResourceManager@@QEAAXPEAVEEComplexUnit@@PEAVEEUnit@@1@Z$next", AGE_NEXT_gather));
+extern "C" void (*sNext_train_citizens)(EECPUnitManager*, EEComplexUnit*)
+    __asm__(EE_MOD_DECORATED("?BalanceProduction@EECPUnitManager@@QEAAXPEAVEEComplexUnit@@@Z$next", AGE_NEXT_train_citizens));
+
+using GatherObserver = void (*)(ee_resource_mgr*, ee_unit*, ee_unit*);
+using ProductionTrace = void (*)(ee_unit_mgr*, ee_unit*);
+static GatherObserver testGather;
+static ProductionTrace testProduction;
+
+extern "C" int native_trace_orders(GatherObserver gather, ProductionTrace production)
+{
+    if (!gather || !production) return 0;
+    testGather = gather;
+    testProduction = production;
+    return 2;
+}
+
+void EECPResourceManager::SendToGather(EEComplexUnit* inUnit, EEUnit* inResource, EEUnit* inStorage)
+{
+    if (testGather)
+        testGather(layer::as<ee_resource_mgr*>(this), layer::as<ee_unit*>(inUnit),
+                   layer::as<ee_unit*>(inResource));
+    sNext_gather(this, inUnit, inResource, inStorage);
+}
+
+void EECPUnitManager::BalanceProduction(EEComplexUnit* inUnit)
+{
+    if (!testProduction) return sNext_train_citizens(this, inUnit);
+    testProduction(layer::as<ee_unit_mgr*>(this), layer::as<ee_unit*>(inUnit));
+}
+
+extern "C" void native_balance_production(ee_unit_mgr *m, ee_unit *unit)
+{
+    sNext_train_citizens(layer::obj<EECPUnitManager>(m), layer::obj<EEComplexUnit>(unit));
+}
+
+// The list named "hunt" in the test pipe is the manager's mMines vector.
+extern "C" ee_unit *native_test_hunt(ee_resource_mgr *m, unsigned i, unsigned *count)
+{
+    const auto& units = layer::obj<EECPResourceManager>(m)->mMines;
+    if (count) *count = static_cast<unsigned>(units.size());
+    return i < units.size() ? layer::as<ee_unit*>(units[i]) : nullptr;
+}
+
+extern "C" ee_unit *native_test_drop(const ee_zone *zone)
+{
+    return layer::as<ee_unit*>(layer::obj<EECPResourceCenter>(zone)->GetUnit());
+}
+
+extern "C" int native_trace_targets(uintptr_t out)
+{
+    const auto* units = reinterpret_cast<const std::vector<EEComplexUnit*>*>(out);
+    return units ? static_cast<int>(units->size()) : 0;
+}

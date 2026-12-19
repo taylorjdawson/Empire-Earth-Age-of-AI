@@ -243,3 +243,10 @@ patch_effect_passes	EEE2DParticle::DrawPass6	long EEE2DParticle::DrawPass6()	src
 patch_effect_passes	EEE3DWaterSplash::DrawPass6	long EEE3DWaterSplash::DrawPass6()	src/Empire Earth/Graphics Thread/EEE3DWaterSplash.cpp
 patch_model_transforms	GEModel::PrepareTransforms	void GEModel::PrepareTransforms()	src/Low-Level Engine/Graphics Engine/GEModel.cpp
 native_map_size	EEUseGiganticPathSectors	bool EEUseGiganticPathSectors(long inSide)	src/Empire Earth/AI Thread/EEAIContinentManager.cpp
+patch_phys_step	EEPhysics::RunSimulationTick	void EEPhysics::RunSimulationTick()	src/Empire Earth/Physics Thread/EEPhysics.cpp
+patch_start_exec	EEMStartLoading::Execute	void EEMStartLoading::Execute()	src/Empire Earth/Communications/EEMessage.cpp
+patch_save_done_pop	EESaveDonePop	void EESaveDonePop(EEUserInterface* inUI)	src/Empire Earth/Actions/EEASaveGame.cpp
+patch_srand	EESeedGameRandom	void EESeedGameRandom(unsigned int inSeed)	src/Empire Earth/Physics Thread/EEPhysics.cpp
+patch_skip_intro	EEPlayIntroMovies	void EEPlayIntroMovies(bool inSkipMovies)	src/Empire Earth/Empire Earth/Empire Earth.cpp
+patch_train_citizens	EECPUnitManager::BalanceProduction	void EECPUnitManager::BalanceProduction(EEComplexUnit* inUnit)	src/Empire Earth/AI Thread/EECPUnitManager.cpp
+patch_gather	EECPResourceManager::SendToGather	void EECPResourceManager::SendToGather(EEComplexUnit* inUnit, EEUnit* inResource, EEUnit* inStorage)	src/Empire Earth/AI Thread/EECPResourceManager.cpp

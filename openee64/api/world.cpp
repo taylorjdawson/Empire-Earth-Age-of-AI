@@ -302,13 +302,6 @@ extern "C" uint8_t *game_tech_setup_flag_at(void)
     return reinterpret_cast<uint8_t *>(&gLoadingSavedGame);
 }
 
-extern "C" void set_diplomacy(ee_player *player, ee_player *other, int stance, int flag)
-{
-    // The final retail argument is a map pointer. All test calls pass null.
-    if (flag == 0)
-        layer::obj<EEPlayer>(player)->SetDiplomaticStance(layer::obj<EEPlayer>(other), stance, nullptr);
-}
-
 // over: EEWorld::CheckGameOver
 static int (*sVictoryCheck)(ee_world *);
 extern "C" int patch_victory_check(int (*hook)(ee_world *))
@@ -421,3 +414,76 @@ extern "C" enum sm_class sm_class_family(int family) { return static_cast<sm_cla
 extern "C" enum sm_class sm_class_rps(int rps) { return static_cast<sm_class>((native_economy_aoc() ? 76 : 72) + rps); }
 extern "C" enum sm_class sm_class_group(int group) { return static_cast<sm_class>((native_economy_aoc() ? 117 : 113) + group); }
 // End scenario pipe
+
+// One dispatch per physical tick from either scheduler path. The expansion supplies a
+// standalone Tick with different event delivery, so the virtual Tick remains unmarked.
+#include <atomic>
+extern "C" void (*sNext_phys_step)(EEPhysics*)
+    __asm__(EE_MOD_DECORATED("?RunSimulationTick@EEPhysics@@QEAAXXZ$next", AGE_NEXT_phys_step));
+using StepCallback = void (*)(ee_physics*);
+static std::atomic<StepCallback> testStep;
+
+extern "C" int patch_phys_step(StepCallback hook)
+{
+    if (!hook) return 0;
+    StepCallback empty = nullptr;
+    return testStep.compare_exchange_strong(empty, hook) || empty == hook;
+}
+
+extern "C" int phys_step_hooked_by(StepCallback hook)
+{
+    return hook && hook == testStep.load();
+}
+
+void EEPhysics::RunSimulationTick()
+{
+    if (auto hook = testStep.load()) hook(layer::as<ee_physics*>(this));
+    else sNext_phys_step(this);
+}
+
+extern "C" void physics_step(ee_physics *physics)
+{
+    sNext_phys_step(layer::obj<EEPhysics>(physics));
+}
+
+extern "C" uint32_t physics_get_seed(const ee_physics *o)
+{
+    return static_cast<uint32_t>(layer::obj<EEPhysics>(o)->mRandom.GetSeed());
+}
+
+// Same processed-input counter as EEPhysics::GetOutOfSynchChecksum.
+extern EE_DATA long gU531CF0;
+extern "C" unsigned input_msgs_done(void) { return static_cast<unsigned>(gU531CF0); }
+
+extern "C" void (*sNext_skip_intro)(bool)
+    __asm__(EE_MOD_DECORATED("?EEPlayIntroMovies@@YAX_N@Z$next", AGE_NEXT_skip_intro));
+static bool skipMovies;
+extern "C" int patch_skip_intro(void)
+{
+    skipMovies = true;
+    return 1;
+}
+
+void EEPlayIntroMovies(bool inSkipMovies)
+{
+    // Preserve the renderer, input and window setup around the movie list.
+    sNext_skip_intro(inSkipMovies || skipMovies);
+}
+
+using SeedCallback = void (*)(unsigned);
+extern "C" void (*sNext_srand)(unsigned)
+    __asm__(EE_MOD_DECORATED("?EESeedGameRandom@@YAXI@Z$next", AGE_NEXT_srand));
+static SeedCallback testSeed;
+extern "C" int patch_srand(SeedCallback hook, SeedCallback *original)
+{
+    if (!hook || !original) return 0;
+    *original = [](unsigned seed) { sNext_srand(seed); };
+    testSeed = hook;
+    return 1;
+}
+
+void EESeedGameRandom(unsigned int inSeed)
+{
+    if (testSeed) testSeed(inSeed);
+    else sNext_srand(inSeed);
+}

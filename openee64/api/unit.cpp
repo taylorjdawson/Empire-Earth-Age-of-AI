@@ -1332,3 +1332,18 @@ void EEPlaceWallLink(GE3DPoint& ioPoint, const GE3DPoint& inPosition, float inHe
             ioSegments &= ~(1UL << inIndex);
     }
 }
+
+// Use virtual dispatch for all unit kinds and a native output list for EEPlanWall.
+// The test wall command does not consume the resulting list of non-owning piece pointers.
+extern "C" void unit_damage(ee_unit *unit, ee_unit *attacker, int dmg, int player, int one)
+{
+    layer::obj<EEUnit>(unit)->TakeHit(layer::obj<EEUnit>(attacker), dmg, static_cast<unsigned long>(player), one);
+}
+
+extern "C" void wall_place(float x0, float y0, float x1, float y1, ee_unit_type *td, ee_player *pl,
+                           char cost, int skipChecks, ee_tile_vec *)
+{
+    std::vector<EEUnit*> pieces;
+    EEPlanWall(GE2DPoint(x0, y0), GE2DPoint(x1, y1), layer::obj<EEUnitClass>(td),
+               layer::obj<EEPlayer>(pl), cost != 0, skipChecks != 0, pieces);
+}

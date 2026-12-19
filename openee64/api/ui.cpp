@@ -2303,3 +2303,22 @@ void EEDrawChatName(UIForm* form, const GERectangle& clip, GEText* name, UIContr
     draw(arrow, title.arrow, white);
     draw(to, title.to, title.to_rgb);
 }
+
+extern "C" void *ui_control_select_event(ee_ui_control *c)
+{
+    return layer::obj<UIControl>(c)->GetTriggerEvent(kControlTriggerSelectionChanged);
+}
+
+extern "C" void *ui_control_click_event(ee_ui_control *c)
+{
+    return layer::obj<UIControl>(c)->GetTriggerEvent(kControlTriggerButtonUp);
+}
+
+extern "C" int native_test_select(ee_ui_control *control, unsigned line)
+{
+    auto* combo = dynamic_cast<UIComboBox*>(layer::obj<UIControl>(control));
+    if (!combo || !combo->GetListBox() || line >= combo->GetListBox()->GetLineCount()) return 0;
+    combo->SetCurrentSelection(line);
+    combo->FireTriggerEvent(kControlTriggerSelectionChanged);
+    return 1;
+}
