@@ -17,8 +17,6 @@ game_time
 gate_lock_find
 gate_lock_own
 gate_opens_for
-graphics_acquire
-graphics_release
 ground_at
 ground_corner
 improvement_points

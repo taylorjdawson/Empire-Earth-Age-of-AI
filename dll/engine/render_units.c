@@ -1463,7 +1463,7 @@ internal int ud_cuts(void) { return 0; }
 internal struct {
     int force;              // the pipe's: 0 off, 1 on; -1: on
     int on;                 // this walk lists trees here
-    uint8_t *rec;           // the records (DRAW_SMALL_REC each)
+    uint8_t *rec;           // private records, indexed through tl_record
     uintptr_t *key;         // the texture address, including its high bits
     uint32_t *order;        // the draw's order
     uint16_t *swq;          // each's place in the sway's circle (its id's: render_tree_chunks.c), TL_NO_SWAY none
@@ -1480,6 +1480,26 @@ internal int tl_on(void) { return (g_tl.force < 0 ? 1 : g_tl.force) && kt_on(); 
 #else
 internal int tl_on(void) { return 0; }   // Linux, macOS: no own renderer to draw the list; the list itself is plain C
 #endif
+// Only the retail list contains byte records. Slots are reused between walks.
+internal uint8_t *tl_record(uint32_t i, int reset) {
+#ifdef EE_MOD_NATIVE
+    return native_tree_at(g_tl.rec, i, reset);
+#else
+    uint8_t *rec = g_tl.rec + (size_t)i * DRAW_SMALL_REC;
+    if (reset) memset(rec, 0, DRAW_SMALL_REC);
+    return rec;
+#endif
+}
+internal void tl_discard(void) {
+#ifdef EE_MOD_NATIVE
+    native_tree_delete(g_tl.rec);
+#else
+    free(g_tl.rec);
+#endif
+    free(g_tl.key); free(g_tl.order); free(g_tl.swq);
+    g_tl.rec = NULL; g_tl.key = NULL; g_tl.order = NULL; g_tl.swq = NULL;
+    g_tl.cap = 0;
+}
 // a graphics drawn from the list: a user of it held until the next walk
 internal int tl_hold(ee_dmg_model *g) {
     for (int i = 0; i < g_tl.ngfx; i++) if (g_tl.gfx[i] == g) return 1;
@@ -1499,7 +1519,7 @@ internal void tl_clear(void) {
 #ifdef _WIN32   // the list's draw and the pipe: the own renderer's (render_silhouette.c, render_fxaa.c)
 // the list's trees of an anchor drawn after it (render_silhouette.c's tree hook): the sort map's order by key - few
 // keys, each's trees in the order listed
-internal inline int tl_of(uint32_t i, int fog) { return (draw_small_record_get_flag(g_tl.rec + (size_t)i * DRAW_SMALL_REC) != 0) == fog; }
+internal inline int tl_of(uint32_t i, int fog) { return (draw_small_record_get_flag(tl_record(i, 0)) != 0) == fog; }
 internal int tc_draw(ee_ro_units *ro, float *at, int fog);   // render_tree_chunks.c: 1 drawn there
 internal void tl_after(ee_ro_units *ro, float *at, const void *rec) {
     int fog = rec == g_tl.anchor[0] ? 0 : rec == g_tl.anchor[1] ? 1 : -1;
@@ -1531,7 +1551,7 @@ internal void tl_after(ee_ro_units *ro, float *at, const void *rec) {
         m++;
     }
     for (uint32_t i = 0; i < m; i++) {
-        uint8_t *r = g_tl.rec + (size_t)g_tl.order[i] * DRAW_SMALL_REC;
+        uint8_t *r = tl_record(g_tl.order[i], 0);
         if (!ut_record(ro, at, r)) ro_units_draw_tree(ro, at, r);
     }
     InterlockedExchangeAdd(&g_tl.drawn, (LONG)m);
