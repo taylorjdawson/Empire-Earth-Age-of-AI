@@ -60,6 +60,7 @@
 #include "ee/EEMap.h"
 #include "ee/EEPlayer.h"
 #include "ee/EEUnit.h"
+#include "ee/EEUnitClassIDs.h"
 #include "ee/EEUCLandCitizen.h"
 #include "ee/EEUserInterface.h"
 #include "ee/EEGameOptions.h"
@@ -141,6 +142,28 @@ extern "C" void map_ground_set(ee_map *map, const float *h)
     }
 }
 
+// The retail spec calls type 0x16e the camera marker. The engine's LevelGround
+// and EEUnitClassIDs.h call that same type the volcano.
+extern "C" int building_keeps_ground(int id)
+{
+    return id == kUnitTypeFarm || id == kUnitTypeVolcano || id == kUnitTypeGranary || id == kUnitTypeGranaryImproved;
+}
+
+extern "C" void mesh_set_z(void *mesh, unsigned long x, unsigned long y, float z)
+{
+    layer::obj<GETerrainMesh>(mesh)->SetZ(x, y, z);
+}
+
+extern "C" void mesh_compute_normal(void *mesh, unsigned long x, unsigned long y)
+{
+    layer::obj<GETerrainMesh>(mesh)->ComputeVertexNormal(x, y);
+}
+
+extern "C" void mesh_compute_shorelines(void *mesh, unsigned long x, unsigned long y)
+{
+    layer::obj<GETerrainMesh>(mesh)->ComputeShorelines(x, y);
+}
+
 extern "C" int setup_get_start_epoch(const ee_setup *o)
 {
     return layer::as<int>(layer::obj<EEGameOptions>(o)->GetEpochStart());
@@ -183,13 +206,13 @@ extern "C" void transform_orient(void *t, float yaw, float pitch, float roll)
 
 extern "C" const char *map_type_name_text(const ee_map_type *t)
 {
-    return layer::obj<EERMGenerator>(t)->mName.mString;
+    return layer::obj<EERMGenerator>(t)->mName;
 }
 
 extern "C" ee_map_type *map_types_at(unsigned i)
 {
-    // an entry starts with its name (+0x00)
-    return layer::as<ee_map_type *>(const_cast<UWideString*>(&EERMGetGeneratorName(i)));
+    auto& types = EERandomMap::sRandomMapGenerators;
+    return i < types.size() ? layer::as<ee_map_type *>(&types[i]) : nullptr;
 }
 
 extern "C" unsigned map_types_count(void)

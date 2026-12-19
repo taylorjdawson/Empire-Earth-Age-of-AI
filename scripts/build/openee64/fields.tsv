@@ -236,6 +236,7 @@ UIControl.left	UIControl::mRectangle.mLeft
 UIControl.right	UIControl::mRectangle.mRight
 UIControl.top	UIControl::mRectangle.mTop
 EEUnitClass.name	EEUnitClass::mName.mString
+EEUnitClass.no_slope_rule	EEUnitClass::mBuildsOnElevation
 DX7PolygonArray.indices	DX7PolygonArray::mIndices
 DX7PolygonArray.count	DX7PolygonArray::mSize
 GEBoundingBox.min	GEBoundingBox::mBottomLeftFront

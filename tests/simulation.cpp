@@ -32,8 +32,14 @@ struct EEGameOptions {
     long GetEpochStart() const { return 14; }
     long GetVariant() const { return 3; }
 };
-struct EERMGenerator { std::string mName, mDisplayName, mModuleName; };
+struct Name : std::string {
+    using std::string::operator=;
+    operator const char*() const { return c_str(); }
+};
+struct EERMGenerator { Name mName; std::string mDisplayName, mModuleName; };
 struct EERandomMap { static inline std::vector<EERMGenerator> sRandomMapGenerators; };
+
+static unsigned long EERMGetNumberOfGenerators() { return EERandomMap::sRandomMapGenerators.size(); }
 
 struct EEComplexUnit;
 struct EEWUnitsOffMapInfo { int mReason{}; };
@@ -78,6 +84,16 @@ struct GETransformation {
 #define UMSin std::sin
 #include "stock.inc"
 #include "native.inc"
+static char title[] = "Localized";
+static int g_mapgen_added;
+static FILE* g_log;
+#define MG_NAME "Age of AI"
+#define internal static
+static const char* word(const char*) { return title; }
+#define os_strcmp strcmp
+#define log_locked(...) ((void)0)
+#include "registration.inc"
+#include "simulation_ground.h"
 
 static void saves()
 {
@@ -97,15 +113,19 @@ static void saves()
 int main()
 {
     saves();
+    ground();
     EEGameOptions options;
     auto setup = layer::as<ee_setup*>(&options);
     assert(setup_get_start_epoch(setup) == 14 && setup_get_variant(setup) == 3);
     auto& types = EERandomMap::sRandomMapGenerators;
-    types.push_back({"stock", "Stock", "Original"});
-    char title[] = "Localized";
-    map_types_add("Age of AI", title, "Default");
+    mapgen_types_add();
+    assert(types.empty() && !g_mapgen_added);
+    map_types_add("stock", "Stock", "Original");
+    mapgen_types_add();
+    mapgen_types_add();
     title[0] = '?';
     assert(types.size() == 2 && types[0].mName == "stock");
+    assert(!map_types_at(2) && !strcmp(map_type_name_text(map_types_at(1)), MG_NAME));
     assert(types[1].mName == "Age of AI" && types[1].mDisplayName == "Localized" && types[1].mModuleName == "Default");
 
     EEComplexUnit ship, cargo;
