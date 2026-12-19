@@ -34,11 +34,30 @@ internal struct { int on; uint32_t seed; } g_mg_keep;
 #define MG_OPTS (MG_OPT_LAST - MG_OPT_FIRST + 1)
 internal struct { int got; uint8_t v[MG_OPTS]; int keep; uint32_t seed; } g_mg_host;
 
-internal int mapgen_is_ours(const char *name) { return name && !os_strcmpi(name, MG_NAME); }
+// Both EEGameOptions::mMapType and CreateRandomMap's generator are UWideString on OpenEE64.
+internal const char *mapgen_name_text(const void *name) {
+#ifdef EE_MOD_NATIVE
+    return wstring_text(name);
+#else
+    return string_text(name);
+#endif
+}
+
+internal int mapgen_is_ours(const char *name) {
+#ifdef EE_MOD_NATIVE
+    if (!g_mapgen_added) return 0;   // a script of the same name belongs to its own generator
+#endif
+    return name && !os_strcmpi(name, MG_NAME);
+}
 
 // the mod's types pushed into the game's list, once, when the game has made its own
 internal void mapgen_types_add(void) {
     if (g_mapgen_added || !map_types_count()) return;
+#ifdef EE_MOD_NATIVE
+    // The engine has already merged the simulation mods' scripts. Preserve their names and indices.
+    for (unsigned i = 0, count = map_types_count(); i < count; i++)
+        if (!os_strcmpi(map_type_name_text(map_types_at(i)), MG_NAME)) return;
+#endif
     g_mapgen_added = 1;
     const char *title = word("map_age_of_ai");   // the list's line, in the game's language (English before the words are read)
     map_types_add(MG_NAME, os_strcmp(title, "map_age_of_ai") ? title : MG_NAME, "Default");
@@ -46,6 +65,11 @@ internal void mapgen_types_add(void) {
 }
 internal int __cdecl hook_random_map_types_load(void *path) {
     int r = random_map_types_load(path);
+#ifdef EE_MOD_NATIVE
+    // Initialize rebuilds the entire list. Registration belongs to this load, even on a second start.
+    g_mapgen_added = 0;
+    if (r) return r;
+#endif
     mapgen_types_add();
     return r;
 }
@@ -720,7 +744,7 @@ internal uint8_t __cdecl hook_lobby_check(void) {
     ee_setup *s = setup_lobby_at();
     // (every PC's mod and settings alike first, whatever the map: mp_settings.c - refused, nobody's game starts)
     if (ok && net_hosting() && mg_humans(s) > 1 && !mps_host_start(mg_humans(s))) return 0;
-    const char *map = ok && net_hosting() && *game_type_var() == 0 && mg_humans(s) > 1 ? string_text(setup_map_name_at(s)) : NULL;   // (the UString's characters)
+    const char *map = ok && net_hosting() && *game_type_var() == 0 && mg_humans(s) > 1 ? mapgen_name_text(setup_map_name_at(s)) : NULL;
     if (map && mapgen_is_ours(map)) mg_host_send();
     return ok;
 }
@@ -5841,7 +5865,7 @@ internal int mapgen_preview(int n, int np, uint32_t seed, uint32_t *px, int size
 }
 
 internal int __cdecl hook_random_map_create(ee_setup *setup, void *players, int human, void *name, uint32_t seed, ee_map *map, float *start) {
-    if (mapgen_is_ours(name ? string_text(name) : NULL)) return mapgen_make(setup, players, human, seed, map, start);
+    if (mapgen_is_ours(name ? mapgen_name_text(name) : NULL)) return mapgen_make(setup, players, human, seed, map, start);
     int r = random_map_create(setup, players, human, name, seed, map, start);
     if (g_log) log_locked("# mapgen: the game's own map made (%d): its flags %u\n", r, map_get_flags(map));
     return r;

@@ -11,6 +11,7 @@ formation_goals	EEActiveGroup::MakeSlotGoal(EEComplexUnit*, EEUGLocation*, GE3DP
 formation_slots	EEFormation::Arrange(EEGroup*, std::vector<EEFormationSlot, std::allocator<EEFormationSlot>>&)
 wall_joints	EEMakeWallJunctions(std::vector<EEComplexUnit*, std::allocator<EEComplexUnit*>>&, std::vector<U2DPoint<long>, std::allocator<U2DPoint<long>>>&, EEPlayer*, EEMap*)
 random_map_create	EERandomMap::CreateRandomMap(EEGameOptions*, std::vector<EEPlayer*, std::allocator<EEPlayer*>>&, unsigned long, UWideString const&, unsigned long, EEMap*, GE3DPoint&)
+random_map_types_load	EERandomMap::Initialize(FSFileSpec const&)
 citizen_next_resource	EEUCBasicCitizen::FindNextResource(EEComplexUnit*, EEUnit*, unsigned long, std::vector<EEUnit*, std::allocator<EEUnit*>>*)
 idle_unload	EECPPersonnel::UnloadTransport(EEComplexUnit*)
 ferry_gatherers	EECPResourceManager::FerryGatherers(std::vector<EEComplexUnit*, std::allocator<EEComplexUnit*>>&, EEComplexUnit*, EEUnit*)

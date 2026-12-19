@@ -1158,7 +1158,13 @@ internal void install(HMODULE self) {
     terrain_palette_install();
     map_file_install();
     if (sim) {
+#ifdef EE_MOD_NATIVE
+        // Only module startup can register the map options message, even when no log could be opened.
+        int messages = mod_msg_install();
+        if (g_log) fprintf(g_log, "# messages: native message registration %s\n", messages ? "ok" : "FAILED");
+#else
         if (g_log) fprintf(g_log, "# messages: the mod's own kind %s\n", mod_msg_install() ? "put in after the game's table is filled (hooked)" : "- the table's fill NOT hooked: only from a game's start on");
+#endif
         mapgen_install();
         mapgen_button_install();
     }
