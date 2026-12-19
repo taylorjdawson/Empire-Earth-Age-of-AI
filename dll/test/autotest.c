@@ -131,6 +131,26 @@ internal void slot_ports(void) {
 #else
 internal void slot_ports(void) {}   // Linux/macOS have no retail TCP Protocol.dll to move the ports in
 #endif
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+// Native diagnostics receive only the operation and result. Keep arguments
+// (including save names and connection settings) in the engine.
+internal void startup_observe(int loading, int finished, long result) {
+    const char *op = loading ? "loadgame" : "parse";
+    if (finished) log_locked("# cmdline %s returned %ld\n", op, result);
+    else log_locked("# cmdline %s started\n", op);
+}
+
+// The Windows test server reads a retail clock address. The Mac test
+// path already receives simulation milliseconds, including after a reload.
+internal void autotest_clock(uint32_t now) {
+    static uint32_t last;
+    static int seen;
+    if (!g_log || (seen && now >= last && now - last < 10000)) return;
+    seen = 1;
+    last = now;
+    log_locked("# autotest: simulation_ms=%u\n", now);
+}
+#else
 internal char __cdecl hook_parse_cmdline(const char *cmd) {
     slot_ports();
     log_line("# cmdline parse: \"%s\"\n", cmd ? cmd : "(null)");
@@ -145,6 +165,8 @@ internal int __cdecl hook_load_saved(void *name) {
     log_line("# cmdline loadgame: loader returned %d\n", r);
     return r;
 }
+
+#endif
 
 // Autotest setup=<file>[;<file>...] (paths relative to the game folder): scripts run from the game's start (scripts.c THE SCRIPTS' START)
 internal void run_setup(uint32_t now);
@@ -172,6 +194,9 @@ internal void pin_server_pace(void) {
 
 internal void autotest_tick(uint32_t now) {
     if (!g_autotest) return;
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+    autotest_clock(now);
+#endif
     pin_server_pace();
     if (g_setup_path[0] && now >= 2000) run_setup(now);
     float cur = *game_speed_var();

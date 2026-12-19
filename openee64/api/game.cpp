@@ -390,6 +390,39 @@ extern "C" void error_box(void *parent, void *text, int a, int b, void *on_ok, i
                                                     layer::as<EEUIFErrorCallback>(on_ok), c != 0);
 }
 
+#if defined(__APPLE__)
+// Observe both sides of startup without exporting arguments to the log.
+// A save request may nest inside the parser. Always dispatch exactly once.
+static void (*sStartupObserver)(int, int, long);
+extern "C" void native_startup_install(void (*observe)(int, int, long))
+{
+    sStartupObserver = observe;
+}
+
+extern "C" bool (*sNext_parse_cmdline)(const char*) __asm__(EE_MOD_DECORATED("", AGE_NEXT_parse_cmdline));
+extern "C" long (*sNext_load_saved)(const UString&) __asm__(EE_MOD_DECORATED("", AGE_NEXT_load_saved));
+
+// over: EEParseCommandLine
+bool EEParseCommandLine(const char* inCommandLine)
+{
+    auto observe = sStartupObserver;
+    if (observe) observe(0, 0, 0);
+    bool result = sNext_parse_cmdline(inCommandLine);
+    if (observe) observe(0, 1, result);
+    return result;
+}
+
+// over: EELoadGameFromCommandLine
+long EELoadGameFromCommandLine(const UString& inName)
+{
+    auto observe = sStartupObserver;
+    if (observe) observe(1, 0, 0);
+    long result = sNext_load_saved(inName);
+    if (observe) observe(1, 1, result);
+    return result;
+}
+#endif
+
 // over: EEExitAfterConfirmation
 static void (*sExitConfirm)(void);
 extern "C" int patch_exit_confirm(void (*hook)(void))

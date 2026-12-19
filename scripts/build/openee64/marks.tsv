@@ -60,6 +60,8 @@ patch_land_turn_towards	EEPhysicsModel::TurnToward	void EEPhysicsModel::TurnTowa
 patch_ship_turn_towards	EEPhysicsModel::TurnToward	void EEPhysicsModel::TurnToward(EEComplexUnit* inUnit, const GE3DPoint& inFrom, const GE3DPoint& inTo, float* outA, float* outB, float* outC, bool inUseFacingOffset)	src/Empire Earth/Physics Thread/EEPhysicsModel.cpp
 patch_ship_speed_decide	EEPhysicsModel::SpeedMode	long EEPhysicsModel::SpeedMode(EEComplexUnit* inUnit, float inDistance, float inTurn)	src/Empire Earth/Physics Thread/EEPhysicsModel.cpp
 patch_kill_stat	EEPlayer::CreditKill	void EEPlayer::CreditKill(EEUnit* inVictim, long inSeries)	src/Empire Earth/Player/EEPlayer.cpp
+patch_parse_cmdline	EEParseCommandLine	bool EEParseCommandLine(const char* inCommandLine)	src/Empire Earth/Empire Earth/EECommandLine.cpp
+patch_load_saved	EELoadGameFromCommandLine	long EELoadGameFromCommandLine(const UString& inName)	src/Empire Earth/Empire Earth/EECommandLine.cpp
 patch_exit_confirm	EEExitAfterConfirmation	void EEExitAfterConfirmation()	src/Empire Earth/UI Events/EEUIEMainGameOptionsEvents.cpp
 patch_gathered_resource	EEPlayer::AddGatheredResource	void EEPlayer::AddGatheredResource(long inIndex, long inAmount)	src/Empire Earth/Player/EEPlayer.cpp
 patch_view_sight_copy	EEPlayer::RefreshTerrainVisibility	void EEPlayer::RefreshTerrainVisibility()	src/Empire Earth/Player/EEPlayer.cpp
