@@ -72,6 +72,7 @@ patch_group_speeds	EEActiveGroup::ComputeValues	void EEActiveGroup::ComputeValue
 patch_unit_release	EEComplexUnit::LastDereference	void EEComplexUnit::LastDereference()	src/Empire Earth/Units/EEComplexUnit.cpp
 patch_cast_done	EEComplexUnit::FleeAfterCalamity	void EEComplexUnit::FleeAfterCalamity(long inArg)	src/Empire Earth/Units/EEComplexUnit.cpp
 patch_move_goal	EEUnitClass::ActionChanged	void EEUnitClass::ActionChanged(EEComplexUnit* inUnit)	src/Empire Earth/Units/EEUnitAI.cpp
+patch_repair_goal	EECPCivilizationManager::RepairBuildings	void EECPCivilizationManager::RepairBuildings()	src/Empire Earth/AI Thread/EECPCivilizationManager.cpp
 patch_goalset_read	EEComplexUnit::SetGoal	void EEComplexUnit::SetGoal(EEUnitGoal* inGoal, bool inKeepCurrent, long inIndex)	src/Empire Earth/Units/EEComplexUnit.cpp
 patch_wall_ghosts	EEBuildWallGhosts	void EEBuildWallGhosts(std::vector<EETileCoordinate>& inTiles, std::vector<long>& inCorners,	src/Empire Earth/Units/EEGhostUnit.cpp
 patch_group_sector_route	EEGroup::RequestPath	void EEGroup::RequestPath(const EETileCoordinate& inFrom, const EETileCoordinate& inTo, EEGroupCluster* inCluster)	src/Empire Earth/Units/EEGroup.cpp
