@@ -745,17 +745,13 @@ internal ee_goal *goal_unload(ee_unit *holder, int x, int y, int flag) {
 // (0x44, ctor 0x473BC4, reset 0x473CA7): +0x3C 4 attack / 5 defend. Then cm 0x47067A(task, strategy, vector<int> ids)
 // - *ok - and [cm+0x48] 0x45106C(same). The pipe's aigroup, army.c's outdated units.
 internal ee_attack_group *ag_launch(ee_player *pl, const int *serials, int n, ee_unit *target, int *ok, int *nsg) {
+#ifdef EE_MOD_NATIVE
+    return native_launch_attack_group(pl, serials, n, target, ok, nsg);
+#else
     ee_combat_mgr *cm = player_get_combat_mgr(pl);
     ee_attack_cmd *cmd = cm ? combat_mgr_get_commander(cm) : NULL;
     *ok = 0; *nsg = 0;
     if (!cmd || n <= 0 || !target) return NULL;
-#ifdef EE_MOD_NATIVE
-    // OPENEE64: not yet - the task, the strategy and the id list below are the game's objects laid out by hand as the
-    // 32-bit game has them (docs/openee64.md "Not yet"): no group
-    static int told;
-    if (!told && g_log) { told = 1; log_line("# openee64: ag_launch not yet - no group of the game's own launched\n"); }
-    return NULL;
-#endif
     ee_player *tpl = unit_get_owner(target);
     __attribute__((aligned(8))) uint8_t task_mem[0x40], loc_mem[0x20], strat_mem[0x50];
     ee_task *task = (ee_task *)task_mem; ee_strategy *strat = (ee_strategy *)strat_mem; ee_location *loc = (ee_location *)loc_mem;
@@ -782,6 +778,7 @@ internal ee_attack_group *ag_launch(ee_player *pl, const int *serials, int n, ee
     strategy_free(strat);
     *nsg = g && attack_group_get_subgroups_begin(g) ? (int)(attack_group_get_subgroups_end(g) - attack_group_get_subgroups_begin(g)) : 0;
     return g;
+#endif
 }
 internal ee_goal *goal_move(float x, float y) {
     float xy[2] = { x, y };

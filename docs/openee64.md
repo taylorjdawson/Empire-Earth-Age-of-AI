@@ -181,10 +181,12 @@ log the first time it is called, then returns zeros:
 The first test's log lists which of these are reached. Those are the next to write, in `api/<file>.cpp` or as a name
 for the generator.
 
+On native builds, `ag_launch` in ai/attack.c uses the engine's task, combat strategy and unit ID vector in
+`openee64/api/attack.cpp`. A valid plan can still produce no group. Run `python -IB tests/attack_group.py`
+for the offline mission fixture. The AI sortie still needs a game test.
+
 ## Not yet
 
-- `ag_launch` (ai/attack.c: a group of the game's own, army.c's sortie of outdated units) builds the game's task,
-  strategy and id list in C in the 32-bit layout. On OpenEE64 it launches no group and says so once in the log.
 - defence.c's `rb_find` walks a std::map in the 32-bit layout. Its hook (damage points) is not installed here.
 - The test pipe's commands (`dll/test/`, the control pipe off by default) still read some containers in the 32-bit
   layout (scen.c, trace.c).

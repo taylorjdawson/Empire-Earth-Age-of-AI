@@ -213,6 +213,43 @@
 #include "ee/EEModOverride.h"
 #include "api/layer.h"
 
+// The unit-target mission in ag_launch. Let OpenEE64 own the task reference,
+// strategy and vector storage, as in EESMEffect::CreateAIMilitaryGroup.
+extern "C" ee_attack_group *native_launch_attack_group(ee_player *pl, const int *serials, int n,
+                                                       ee_unit *target, int *ok, int *nsg)
+{
+    *ok = 0;
+    *nsg = 0;
+    if (!pl || !serials || n <= 0 || !target)
+        return nullptr;
+    EEComputerPlayer* player = layer::obj<EEPlayer>(pl)->mComputerPlayer;
+    EECPCombatManager* combat = player ? player->mCombatManager : nullptr;
+    EEComplexUnit* unit = layer::obj<EEUnit>(target)->mComplexUnit;
+    if (!combat || !combat->mAttackCommander || !unit || !unit->mPlayer)
+        return nullptr;
+
+    EECPAGTask task;
+    task.SetUnit(unit);
+    task.mLocation.mTile = EETileLocation(unit->GetTileX(), unit->GetTileY());
+    task.mPlayer = unit->mPlayer;
+    task.mType = kAGTaskUnit;
+    task.mMode = kAGModeCombat;
+    task.mIsActive = true;
+
+    EECPCombatStrategy strategy;
+    strategy.Reset();
+    strategy.mKind = 4;
+    strategy.mAddFavorites = false;
+    std::vector<long> ids(serials, serials + n);
+    if (!combat->IsValidTask(task, strategy, ids))
+        return nullptr;
+    *ok = 1;
+    EECPAttackGroup* group = combat->mAttackCommander->CreateGroupFromStrategy(task, strategy, ids);
+    if (group)
+        *nsg = static_cast<int>(group->mSubGroups.size());
+    return layer::as<ee_attack_group *>(group);
+}
+
 extern "C" int attack_cmd_get_group_count(const ee_attack_cmd *ac)
 {
     return layer::as<int>(layer::obj<EECPAttackCommander>(ac)->mGroups.size());

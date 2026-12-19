@@ -32,6 +32,7 @@
 #include "api/gen/game_api.h"
 // Only the native engine labels gathered credits before ordinary stock accounting.
 int patch_gathered_resource(int (*share)(ee_player *, int, int));
+ee_attack_group *native_launch_attack_group(ee_player *pl, const int *serials, int n, ee_unit *target, int *ok, int *nsg);
 #else
 #include "game/api/types.h"        // the game's objects typed: ee_player *, ee_unit * ...
 #include "game/api/builds.h"       // the exe builds the mod knows: the spec's builds (ee, aoc)
