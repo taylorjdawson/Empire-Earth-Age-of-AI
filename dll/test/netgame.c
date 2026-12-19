@@ -79,6 +79,10 @@ internal void mp_ask(DWORD now) {
     log_line("# mp: %s \"%s\" as \"%s\"\n", g_net.mode == 1 ? "hosting" : "joining", game, player);
 }
 
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+extern int native_lobby_start(void);
+extern void *native_lobby_step(void (*step)(void *));
+#else
 // The Start button's form, a stand-in: the lobby screen was never opened (its elements aren't made), and the button's
 // code reads only its element table (+0xF8) - element 10 (the button), switched off by its slot 26 thiscall(on)
 internal void __thiscall mp_element_noop(void *e, int on) { (void)e; (void)on; }
@@ -91,6 +95,8 @@ internal void *mp_start_form(void) {
     *(void ***)(g_mp_form + 0xF8) = g_mp_elements;
     return g_mp_form;
 }
+
+#endif
 
 internal void randmap_lobby_map(ee_setup *lobby);   // randmap.c
 internal void mps_lobby_begin(int multiplayer);     // engine/mp_settings.c
@@ -125,7 +131,16 @@ internal void mp_lobby(DWORD now) {
                  setup_slot_get_color(s), setup_slot_get_team(s), setup_slot_get_flags(s), pn ? pn : "");
     }
     randmap_lobby_map(lobby);
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+    int r = native_lobby_start();
+    if (r != 0) {
+        os_atomic_xchg(&g_net.started, 0);
+        g_net.full_since = now ? now : 1;
+        return;
+    }
+#else
     int r = lobby_start(mp_start_form(), 0);
+#endif
     log_line("# mp: Start pressed (%d)\n", r);
     if (mps_refused()) {   // (refused: the PCs' mods or settings not alike - a joiner's fingerprint not come yet: again in 3 s)
         os_atomic_xchg(&g_net.started, 0);
@@ -135,7 +150,7 @@ internal void mp_lobby(DWORD now) {
 
 // the mod's action: the pause action's vtable (vtable, refcount, a byte - 12 bytes, its destructor frees them), its
 // Execute the mod's - [0] the RTTI locator, the object points at [1]
-internal void *g_net_vt[4];
+
 // This PC's seat flagged local in its lobby (+0x34's low byte, the others not): the loading screen takes its bar from
 // it (ui loading_bar) - neither the host's named seats nor the records the server sends say which is whose, and a
 // bar left unset names a garbage player in this PC's loading percentage, which the other PCs' screens index with
@@ -162,17 +177,25 @@ internal void __thiscall mp_step(void *act) {
 }
 internal OS_THREAD(mp_thread, unused) {
     (void)unused;
+#if !defined(EE_MOD_NATIVE) || !defined(__APPLE__)
+    static void *g_net_vt[4];
     void **base = pause_action_vtable();
     g_net_vt[0] = base[-1];
     for (int i = 0; i < 3; i++) g_net_vt[1 + i] = base[i];
     g_net_vt[1 + 1] = (void *)mp_step;
+#endif
     while (!game_time()) {
         os_sleep(500);
         ee_ui *ui = game_get_ui();
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+        void *act = ui ? native_lobby_step(mp_step) : NULL;
+        if (!act) continue;
+#else
         uint8_t *act = ui ? pause_action_alloc() : NULL;
         if (!act) continue;
         pause_action_init(act);
         *(void ***)act = &g_net_vt[1];
+#endif
         ui_queue_action(ui, act);
         action_release(act);
     }
@@ -181,15 +204,27 @@ internal OS_THREAD(mp_thread, unused) {
 
 // The game's error boxes, logged (a headless test has nobody to click them: the game waits there) - with the caller,
 // the box's text in the game's language
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+extern int native_observe_dialog(void (*observe)(const void *));
+internal void mp_observe_dialog(const void *text) {
+    const char *t = text ? wstring_text((void *)text) : NULL;
+    log_line("# error box: \"%s\"\n", t ? t : "");
+}
+#else
 internal void __thiscall hook_error_box(void *parent, void *text, int a, int b, void *on_ok, int c) {
     const char *t = text ? wstring_text(text) : NULL;
     log_line("# error box (from %p): \"%s\"\n", __builtin_return_address(0), t ? t : "");
     error_box(parent, text, a, b, on_ok, c);
 }
 
+#endif
 internal void mp_start(void) {
     if (!g_autotest) return;
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+    int boxes = native_observe_dialog(mp_observe_dialog);
+#else
     int boxes = patch_error_box(hook_error_box);
+#endif
     log_line("# autotest: the game's error boxes logged (%d calls hooked)\n", boxes);
     if (!g_net.mode) return;
     log_line("# mp: %s (%d humans%s)\n", g_net.mode == 1 ? "host" : "join", g_net.humans,

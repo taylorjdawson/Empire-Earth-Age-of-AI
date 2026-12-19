@@ -373,3 +373,15 @@ EEGraphicEffect.colour	EEGraphicEffect::mParam5
 EEMessage.from	EEMReturnToBase::mOriginatingSlot
 EEUnit.physics	EEUnit::mComplexUnit
 ee_region.number	EEAIContinent::mID
+ee_setup.speed	EEGameOptions::mGameSpeed
+ee_setup.start_epoch	EEGameOptions::mEpochStart
+ee_setup.end_epoch	EEGameOptions::mEpochEnd
+ee_setup.variant	EEGameOptions::mVariant
+ee_setup.resources	EEGameOptions::mResources
+ee_setup.unit_limit	EEGameOptions::mUnitLimit
+ee_setup.wonders	EEGameOptions::mWondersForVictory
+ee_setup.difficulty	EEGameOptions::mDifficulty
+ee_setup_slot.index	EEGameOptionsPlayer::mSlot
+ee_setup_slot.citizens	EEGameOptionsPlayer::mStartingCitizens
+EEWorld.pop_each	EEWorld::mPlayerPopulationLimit
+EEComputerPlayer.extra_gold_iron	EEComputerPlayer::mExtraResources

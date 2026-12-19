@@ -177,6 +177,10 @@ internal void queue_action(void *act) {
 
 // Same as clicking the pause button (EEUIEMGPauseGame::Execute 0x649F9A); the action toggles the pause.
 internal int queue_pause_toggle(void) {
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+    extern int native_pause_toggle(void);
+    return native_pause_toggle();
+#else
     ee_server *client = game_server();
     if (!client || !((uint32_t *)client)[4]) return 0;
     if (!((char (__thiscall *)(void *))(*(void ***)client)[4])(client)) return 0;
@@ -184,6 +188,7 @@ internal int queue_pause_toggle(void) {
     if (!act) return 0;
     queue_action(pause_action_init(act));
     return 1;
+#endif
 }
 
 // save <name>: same as the save dialog (EEUIESLESaveFile::vf1 0x5D60CD) - queues an EEASaveGame

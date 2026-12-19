@@ -241,3 +241,90 @@ extern "C" uint8_t *deque_slot(const void *dq, unsigned off, unsigned size)
     default: return nullptr;   // a size no deque of his has
     }
 }
+
+#if defined(__APPLE__)
+#include "ee/EEArtificialIntelligence.h"
+#include "ee/RTSRegionTable.h"
+#include "ee/EEInfluenceTable.h"
+
+// The handover path owns a newly constructed native computer player.
+// Its size and alignment are independent of the retail allocation.
+extern "C" ee_player *native_computer_player(void *name, unsigned index)
+{
+    return layer::as<ee_player *>(new EEComputerPlayer(*layer::obj<UWideString>(name), index));
+}
+
+extern "C" void native_add_influence(ee_influence *table, ee_unit *unit, int x, int y)
+{
+    layer::obj<EEInfluenceTable>(table)->AddUnit(layer::obj<EEUnit>(unit), x, y);
+}
+
+extern "C" void ai_turns_refresh(void)
+{
+    if (gArtificialIntelligence)
+        gArtificialIntelligence->CollectComputerPlayers();
+}
+
+extern "C" void world_set_player_count(ee_world *world, uint32_t count)
+{
+    layer::obj<EEWorld>(world)->SetNumPlayers(count);
+}
+
+extern "C" void world_change_pop_total(ee_world *world, uint32_t limit)
+{
+    layer::obj<EEWorld>(world)->SetPopulationLimit(limit);
+}
+
+extern "C" void world_recount(ee_world *world, char all)
+{
+    layer::obj<EEWorld>(world)->UpdatePlayerPopulationLimit(all != 0);
+}
+
+extern "C" void player_set_color(ee_player *player, float *rgb)
+{
+    layer::obj<EEPlayer>(player)->SetColor(GEColor(rgb[0], rgb[1], rgb[2]));
+}
+
+extern "C" void player_ai_start(ee_player *player)
+{
+    layer::obj<EEComputerPlayer>(player)->RefreshResourceCenters();
+}
+
+extern "C" void player_tech_researched(ee_player *player, int id)
+{
+    layer::obj<EEPlayer>(player)->EpochReached(id);
+}
+
+extern "C" uint8_t *game_tech_setup_flag_at(void)
+{
+    // EEWorld passes this bool to ApplySavedState. The test only reads it.
+    static_assert(sizeof gLoadingSavedGame == sizeof(uint8_t));
+    return reinterpret_cast<uint8_t *>(&gLoadingSavedGame);
+}
+
+extern "C" void set_diplomacy(ee_player *player, ee_player *other, int stance, int flag)
+{
+    // The final retail argument is a map pointer. All test calls pass null.
+    if (flag == 0)
+        layer::obj<EEPlayer>(player)->SetDiplomaticStance(layer::obj<EEPlayer>(other), stance, nullptr);
+}
+
+// over: EEWorld::CheckGameOver
+static int (*sVictoryCheck)(ee_world *);
+extern "C" int patch_victory_check(int (*hook)(ee_world *))
+{
+    sVictoryCheck = hook;
+    return hook != nullptr;
+}
+
+extern "C" long (*sNext_victory_check)(EEWorld*) __asm__(EE_MOD_DECORATED("", AGE_NEXT_victory_check));
+long EEWorld::CheckGameOver()
+{
+    return sVictoryCheck ? sVictoryCheck(layer::as<ee_world *>(this)) : sNext_victory_check(this);
+}
+
+extern "C" int world_victory_check(ee_world *world)
+{
+    return static_cast<int>(sNext_victory_check(layer::obj<EEWorld>(world)));
+}
+#endif

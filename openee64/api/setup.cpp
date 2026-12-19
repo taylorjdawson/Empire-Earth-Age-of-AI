@@ -193,3 +193,133 @@ extern "C" ee_setup_slot *setup_slot_at(const ee_setup *setup, int i)
 {
     return layer::as<ee_setup_slot *>(&layer::obj<EEGameOptions>(setup)->mPlayers[i]);
 }
+
+extern "C" void setup_set_unknown_3fc(ee_setup *setup, int v)
+{
+    layer::obj<EEGameOptions>(setup)->mCampaignChecksum = static_cast<uint32_t>(v);
+}
+
+extern "C" void setup_set_flag(ee_setup *setup, int i, uint8_t v)
+{
+    auto *options = layer::obj<EEGameOptions>(setup);
+    switch (i) {
+    case 0: options->mVictory = v != 0; break;
+    case 1: options->mLockTeams = v != 0; break;
+    case 2: options->mLockSpeed = v != 0; break;
+    case 3: options->mRevealMap = v != 0; break;
+    }
+}
+
+extern "C" void setup_slot_set_unknown_4(ee_setup_slot *slot, int v)
+{
+    layer::obj<EEGameOptionsPlayer>(slot)->mLoadedType = v;
+}
+
+extern "C" void setup_slot_set_unknown_1c(ee_setup_slot *slot, int v)
+{
+    // The map rewrite clears the ping. Preserve the bit pattern of the retail store.
+    auto& ping = layer::obj<EEGameOptionsPlayer>(slot)->mPing;
+    static_assert(sizeof ping == sizeof v);
+    memcpy(&ping, &v, sizeof ping);
+}
+
+extern "C" void setup_slot_set_unknown_30(ee_setup_slot *slot, int v)
+{
+    layer::obj<EEGameOptionsPlayer>(slot)->mTransferID = static_cast<uint32_t>(v);
+}
+
+// The retail word ends in padding. Never read it or overwrite a neighbour.
+extern "C" uint32_t setup_slot_get_flags(const ee_setup_slot *slot)
+{
+    const auto *p = layer::obj<EEGameOptionsPlayer>(slot);
+    return unsigned(p->mIsLocal) | (unsigned(p->mIsReady) << 8) | (unsigned(p->mB36) << 16);
+}
+
+extern "C" void setup_slot_set_flags(ee_setup_slot *slot, uint32_t v)
+{
+    auto *p = layer::obj<EEGameOptionsPlayer>(slot);
+    p->mIsLocal = (v & 0xffu) != 0;
+    p->mIsReady = (v & 0xff00u) != 0;
+    p->mB36 = (v & 0xff0000u) != 0;
+}
+
+extern "C" ee_setup *setup_lobby_source_at(void)
+{
+    // The join action copies GetLastGameOptions() from these same settings.
+    return layer::as<ee_setup *>(&gGamePreferences.GetSettings().mGameOptions);
+}
+
+extern "C" uint32_t server_get_seated(const ee_server *server)
+{
+    return server ? static_cast<uint32_t>(layer::obj<EEServer>(server)->mSendToSlots.size()) : 0;
+}
+
+#include "ee/EEAJoinOrHostAGame.h"
+#include "ee/EEAUserPauseGame.h"
+
+extern "C" ee_join_action *join_action_new(int mode, const char *player, const char *game)
+{
+    return layer::as<ee_join_action *>(new EEAJoinOrHostAGame(mode, UWideString(player), UWideString(game)));
+}
+
+// Retain the UI action queue and its reference counting. The native vtable
+// has a different destructor layout and cannot be copied by the C harness.
+class LobbyStep final : public EEAction {
+public:
+    explicit LobbyStep(void (*step)(void *)) : mStep(step) {}
+    void Virtual4() override { mStep(this); }
+    void Virtual8() override {}
+private:
+    void (*mStep)(void *);
+};
+
+extern "C" void *native_lobby_step(void (*step)(void *))
+{
+    return new LobbyStep(step);
+}
+
+extern "C" int native_pause_toggle(void)
+{
+    if (!gCommunications || !gUserInterface || !gCommunications->GetNumberOfCTsProcessedInPhysics()
+        || !gCommunications->IsServer())
+        return 0;
+    auto *action = new EEAUserPauseGame;
+    gUserInterface->PostAction(action);
+    action->Dereference();
+    return 1;
+}
+
+#if defined(__APPLE__)
+extern "C" int native_lobby_start(void)
+{
+    // The formless test only knows how to start a random map. Preserve
+    // the stock handler's checks, lock, seed, network message and settings.
+    if (!gCommunications || !gCommunications->IsServer() || gGameOptions.mLoadType != 0)
+        return -1;
+    EEUIELEStart start;
+    // ProcessEvent also returns kErrorOK when the lobby rejects a start.
+    // A rejected attempt must let the next poll retry after the delay.
+    auto *server = static_cast<EEServer *>(gCommunications);
+    if (!server->mLoadState)
+        start.ProcessEvent(nullptr, nullptr);
+    return server->mLoadState ? 0 : -1;
+}
+
+// over: EEUIManager::DisplayMessage
+static void (*sDialogObserver)(const void *);
+extern "C" int native_observe_dialog(void (*observe)(const void *))
+{
+    sDialogObserver = observe;
+    return observe != nullptr;
+}
+extern "C" void (*sNext_test_dialog)(EEUIManager*, const UWideString&, unsigned long, UIForm*,
+                                     EEUIFErrorCallback, bool) __asm__(EE_MOD_DECORATED("", AGE_NEXT_test_dialog));
+
+void EEUIManager::DisplayMessage(const UWideString& text, unsigned long alignment, UIForm* form,
+                                 EEUIFErrorCallback callback, bool flag)
+{
+    if (sDialogObserver)
+        sDialogObserver(&text);
+    sNext_test_dialog(this, text, alignment, form, callback, flag);
+}
+#endif

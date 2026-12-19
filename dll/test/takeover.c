@@ -117,9 +117,14 @@ internal void cmd_handover(char *out, const char *args) {
     // MADE as the game start makes a computer player
     _Alignas(8) uint8_t ws[32];
     wstring_init_text(ws, player_get_name(h) ? player_get_name(h) : "AI");
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+    extern ee_player *native_computer_player(void *, unsigned);
+    ee_player *p = native_computer_player(ws, n);
+#else
     ee_player *p = computer_player_alloc();
     if (!p) { wstring_free(ws); REPLY("error: no memory\n"); return; }
     player_construct(p, ws, (int)n);
+#endif
     wstring_free(ws);
     player_set_color(p, rgb);
     world_set_player(w, (int)n, p);
@@ -134,7 +139,14 @@ internal void cmd_handover(char *out, const char *args) {
     world_new_influence(w, map);
     ee_influence *inf = world_get_influence(w);
     for (struct grid_it it = grid_it_all(1); inf && grid_it_next(&it); )
-        if (it.td && unit_type_get_influence(it.td)) influence_add(inf, it.u, unit_get_x(it.u), unit_get_y(it.u));
+        if (it.td && unit_type_get_influence(it.td)) {
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+            extern void native_add_influence(ee_influence *, ee_unit *, int, int);
+            native_add_influence(inf, it.u, unit_get_x(it.u), unit_get_y(it.u));
+#else
+            influence_add(inf, it.u, unit_get_x(it.u), unit_get_y(it.u));
+#endif
+        }
     // its tech tree as the start sets it up, then the human's epoch, techs and improvements
     ee_tech_tree *tt = player_get_tech_tree(p), *ht = player_get_tech_tree(h);
     int techs = 0, imps = 0;
