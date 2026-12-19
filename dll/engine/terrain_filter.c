@@ -120,10 +120,18 @@ internal void __thiscall hook_tf_paint(ee_map *map, int x_lo, int x_hi, int y_hi
             if (!map_tile_of(map, x, y)) continue;
             if (!tf_corner_ok(map, x + 1, y + 1)) { g_tf_corners[0]++; continue; }
             if (ground_corner(map, x + 1, y + 1) / unit >= g_tf_water + 1.0f - TF_EPS) {
+#ifdef EE_MOD_NATIVE
+                native_editor_set_color(mesh, (unsigned long)x + 1, (unsigned long)y + 1, (unsigned long)set);
+#else
                 g_tc_set_color(mesh, (unsigned long)x + 1, (unsigned long)y + 1, (unsigned long)set);
+#endif
                 g_tf_corners[1]++;
             } else if (g_tf_water != TF_WATER_GAME) {
+#ifdef EE_MOD_NATIVE
+                native_editor_set_water(mesh, (unsigned long)x + 1, (unsigned long)y + 1);
+#else
                 g_tc_set_water(mesh, (unsigned long)x + 1, (unsigned long)y + 1);
+#endif
                 g_tf_corners[2]++;
             } else g_tf_corners[0]++;
         }
@@ -213,11 +221,19 @@ internal void tf_panel_delete(ee_se_terrain *p) {
     tf_read();
     for (int i = 0; i < TF_FIELDS + 2; i++) {
         ee_ui_control **c = i <= TF_FIELDS ? &g_tf_label[i] : &g_tf_combo;
+#ifdef EE_MOD_NATIVE
+        native_editor_delete(*c);
+#else
         if (*c) ((void (__thiscall *)(void *, int))(*(void ***)*c)[0])(*c, 1);
+#endif
         *c = NULL;
     }
     for (int i = 0; i < TF_FIELDS; i++) {
+#ifdef EE_MOD_NATIVE
+        native_editor_delete(g_tf_box[i]);
+#else
         if (g_tf_box[i]) ((void (__thiscall *)(void *, int))(*(void ***)g_tf_box[i])[0])(g_tf_box[i], 1);
+#endif
         g_tf_box[i] = NULL;
     }
     g_tf_panel = NULL;

@@ -449,3 +449,86 @@ extern "C" ee_corner *corner_row_at(const ee_corner_row *row, unsigned i)
         return nullptr;
     return layer::as<ee_corner *>(&r->mPoints[i]);
 }
+
+// Native terrain color indices are unsigned long, including inside every registered set.
+using EditorColors = std::vector<GEColor>;
+using EditorSets = std::vector<std::vector<unsigned long>>;
+using EditorColorHook = void (*)(void*, void*);
+static EditorColorHook sEditorColorTable;
+extern "C" void (*sNext_mesh_color_table)(GETerrainMesh*, EditorColors&)
+    __asm__(EE_MOD_DECORATED("?EEInstallTerrainPalette@@YAXPEAVGETerrainMesh@@AEAV?$vector@VGEColor@@V?$allocator@VGEColor@@@std@@@std@@@Z$next", AGE_NEXT_mesh_color_table));
+
+void EEInstallTerrainPalette(GETerrainMesh* inMesh, std::vector<GEColor>& inColors)
+{
+    if (sEditorColorTable) sEditorColorTable(inMesh, &inColors);
+    else sNext_mesh_color_table(inMesh, inColors);
+}
+
+static void editorSetColors(void* mesh, void* colors)
+{
+    sNext_mesh_color_table(static_cast<GETerrainMesh*>(mesh), *static_cast<EditorColors*>(colors));
+}
+
+extern "C" int patch_mesh_color_table(EditorColorHook hook, EditorColorHook *orig)
+{
+    if (!hook || !orig) return 0;
+    *orig = editorSetColors;
+    sEditorColorTable = hook;
+    return 1;
+}
+
+extern "C" void mesh_set_color_index(void *mesh, unsigned long x, unsigned long y, uint8_t i)
+{
+    static_cast<GETerrainMesh*>(mesh)->SetColorFromColorTableIndex(x, y, i);
+}
+
+extern "C" void terrain_refresh(void) { gCameraFollowing = false; }
+
+extern "C" float *mesh_color(void *mesh, unsigned slot)
+{
+    static_assert(sizeof(GEColor) == sizeof(float) * 3);
+    return &static_cast<GETerrainMesh*>(mesh)->mColorTable[slot].mRed;
+}
+
+extern "C" unsigned mesh_register_color_set(void *mesh, uint32_t *slots, unsigned n)
+{
+    std::vector<unsigned long> indices(slots, slots + n);
+    unsigned long id = 0;
+    static_cast<GETerrainMesh*>(mesh)->RegisterColorSet(indices, id);
+    return static_cast<unsigned>(id);
+}
+
+extern "C" uint8_t *mesh_color_sets(void *mesh, unsigned *n)
+{
+    auto& sets = static_cast<GETerrainMesh*>(mesh)->mRegisteredColorSets;
+    *n = static_cast<unsigned>(sets.size());
+    return reinterpret_cast<uint8_t*>(&sets);
+}
+
+extern "C" unsigned long *native_color_slots(uint8_t *sets, unsigned i, unsigned *n)
+{
+    auto& slots = (*reinterpret_cast<EditorSets*>(sets))[i];
+    *n = static_cast<unsigned>(slots.size());
+    return slots.data();
+}
+
+extern "C" ee_color_type *native_editor_color_type(unsigned i)
+{
+    static EETerrainTypeTable records[96]; // TP_TYPES
+    return layer::as<ee_color_type*>(&records[i]);
+}
+
+extern "C" void native_editor_set_color(void *mesh, unsigned long x, unsigned long y, unsigned long set)
+{
+    static_cast<GETerrainMesh*>(mesh)->SetColorSet(x, y, set);
+}
+
+extern "C" void native_editor_set_water(void *mesh, unsigned long x, unsigned long y)
+{
+    static_cast<GETerrainMesh*>(mesh)->SetWaterColorSet(x, y);
+}
+
+extern "C" int terrain_is_cliff(const ee_terrain *t)
+{
+    return layer::obj<EETerrainTable>(t)->mTerrainType == kTerrainCliff;
+}

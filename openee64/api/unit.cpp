@@ -1167,3 +1167,71 @@ extern "C" void unit_halt(ee_unit *u)
     unit_drop_goals(u, 0);
     unit_rest(u);
 }
+
+// The editor wraps two callers of EEPreviewPlacement. Keep the render collection caller independent.
+static void (*sEditorPreview)(float*);
+extern "C" void (*sNext_se_ghost_preview)(const GE2DPoint&)
+    __asm__(EE_MOD_DECORATED("?EEPreviewEditorPlacement@@YAXAEBVGE2DPoint@@@Z$next", AGE_NEXT_se_ghost_preview));
+
+void EEPreviewEditorPlacement(const GE2DPoint& inLocation)
+{
+    if (!sEditorPreview) return sNext_se_ghost_preview(inLocation);
+    float location[] = {inLocation.mX, inLocation.mY};
+    sEditorPreview(location);
+}
+
+extern "C" int patch_se_ghost_preview(void (*hook)(float*), int *of)
+{
+    *of = 2;
+    sEditorPreview = hook;
+    return hook ? 2 : 0;
+}
+
+extern "C" void ghosts_enter(void) { gWorld.mGhostUnitsLock->Enter(); }
+extern "C" void ghosts_leave(void) { gWorld.mGhostUnitsLock->Leave(); }
+extern "C" int ghosts_changed(void) { return gGhostUnitsChanged; }
+
+extern "C" ee_ghost_unit *ghost_unit_add(int type, ee_player *pl)
+{
+    auto* ghost = new EEGhostUnit(type, layer::obj<EEPlayer>(pl), false);
+    gWorld.AddGhostUnit(ghost);
+    return layer::as<ee_ghost_unit*>(ghost);
+}
+
+extern "C" void ghost_units_drop_last(void)
+{
+    auto& ghosts = gWorld.mGhostUnits;
+    if (ghosts.empty()) return;
+    auto* ghost = ghosts.back();
+    ghosts.pop_back();
+    delete ghost;
+}
+
+// While the caller owns the ghost lock, show stock just the first ghost for a block placement.
+// Keep the actual vector alive, including its capacity and every pointer in its tail.
+extern "C" void native_editor_preview(float *loc, int block)
+{
+    auto& ghosts = gWorld.mGhostUnits;
+    GE2DPoint location(loc[0], loc[1]);
+    if (!block || ghosts.empty()) return sNext_se_ghost_preview(location);
+    struct Restore {
+        std::vector<EEGhostUnit*>& current;
+        std::vector<EEGhostUnit*> saved;
+        ~Restore() { current.swap(saved); }
+    } restore{ghosts, {ghosts.front()}};
+    ghosts.swap(restore.saved);
+    sNext_se_ghost_preview(location);
+}
+
+extern "C" void native_editor_retain(ee_unit *unit) { layer::obj<EEUnit>(unit)->Reference(); }
+extern "C" void native_editor_release(ee_unit *unit) { layer::obj<EEUnit>(unit)->Dereference(); }
+
+extern "C" void ground_tell(int x_lo, int x_hi, int y_hi, int y_lo)
+{
+    if (gMiniMap) gMiniMap->RedrawRect(x_lo, x_hi, y_hi, y_lo);
+    if (gEffectManager) gEffectManager->ElevationChanged(x_lo, y_hi, x_hi, y_lo);
+    if (gMiniMap) gMiniMap->Refresh();
+}
+
+extern "C" int editor_get_world_player_count(void) { return static_cast<int>(gWorld.mMaxPlayers); }
+extern "C" void *native_editor_effects(void) { return gEffectManager; }

@@ -36,7 +36,16 @@ internal uint8_t g_tp_own[TP_SLOTS];     // 1: a colour of the map's own (a free
 internal uint8_t g_tp_rgb[TP_SLOTS][3];
 internal struct tp_type g_tp_type[TP_TYPES];   // the map's own colour types
 internal unsigned g_tp_types;
+#ifdef EE_MOD_NATIVE
+typedef unsigned long tp_slot;
+#define tp_slots native_color_slots
+#define tp_record native_editor_color_type
+#else
+typedef uint32_t tp_slot;
+#define tp_slots color_set_slots
+#define tp_record(i) ((ee_color_type *)g_tp_rec[i])
 internal uint8_t g_tp_rec[TP_TYPES + 1][256];  // their records in the terrain panel (only the id read), the "new" item's last
+#endif
 internal int g_tp_setup_in_load;               // its setup was a load's (the record taken already)
 internal ee_se_terrain *g_tp_panel;            // the editor's terrain panel, while it is
 internal unsigned g_tp_list_base;              // the game's items in its colour list
@@ -58,7 +67,7 @@ internal unsigned tp_parse(const uint8_t *p, uint32_t len) {
     }
     unsigned types = p && o < len ? p[o++] : 0;
     for (unsigned i = 0; i < types && o + 2 <= len && o + 2 + p[o + 1] <= len; i++, o += 2 + p[o + 1]) {
-        struct tp_type t = { .mode = p[o] & 15, .blend = p[o] >> 4, .n = p[o + 1] };
+        struct tp_type t = { .mode = (uint8_t)(p[o] & 15), .blend = (uint8_t)(p[o] >> 4), .n = p[o + 1] };
         int ok = t.mode <= TP_EACH && t.blend <= TP_OKLAB && t.n >= 1 && t.n <= TP_TYPE_SLOTS && g_tp_types < TP_TYPES;
         for (unsigned k = 0; ok && k < t.n; k++) ok = g_tp_own[t.slot[k] = p[o + 2 + k]];
         if (ok) g_tp_type[g_tp_types++] = t;
@@ -93,7 +102,7 @@ internal unsigned tp_owned(void) {
 }
 
 // sets a and b of n slots: the same colours in the same order
-internal int tp_same(void *mesh, const uint32_t *a, const uint32_t *b, unsigned n) {
+internal int tp_same(void *mesh, const tp_slot *a, const tp_slot *b, unsigned n) {
     for (unsigned k = 0; k < n; k++)
         if (a[k] >= TP_SLOTS || b[k] >= TP_SLOTS || memcmp(mesh_color(mesh, a[k]), mesh_color(mesh, b[k]), 3 * sizeof(float))) return 0;
     return 1;
@@ -112,12 +121,16 @@ internal void tp_list_sync(void) {
         for (unsigned k = 0; k < g_tp_type[i].n; k++)
             for (int j = 0; j < 3; j++) c[k][j] = (float)g_tp_rgb[g_tp_type[i].slot[k]][j] / 255.0f;
         se_color_list_add_colors(list, c, g_tp_type[i].n);
-        ee_color_type *t = (ee_color_type *)g_tp_rec[i];
+        ee_color_type *t = tp_record(i);
         color_type_set_id(t, TP_ID + i);
         color_type_set_set(t, g_tp_type[i].set);
         color_type_set_in_editor(t, 1);
         se_terrain_color_type_push(p, t);
     }
+#ifdef EE_MOD_NATIVE
+    // There is no native color dialog yet. Only list types that the editor can actually paint.
+    unsigned n = se_color_list_count(list);
+#else
     float hue[12][3];   // the "new" item (terrain_dialog.c): the hues round
     for (unsigned k = 0; k < 12; k++) {
         float h = (float)k / 2.0f, f = h - (float)(int)h;
@@ -125,38 +138,51 @@ internal void tp_list_sync(void) {
         memcpy(hue[k], rise[(int)h], sizeof hue[k]);
     }
     se_color_list_add_colors(list, hue, 12);
-    ee_color_type *t = (ee_color_type *)g_tp_rec[TP_TYPES];
+    ee_color_type *t = tp_record(TP_TYPES);
     color_type_set_id(t, TP_ID + TP_TYPES);
     color_type_set_in_editor(t, 1);
     se_terrain_color_type_push(p, t);
     unsigned n = se_color_list_count(list) - 1;   // without the "new" item
+#endif
     if (sel >= (int)g_tp_list_base && n) se_color_list_select(list, (unsigned)sel < n ? (unsigned)sel : n - 1, 0, 0);
 }
 
 internal void tf_panel_init(ee_se_terrain *p, ee_ui_form *form, int *index, void *font);   // terrain_filter.c
 internal void tf_panel_delete(ee_se_terrain *p);
-internal void *__thiscall hook_tp_panel_init(ee_se_terrain *p, uint32_t a, uint32_t b, int *index, ee_ui_form *form, void *font) {
-    tc_list_cliffs(1);
-    void *r = se_terrain_init(p, a, b, index, form, font);
-    tc_list_cliffs(0);
+internal void tp_made(ee_se_terrain *p, int *index, ee_ui_form *form, void *font) {
     tf_panel_init(p, form, index, font);
     ee_se_color_list *list = se_terrain_get_color_list(p);
     unsigned types = se_terrain_color_type_count(p), items = list ? se_color_list_count(list) : 0;
-    if (list && types == items && color_type_size() <= sizeof *g_tp_rec) {
+#ifndef EE_MOD_NATIVE
+    if (color_type_size() > sizeof *g_tp_rec) list = NULL;
+#endif
+    if (list && types == items) {
         g_tp_panel = p;
         g_tp_list_base = types;
         tp_list_sync();
     }
     if (g_log) log_locked("# terrain palette: the editor's colour list, %u of the game's%s, the map's own %u\n", items,
                           g_tp_panel == p ? "" : " (its types differ: left alone)", g_tp_panel == p ? g_tp_types : 0);
-    return r;
 }
 
-internal void *__thiscall hook_tp_panel_delete(ee_se_terrain *p, uint8_t flags) {
+internal void tp_closed(ee_se_terrain *p) {
     if (p == g_tp_panel) g_tp_panel = NULL;
     tf_panel_delete(p);
+}
+
+#ifndef EE_MOD_NATIVE
+internal void *__thiscall hook_tp_panel_init(ee_se_terrain *p, uint32_t a, uint32_t b, int *index, ee_ui_form *form, void *font) {
+    tc_list_cliffs(1);
+    void *r = se_terrain_init(p, a, b, index, form, font);
+    tc_list_cliffs(0);
+    tp_made(p, index, form, font);
+    return r;
+}
+internal void *__thiscall hook_tp_panel_delete(ee_se_terrain *p, uint8_t flags) {
+    tp_closed(p);
     return eeuifse_terrain_destroy(p, flags);
 }
+#endif
 
 // the editor's paint with a colour type: one of the map's own painted as a game's whose set is for the call the
 // type's (map_paint_colors reads only the set of the type it looks up)
@@ -189,9 +215,9 @@ internal void __thiscall hook_tp_color_table(void *mesh, void *colors) {
     g_tp_shared = 0;
     for (unsigned i = 0; i < n; i++) {
         unsigned ni, nj;
-        uint32_t *si = color_set_slots(sets, i, &ni);
+        tp_slot *si = tp_slots(sets, i, &ni);
         for (unsigned j = 0; j < i && ni; j++) {
-            uint32_t *sj = color_set_slots(sets, j, &nj);
+            tp_slot *sj = tp_slots(sets, j, &nj);
             if (nj != ni || si == sj || !tp_same(mesh, si, sj, ni)) continue;
             for (unsigned k = 0; k < ni; k++) g_tp_to[si[k]] = (uint8_t)sj[k];
             memcpy(si, sj, ni * sizeof *si);   // an earlier set's slots: shared already, if it shared
@@ -201,7 +227,7 @@ internal void __thiscall hook_tp_color_table(void *mesh, void *colors) {
     }
     for (unsigned i = 0; i < n; i++) {
         unsigned ni;
-        uint32_t *si = color_set_slots(sets, i, &ni);
+        tp_slot *si = tp_slots(sets, i, &ni);
         for (unsigned k = 0; k < ni; k++)
             if (si[k] < TP_SLOTS) g_tp_free[si[k]] = 0;
     }
@@ -248,7 +274,7 @@ internal void *tp_mesh(void) {
     uint8_t *sets = mesh_color_sets(mesh, &n);
     for (unsigned i = 0; i < g_tp_types; i++) {
         unsigned ns = 0;
-        const uint32_t *s = g_tp_type[i].set < n ? color_set_slots(sets, g_tp_type[i].set, &ns) : NULL;
+        const tp_slot *s = g_tp_type[i].set < n ? tp_slots(sets, g_tp_type[i].set, &ns) : NULL;
         int same = s && ns == g_tp_type[i].n;
         for (unsigned k = 0; same && k < ns; k++) same = s[k] == g_tp_type[i].slot[k];
         if (same) continue;
@@ -416,11 +442,16 @@ internal int terrain_filter_install(void);   // terrain_filter.c
 internal void terrain_palette_install(void) {
     g_tp_on = g_set.terrain_palette;
     int n = patch_mesh_color_table(hook_tp_color_table, &g_tp_color_table);   // without the palette too: the renderer's "a new map"
-    if (g_tp_on)
-        n += patch_map_paint_colors(hook_tp_paint_colors) +
-            patch_se_terrain_init(hook_tp_panel_init) + patch_se_terrain_delete(hook_tp_panel_delete) + terrain_dialog_install() +
-            terrain_cliffs_install() + terrain_filter_install();
-    if (g_log) fprintf(g_log, "# editor: terrain_palette=%d%s\n", g_tp_on, !g_tp_on ? "" : n == 6 + TC_HOOKS + TF_HOOKS ? " (hooked)" : " (FAILED)");
+    if (!g_tp_on) return;
+    n += patch_map_paint_colors(hook_tp_paint_colors);
+#ifdef EE_MOD_NATIVE
+    n += native_editor_terrain(tp_made, tp_closed);
+#else
+    n += patch_se_terrain_init(hook_tp_panel_init) + patch_se_terrain_delete(hook_tp_panel_delete);
+#endif
+    int dialog = terrain_dialog_install(), cliffs = terrain_cliffs_install(), filters = terrain_filter_install();
+    if (g_log) fprintf(g_log, "# editor: terrain palette %d/4, dialog %d/2, cliffs %d/%d, filters %d/%d\n",
+                       n, dialog, cliffs, TC_HOOKS, filters, TF_HOOKS);
 }
 
 // pipe: palette type add|set <i> flat <r g b> | ramp <n> [srgb|linear|oklab] <r g b> <r g b> | each <n> <r g b> x n - a
@@ -439,13 +470,17 @@ internal void tp_cmd_type(char *out, const char *args) {
     if (!strcmp(op, "delete")) { REPLY(tp_type_delete((unsigned)i) ? "ok: type %d deleted\n" : "error: no type %d\n", i); return; }
     if (!strcmp(op, "edit")) {
         if (!g_tp_panel || i < 0 || (unsigned)i >= g_tp_types) { REPLY("error: no editor or no type %d\n", i); return; }
+#ifdef _WIN32
         td_open(i, (int)(g_tp_list_base + (unsigned)i));
         REPLY("ok: the dialog closed, %u types\n", g_tp_types);
+#else
+        REPLY("error: no colour dialog on this platform, use palette type set\n");
+#endif
         return;
     }
     if (!strcmp(op, "select")) {
         ee_se_color_list *list = g_tp_panel ? se_terrain_get_color_list(g_tp_panel) : NULL;
-        if (!list || i < 0 || (unsigned)i > g_tp_types) { REPLY("error: no editor or no type %d\n", i); return; }
+        if (!list || i < 0 || (unsigned)i > g_tp_types || g_tp_list_base + (unsigned)i >= se_color_list_count(list)) { REPLY("error: no editor or no type %d\n", i); return; }
         se_color_list_select(list, g_tp_list_base + (unsigned)i, 1, 1);
         REPLY("ok: item %u of %u selected\n", g_tp_list_base + (unsigned)i, se_color_list_count(list));
         return;
