@@ -191,9 +191,26 @@ extern "C" uint8_t *sound_mgr_get_paused_end(const ee_sound_mgr *sm)
     return layer::as<uint8_t *>(paused.data() + paused.size());
 }
 
+// The C folder search retries on any error and returns the first error
+// if no fallback succeeds. Preserve that status across nested callbacks.
+struct FolderSearch;
+static thread_local FolderSearch* folderSearch;
+struct FolderSearch {
+    FolderSearch* outer = folderSearch;
+    bool tried = false;
+    long first = 0;
+    FolderSearch() { folderSearch = this; }
+    ~FolderSearch() { folderSearch = outer; }
+};
+
 extern "C" int32_t set_music_folder(void *conductor, const void *folder)
 {
-    return layer::as<int32_t>(sNext_music_folder(layer::obj<SEConductor>(conductor), *static_cast<const UWideString *>(folder)));
+    long result = sNext_music_folder(layer::obj<SEConductor>(conductor), *static_cast<const UWideString *>(folder));
+    if (folderSearch && !folderSearch->tried) {
+        folderSearch->first = result;
+        folderSearch->tried = true;
+    }
+    return result < INT32_MIN || result > INT32_MAX ? -1 : static_cast<int32_t>(result);
 }
 
 extern "C" void sound_at(float vol, float *pos, float *out_vol, float *out_pan, float *out_pitch, float range) {
@@ -303,7 +320,10 @@ extern "C" int patch_set_music_folder(MusicFolder hook)
 
 long SEConductor::SetMusicFolder(const UWideString& folder)
 {
-    return musicFolder ? musicFolder(this, &folder) : sNext_music_folder(this, folder);
+    if (!musicFolder) return sNext_music_folder(this, folder);
+    FolderSearch search;
+    int32_t status = musicFolder(this, &folder);
+    return status && search.first ? search.first : status;
 }
 
 // over: SESoundManager::SetMaxChannels

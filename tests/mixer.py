@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp)
     # Replace only the loader's imported slots. Keep all signatures and policy code.
     chain = (sound[sound.index('// over: SEConductor'):sound.index('extern "C" ee_sound_mgr *sound_manager')]
-             + body(sound, 'extern "C" int32_t set_music_folder(')
+             + sound[sound.index('struct FolderSearch;'):sound.index('extern "C" void sound_at(')]
              + sound[sound.index('// The manager and mixer may run'):]
              + display[display.index('// over: EEGetCameraRange'):display.index('// Render collection.')])
     chain, slots = re.subn(r'extern "C" ([^\n]+\(\*sNext_.*?\))\n    __asm__\([^\n]+;', r'extern "C" { \1; }', chain)

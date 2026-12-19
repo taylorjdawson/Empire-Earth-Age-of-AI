@@ -147,8 +147,25 @@ static void checkSound()
     SEConductor conductor;
     UWideString folder;
     assert(conductor.SetMusicFolder(folder) == -15 && musicCalls == 1);
-    assert(!patch_set_music_folder(nullptr) && patch_set_music_folder(set_music_folder));
+    static UWideString backup;
+    static bool retry;
+    assert(!patch_set_music_folder(nullptr));
+    assert(patch_set_music_folder([](void* owner, const void* path) {
+        int32_t result = set_music_folder(owner, path);
+        if (result && retry && !set_music_folder(owner, &backup)) return 0;
+        return result;
+    }));
     assert(conductor.SetMusicFolder(folder) == -15 && musicCalls == 2);
+    sNext_music_folder = [](SEConductor*, const UWideString&) { return 1L << 32; };
+    assert(conductor.SetMusicFolder(folder) == 1L << 32);
+    retry = true;
+    static bool success;
+    sNext_music_folder = [](SEConductor*, const UWideString& path) {
+        return &path == &backup ? (success ? 0L : -3L) : -(1L << 35);
+    };
+    assert(conductor.SetMusicFolder(folder) == -(1L << 35));
+    success = true;
+    assert(conductor.SetMusicFolder(folder) == 0);
 }
 
 static void checkCapture()
