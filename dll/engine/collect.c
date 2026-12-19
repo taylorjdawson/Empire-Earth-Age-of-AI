@@ -89,6 +89,9 @@ internal inline int uc_in_group(const uc_obj *o, ee_player *me, ee_unit *cu) {
 internal inline void uc_pick_add(ee_unit *u, void *t, float opacity) {
     if (!g_uc_during) pick_list_add(engine_display_pick_list_at(), u, t, opacity);
 }
+#ifdef EE_MOD_NATIVE
+internal int uc_frame_during(void) { return g_uc_during; }
+#else
 internal void __thiscall uc_hook_ground_pass(ee_ro_units *ro) { if (!g_uc_during) ro_units_ground_pass(ro); }
 internal void __thiscall uc_hook_pick_rect(ee_pick_list *l, void *rect, ee_player *pl, int32_t type, void *into) {
     if (!g_uc_during) pick_list_pick_units(l, rect, pl, type, into);
@@ -96,6 +99,7 @@ internal void __thiscall uc_hook_pick_rect(ee_pick_list *l, void *rect, ee_playe
 internal ee_unit *__thiscall uc_hook_pick_mouse(ee_pick_list *l, void *point, int32_t prefer) {
     return g_uc_during ? NULL : pick_list_pick_unit(l, point, prefer);
 }
+#endif
 internal void uc_smooth(ee_unit *u, float *t, const uc_obj *o) {
     uc_pose_v f, to;
     float a;
@@ -383,6 +387,7 @@ internal int pt_blend(void *o, float ms, float *vals, int n, const float *cur) {
 }
 // (read, drawn and put back under g_fx_remake_cs: a step's end queues - moves - them on the simulation's thread beside
 // the frame's draws, collect_copy.c fx_build)
+#ifndef EE_MOD_NATIVE
 internal uint32_t __thiscall pt_hook_draw(ee_particle3d *o) {
     float *place = particle3d_place_at(o), *fade = particle3d_fade_at(o), *angles = particle3d_angles_at(o), cur[7], b[7];
     os_lock_enter(&g_fx_remake_cs);
@@ -405,6 +410,7 @@ internal uint32_t __thiscall pt_hook_draw2d(ee_particle2d *o) {
     os_lock_leave(&g_fx_remake_cs);
     return r;
 }
+#endif
 // A WATER SPLASH BETWEEN STEPS (the player, 2026-11-15: "the water splash effect (projectile hit) dosnt animate smothly,
 // it jumps back and fort a bit"). A shot's splash on the water (EEE3DWaterSplash) goes on by its progress, a step's ms
 // over its kind's life_ms each step; the view's test as the queues are made (vf9) copies it into drawn, and the draw
@@ -414,15 +420,10 @@ internal uint32_t __thiscall pt_hook_draw2d(ee_particle2d *o) {
 // progress is even in the game time, so its birth is taken once at its first sight (the game time then less its progress'
 // share of its life; seen again with a smaller progress, a new splash in the same memory) and its progress drawn is the
 // pieces' time since over its life - never past the game's own.
-internal uint32_t __thiscall ws_hook_draw(ee_water_splash *o) {
-    os_lock_enter(&g_fx_remake_cs);   // its Queue copies progress into drawn on the simulation's thread (pt_hook_draw)
-    float was = water_splash_get_drawn(o);
-    ee_graphic_effect *ge = water_splash_get_graphic_effect(o);
-    int life = ge ? graphic_effect_get_life_ms(ge) : 0;
+internal float ws_progress(void *o, float p, float was, int life) {
     if (g_uc_anim_smooth && g_cp_smooth == 1 && g_cp_cs_ok && life > 0) {
         pt_clock();
         LONGLONG t = g_pt_show_at;
-        float p = water_splash_get_progress(o);
         pt_e *e = pt_entry(o, t);
         if (e->n && (t - e->seen > rd_qpc_ms(250) || p < e->v[0][0])) e->n = 0;
         e->seen = t;
@@ -431,14 +432,37 @@ internal uint32_t __thiscall ws_hook_draw(ee_water_splash *o) {
         double d = g_pt_show_ms;
         if (d >= 0.0) {
             float q = (float)((d - e->ms[0]) / life);
-            water_splash_set_drawn(o, q < 0.0f ? 0.0f : q > p ? p : q > 1.0f ? 1.0f : q);
+            return q < 0.0f ? 0.0f : q > p ? p : q > 1.0f ? 1.0f : q;
         }
     }
+    return was;
+}
+#ifdef EE_MOD_NATIVE
+internal int pt_smoothing(void) { return g_uc_anim_smooth && g_cp_smooth == 1 && g_cp_cs_ok; }
+internal int pt_enter_draw(void) {
+    if (!g_fx_on && !pt_smoothing()) return 0;
+    os_lock_enter(&g_fx_remake_cs);
+    return 1;
+}
+internal void pt_leave_draw(void) { os_lock_leave(&g_fx_remake_cs); }
+internal int fx_remake_install(void) {
+    os_lock_init(&g_fx_remake_cs);
+    return g_fx_remake_hooked = patch_effect_passes(pt_enter_draw, pt_leave_draw, pt_blend, ws_progress);
+}
+#else
+internal uint32_t __thiscall ws_hook_draw(ee_water_splash *o) {
+    os_lock_enter(&g_fx_remake_cs);   // its Queue copies progress into drawn on the simulation's thread (pt_hook_draw)
+    float was = water_splash_get_drawn(o);
+    ee_graphic_effect *ge = water_splash_get_graphic_effect(o);
+    int life = ge ? graphic_effect_get_life_ms(ge) : 0;
+    if (g_uc_anim_smooth && g_cp_smooth == 1 && g_cp_cs_ok && life > 0)
+        water_splash_set_drawn(o, ws_progress(o, water_splash_get_progress(o), was, life));
     uint32_t r = eee3_d_water_splash_draw(o);
     water_splash_set_drawn(o, was);
     os_lock_leave(&g_fx_remake_cs);
     return r;
 }
+#endif
 // THE FARMS' STALKS SWAYING BETWEEN STEPS (with the animation's: picture collect anim; the player, 2026-11-13: "do the
 // weat next, it looks like an uv animation"; then "its not smooth and also broken now": the first try moved the tops'
 // texture coordinates, the wheat thin strands): a farm's stalks are a mesh of its effect (EEE3DFarm), and they sway by
@@ -679,7 +703,9 @@ internal fsw_result __thiscall fsw_hook_update(ee_farm_fx *o) {
 // round that place; back to a loop's start: the two by the fraction). Counted from the frame itself, the game's own
 // values of a frame the walk had none for (frame 14 at 0.55 where the walk draws 13 at 0.55) put the top a frame ahead
 // and back: a jump there and back in two frames of the recording.
+#ifndef EE_MOD_NATIVE
 internal model_prepare_fn g_mt_orig;
+#endif
 internal transform_mul_fn g_mt_apply;
 internal void mt_quat(const float r[9], float q[4]) {   // a turn's 3 x 3 (by row) as a quaternion (w, x, y, z)
     float t = r[0] + r[4] + r[8];
@@ -755,6 +781,7 @@ internal const float *mt_frame_used(ee_model *m, uint32_t f, uint32_t nx, float 
     if (!g_uc_anim_smooth || g_cp_smooth != 1 || !g_mt_apply) return model_get_frame_transforms(m) + f * 16;
     return mt_frame(m, f, nx, fr, x);
 }
+#ifndef EE_MOD_NATIVE
 internal void mt_prepare(ee_model *m) {   // PrepareTransforms (engine 0x317F1) with the frames' transformations blended
     float x[16], y[16];
     const float *src = mt_frame(m, model_get_frame(m), model_get_next_frame(m), model_get_fraction(m), x);
@@ -770,6 +797,7 @@ internal void __thiscall mt_hook_prepare(ee_model *m) {
     if (!g_uc_anim_smooth || g_cp_smooth != 1 || !g_mt_apply || !model_get_frame_transforms(m)) { g_mt_orig(m); return; }
     mt_prepare(m);
 }
+#endif
 // after the walk: the followed object's step on the screen, while it moves
 internal void uc_smooth_probe(void) {
     if (!g_cp_smooth || !g_cs_u) return;
@@ -2242,9 +2270,9 @@ internal void collect_install(void) {
 #endif
 #ifndef EE_MOD_NATIVE
     int fx_of = 0;
-#endif
     if (!patch_particle3d_draw(pt_hook_draw) && g_log) fprintf(g_log, "# collect: the flying pieces' draw NOT hooked\n");
     if (!patch_particle2d_draw(pt_hook_draw2d) && g_log) fprintf(g_log, "# collect: the flames' and smoke's draw NOT hooked\n");
+#endif
 #ifdef EE_MOD_NATIVE
     if (!patch_farm_pass2(fsw_hook_draw) && g_log) fprintf(g_log, "# collect: farm draw unavailable\n");
     if (!patch_farm_step(fsw_hook_update) && g_log) fprintf(g_log, "# collect: farm step unavailable\n");
@@ -2252,10 +2280,15 @@ internal void collect_install(void) {
     if (!patch_farm_fx_draw(fsw_hook_draw) && g_log) fprintf(g_log, "# collect: the farms' stalks' draw NOT hooked\n");
     if (!patch_farm_fx_update(fsw_hook_update) && g_log) fprintf(g_log, "# collect: the farms' sway step (left out where the draw sways) NOT hooked\n");
 #endif
+#ifdef EE_MOD_NATIVE
+    g_mt_apply = transform_mul_export();
+    if (!patch_model_transforms(pt_smoothing, mt_blend) && g_log) fprintf(g_log, "# collect: model transforms unavailable\n");
+#else
     if (!patch_water_splash_draw(ws_hook_draw) && g_log) fprintf(g_log, "# collect: the water splashes' draw NOT hooked\n");
     g_mt_apply = transform_mul_export();
     if ((!g_mt_apply || !patch_prepare_transforms(mt_hook_prepare, &g_mt_orig)) && g_log)
         fprintf(g_log, "# collect: the models' frame transformations NOT blended (PrepareTransforms not hooked)\n");
+#endif
     if (!fx_remake_install() && g_log) fprintf(g_log, "# collect: the rain's, snow's and Prophets' effects' draws NOT hooked (left out of the frames during a step)\n");
 #ifdef EE_MOD_NATIVE
     if (!patch_scene_effects(fx_hook_scene_release) && g_log) fprintf(g_log, "# collect: scene cleanup unavailable\n");
@@ -2267,8 +2300,14 @@ internal void collect_install(void) {
                             patch_heli_crash_effect(us_hook_crash_effect) && patch_air_crash_splash(us_hook_crash_splash) &&
                             patch_heli_crash_splash(us_hook_crash_splash) && patch_unit_remove_effect(us_hook_remove_effect)) && g_log)
         fprintf(g_log, "# collect: the wrecks' effects NOT hooked (the game's splash and crash where it has them)\n");
+#ifdef EE_MOD_NATIVE
+    // Register the scoped decisions, but they do not authorize a copied producer.
+    int passes = patch_frame_passes(uc_frame_during);
+    g_uc_during_ok = passes && g_uc_installed;
+#else
     g_uc_during_ok = g_uc_installed && patch_units_ground_pass(uc_hook_ground_pass) && patch_units_pick_rect(uc_hook_pick_rect) &&
                      patch_units_pick_mouse(uc_hook_pick_mouse);
+#endif
     // [display] units_smooth: the walk, its fills and the steps' copy the mod's, the moving on, and during the steps -
     // with the own renderer only: the steps' copy is made at a step's end by its world lock hooks (render_3d.c
     // rd_hook_write_unlock), which a wrapper's game hasn't got. There every frame took the first copy again while

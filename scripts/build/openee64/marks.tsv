@@ -230,3 +230,15 @@ patch_missile_aim	EEFindMissileLocation	void EEFindMissileLocation(EEComplexUnit
 native_reload	EEComplexUnit::StartReloadTimer	void EEComplexUnit::StartReloadTimer(long inReloadTime)	src/Empire Earth/Units/EEComplexUnit.cpp
 patch_order_marks_all	EEGroupMarkerLimitReached	bool EEGroupMarkerLimitReached(long inCount)	src/Empire Earth/Communications/EEClient.cpp
 native_game_strings	EEModGetText	bool EEModGetText(long inID, UWideString& outString)	src/Empire Earth/Mods/EEModStrings.cpp
+patch_frame_passes	EERenderObject::PrepareFrameTerrain	void EERenderObject::PrepareFrameTerrain()	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_frame_passes	EERenderObject::PickFrameUnits	void EERenderObject::PickFrameUnits(const GERectangle& inRectangle, EEPlayer* inPlayer)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_frame_passes	EERenderObject::PickFrameUnit	EEUnit* EERenderObject::PickFrameUnit()	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_effect_passes	EEE3DRain::DrawPass6	long EEE3DRain::DrawPass6()	src/Empire Earth/Graphics Thread/EEE3DRain.cpp
+patch_effect_passes	EEE3DSnow::DrawPass6	long EEE3DSnow::DrawPass6()	src/Empire Earth/Graphics Thread/EEE3DSnow.cpp
+patch_effect_passes	EEE3DDisease::DrawPass5	long EEE3DDisease::DrawPass5()	src/Empire Earth/Graphics Thread/EEE3DDisease.cpp
+patch_effect_passes	EEE3DVirus::DrawPass5	long EEE3DVirus::DrawPass5()	src/Empire Earth/Graphics Thread/EEE3DVirus.cpp
+patch_effect_passes	EEE3DHurricane::DrawPass6	long EEE3DHurricane::DrawPass6()	src/Empire Earth/Graphics Thread/EEE3DHurricane.cpp
+patch_effect_passes	EEE3DParticle::DrawPass6	long EEE3DParticle::DrawPass6()	src/Empire Earth/Graphics Thread/EEE3DParticle.cpp
+patch_effect_passes	EEE2DParticle::DrawPass6	long EEE2DParticle::DrawPass6()	src/Empire Earth/Graphics Thread/EEE2DParticle.cpp
+patch_effect_passes	EEE3DWaterSplash::DrawPass6	long EEE3DWaterSplash::DrawPass6()	src/Empire Earth/Graphics Thread/EEE3DWaterSplash.cpp
+patch_model_transforms	GEModel::PrepareTransforms	void GEModel::PrepareTransforms()	src/Low-Level Engine/Graphics Engine/GEModel.cpp
