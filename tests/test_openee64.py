@@ -175,6 +175,7 @@ class Arm64Control(unittest.TestCase):
             'RTSUnit::FreeNode': 'api/unit.cpp',
             'EEUnit::TakeHit': 'api/unit.cpp',
             'EEActiveGroup::MakeSlotGoal': 'api/formation.cpp',
+            'EEUUTargetSearch::IsCandidate': 'api/attack.cpp',
         }
         self.assertEqual(set(result['targets']), set(control['targets']) | set(additions) |
                          {'EEPlayer::AddGatheredResource'})
@@ -198,7 +199,7 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 117)
+        self.assertEqual(len(overrides), 118)
         self.assertEqual(overrides, labels)
         targets = {override_texts.demangled(n) for n in overrides}
         self.assertFalse(check.manual_fallbacks(edges, targets, override_texts.demangled))
@@ -217,14 +218,16 @@ class Arm64Control(unittest.TestCase):
                    'ui_font_numbers', 'ui_font_title', 'ui_control_change_font', 'edit_box_set_rectangle',
                    'edit_box_set_text', 'edit_text', 'edit_box_set_caret', 'edit_box_tabbed_to',
                    'edit_box_select_text', 'player_get_next_pop_cap', 'player_set_next_pop_cap',
-                   'goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal'}
+                   'goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal',
+                   'target_ok', 'target_search_get_unit', 'target_search_get_player'}
         self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys() - removed)
         self.assertNotIn('tile_is_space', result['stubs']['missing'])
         self.assertIn('ai/defence.c:dock_sail_tile', result['direct_calls']['tile_is_space'])
         self.assertIn('engine/mapgen.c:mg_kind', result['direct_calls']['tile_is_space'])
         self.assertEqual(gaps['left_out_calls'].keys(), control['problems']['left_out_calls'].keys()
                          - {'patch_human_stock_add', 'patch_shore_to_unload', 'patch_unload_ctor',
-                            'patch_slot_goal', 'patch_attack_alert', 'patch_goalset_read', 'patch_unit_node_free'})
+                            'patch_slot_goal', 'patch_attack_alert', 'patch_goalset_read', 'patch_unit_node_free',
+                            'patch_target_ok'})
         calls = result['direct_calls']
         for name in ('player_get_next_pop_cap', 'player_set_next_pop_cap'):
             self.assertNotIn(name, result['stubs']['missing'])
@@ -232,6 +235,10 @@ class Arm64Control(unittest.TestCase):
         for name in ('goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal'):
             self.assertNotIn(name, result['stubs']['missing'])
             self.assertIn('ai/heroes.c:' + ('heroes_tick' if name == 'goal_is_heal' else 'hr_restale'), calls[name])
+        for name in ('target_ok', 'target_search_get_unit', 'target_search_get_player'):
+            self.assertNotIn(name, result['stubs']['missing'])
+            self.assertEqual(calls[name], ['game/world.c:hook_target_ok'])
+        self.assertEqual(calls['patch_target_ok'], ['game/world.c:target_skip_add'])
         self.assertEqual(calls['native_launch_attack_group'], ['ai/attack.c:ag_launch'])
         self.assertIn('ai/army.c:outdated_attack', calls['ag_launch'])
         self.assertEqual(calls['patch_formation_goals'], ['engine/groupmove.c:groupmove_install'])

@@ -48,6 +48,8 @@ for owner, hooks in {
         assert {caller for caller, name in edges if name == hook} == {owner}, hook
 assert ('hook_cit_wanted', 'unit_mgr_citizens_wanted') in edges
 assert ('unit_goal', 'unit_assign_goal') in edges
+assert {owner for owner, name in edges if name == 'target_skip_add'} == {'groupmove_install', 'spoils_install'}
+assert ('target_skip_add', 'patch_target_ok') in edges
 
 # Preserve both installers where land and ship movement share one engine entry.
 rows = (root / 'scripts/build/openee64/marks.tsv').read_text().splitlines()
@@ -62,9 +64,11 @@ for target_name, suffix in [('Accelerate', 'speed_step'), ('TurnToward', 'turn_t
 labels = dict(re.findall(r'#define AGE_NEXT_(\w+) "(.+?)\$next"', (folder / 'api/gen/next.h').read_text()))
 host = []
 for unit in ['AI_Thread__EECPUnitManager', 'AI_Thread__EECPCivilizationManager',
-             'AI_Thread__EECPResourceManager', 'Units__EEUnit']:
+             'AI_Thread__EECPResourceManager', 'Units__EEUnit', 'User_Interface_Thread__EEFOFindNewTargetNearOldTarget']:
     with (game / 'obj' / ('Empire_Earth__' + unit + '.cpp.entry.ll')).open() as stream:
         host.extend(calls(stream))
+assert sum(name == labels['target_ok'] for _, name in host) == 4
+assert not any(name == labels['target_ok'] + '$base' for _, name in host)
 civilization = '_ZN23EECPCivilizationManager6UpdateEm'
 opening = (civilization, labels['citizens_wanted'])
 update = (civilization, labels['citizen_update'])

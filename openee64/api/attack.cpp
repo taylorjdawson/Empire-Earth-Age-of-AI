@@ -213,6 +213,44 @@
 #include "ee/EEModOverride.h"
 #include "api/layer.h"
 
+// over: EEUUTargetSearch::IsCandidate
+// Both automatic search loops call this same method. The C hook runs the
+// original test first, then lets the formation and surrender rules veto it.
+extern "C" { typedef char (*target_ok_hook)(ee_target_search *, ee_unit *); }
+static target_ok_hook sHook_target_ok;
+extern "C" int patch_target_ok(target_ok_hook h, int *of)
+{
+    if (of)
+        *of += 4;
+    if (!h || (sHook_target_ok && sHook_target_ok != h))
+        return 0;
+    sHook_target_ok = h;
+    return 4;
+}
+
+extern "C" bool (*sNext_target_ok)(EEUUTargetSearch*, EEComplexUnit*) __asm__(EE_MOD_DECORATED("?IsCandidate@EEUUTargetSearch@@QEAA_NPEAVEEComplexUnit@@@Z$next", AGE_NEXT_target_ok));
+bool EEUUTargetSearch::IsCandidate(EEComplexUnit* inTarget)
+{
+    if (!sHook_target_ok)
+        return sNext_target_ok(this, inTarget);
+    return sHook_target_ok(layer::as<ee_target_search *>(this), layer::as<ee_unit *>(inTarget)) != 0;
+}
+
+extern "C" char target_ok(ee_target_search *searcher, ee_unit *u)
+{
+    return sNext_target_ok(layer::obj<EEUUTargetSearch>(searcher), layer::obj<EEComplexUnit>(u)) ? 1 : 0;
+}
+
+extern "C" ee_unit *target_search_get_unit(const ee_target_search *o)
+{
+    return layer::as<ee_unit *>(layer::obj<EEUUTargetSearch>(o)->mUnit);
+}
+
+extern "C" ee_player *target_search_get_player(const ee_target_search *o)
+{
+    return layer::as<ee_player *>(layer::obj<EEUUTargetSearch>(o)->mPlayer);
+}
+
 // The unit-target mission in ag_launch. Let OpenEE64 own the task reference,
 // strategy and vector storage, as in EESMEffect::CreateAIMilitaryGroup.
 extern "C" ee_attack_group *native_launch_attack_group(ee_player *pl, const int *serials, int n,
