@@ -250,3 +250,7 @@ patch_srand	EESeedGameRandom	void EESeedGameRandom(unsigned int inSeed)	src/Empi
 patch_skip_intro	EEPlayIntroMovies	void EEPlayIntroMovies(bool inSkipMovies)	src/Empire Earth/Empire Earth/Empire Earth.cpp
 patch_train_citizens	EECPUnitManager::BalanceProduction	void EECPUnitManager::BalanceProduction(EEComplexUnit* inUnit)	src/Empire Earth/AI Thread/EECPUnitManager.cpp
 patch_gather	EECPResourceManager::SendToGather	void EECPResourceManager::SendToGather(EEComplexUnit* inUnit, EEUnit* inResource, EEUnit* inStorage)	src/Empire Earth/AI Thread/EECPResourceManager.cpp
+patch_air_crash_effect	EEAirplaneCrashEffect	long EEAirplaneCrashEffect(EEEffectManager* inManager, EEUnit* inUnit, EEGraphicEffect* inEffect)	src/Empire Earth/Physics Thread/EEPMAirplane.cpp
+patch_heli_crash_effect	EEHelicopterCrashEffect	long EEHelicopterCrashEffect(EEEffectManager* inManager, EEUnit* inUnit, EEGraphicEffect* inEffect)	src/Empire Earth/Physics Thread/EEPMHelicopter.cpp
+patch_air_crash_splash	EEAirplaneCrashSplash	long EEAirplaneCrashSplash(EEEffectManager* inManager, GE3DPoint& inPoint, EEGraphicEffect* inEffect)	src/Empire Earth/Physics Thread/EEPMAirplane.cpp
+patch_heli_crash_splash	EEHelicopterCrashSplash	long EEHelicopterCrashSplash(EEEffectManager* inManager, GE3DPoint& inPoint, EEGraphicEffect* inEffect)	src/Empire Earth/Physics Thread/EEPMHelicopter.cpp
