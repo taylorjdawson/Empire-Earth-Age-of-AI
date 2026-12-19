@@ -225,6 +225,22 @@ class Lowering(unittest.TestCase):
 
 # Compare the event groups separately so a new overloaded function cannot
 # displace one of the existing entries in the manifest.
+MODULE_ENTRIES = {
+    '_ZN15EEGraphicObject17AcquireMediaModelERK12EEMediaModel':
+        ('presentation', 'ptr (ptr, ptr)', 'Empire Earth/Data Pre-Loading Thread/EEGraphicObject.cpp'),
+    '_ZN15EEEffectManager6UpdateEv':
+        ('simulation', 'void (ptr)', 'Empire Earth/Graphics Thread/EEEffectManager.cpp'),
+    '_Z21EEAirplaneCrashEffectP15EEEffectManagerP6EEUnitP15EEGraphicEffect':
+        ('simulation', 'i64 (ptr, ptr, ptr)', 'Empire Earth/Physics Thread/EEPMAirplane.cpp'),
+    '_Z21EEAirplaneCrashSplashP15EEEffectManagerR9GE3DPointP15EEGraphicEffect':
+        ('simulation', 'i64 (ptr, ptr, ptr)', 'Empire Earth/Physics Thread/EEPMAirplane.cpp'),
+    '_Z23EEHelicopterCrashEffectP15EEEffectManagerP6EEUnitP15EEGraphicEffect':
+        ('simulation', 'i64 (ptr, ptr, ptr)', 'Empire Earth/Physics Thread/EEPMHelicopter.cpp'),
+    '_Z23EEHelicopterCrashSplashP15EEEffectManagerR9GE3DPointP15EEGraphicEffect':
+        ('simulation', 'i64 (ptr, ptr, ptr)', 'Empire Earth/Physics Thread/EEPMHelicopter.cpp'),
+    '_Z23EECreateUnitDeathEffectP15EEEffectManagerP6EEUnitP15EEGraphicEffect':
+        ('simulation', 'void (ptr, ptr, ptr)', 'Empire Earth/Units/EEUnit.cpp'),
+}
 PASS_UI = {
     'EEDrawChatName', 'EEE2DParticle::DrawPass6', 'EEE3DDisease::DrawPass5', 'EEE3DHurricane::DrawPass6',
     'EEE3DParticle::DrawPass6', 'EEE3DRain::DrawPass6', 'EEE3DSnow::DrawPass6', 'EEE3DVirus::DrawPass5',
@@ -347,10 +363,16 @@ class Arm64Control(unittest.TestCase):
         passes = {e['name']: override_texts.demangled(e['name']) for e in marks
                   if override_texts.demangled(e['name']) in PASS_UI | PASS_SIM | PASS_AI}
         self.assertEqual(len(passes), 36)
-        self.assertEqual(len(marks), 660)
+        self.assertEqual(len(marks), 667)
+        module = {e['name']: (e['kind'], e['signature'], e['unit']) for e in marks
+                  if e['name'] in MODULE_ENTRIES}
+        self.assertEqual(module, MODULE_ENTRIES)
+        prior_marks = [e for e in marks if e['name'] not in module]
+        self.assertEqual(sha256((json.dumps(prior_marks, indent=1) + '\n').encode()).hexdigest(),
+                         '2a0766567d865830c218837ca1531f5da2a35d9361de338a43d62f0c8c7fec22')
         for kind, names in [('presentation', PASS_UI), ('simulation', PASS_SIM), ('ai', PASS_AI)]:
             self.assertEqual({passes[e['name']] for e in marks if e['name'] in passes and e['kind'] == kind}, names)
-        old_marks = [e for e in marks if e['name'] not in passes]
+        old_marks = [e for e in prior_marks if e['name'] not in passes]
         self.assertEqual(sha256((json.dumps(old_marks, indent=1) + '\n').encode()).hexdigest(),
                          '80c6b9aa6c3c14ef5d249fae409e6f4665f88b135aec7fcddbc15d3cf16ae7b1')
         controls = {e['name']: override_texts.demangled(e['name']) for e in marks
@@ -371,7 +393,7 @@ class Arm64Control(unittest.TestCase):
         previous = [e for e in before if e['name'] not in events]
         self.assertEqual(sha256((json.dumps(previous, indent=1) + '\n').encode()).hexdigest(),
                          'dc88d43c606ad4ba71aa3c0e604c21a7adf3a2498a21f9b268a6e8328fdb3b1f')
-        added = set(extra) | {symbol} | set(events) | set(controls) | set(passes)
+        added = set(extra) | {symbol} | set(events) | set(controls) | set(passes) | set(module)
         self.assertEqual([e for e in marks if e['name'] not in added], control['marks'])
         for name, (kind, signature, unit) in extra.items():
             self.assertEqual([e for e in marks if e['name'] == name], [
@@ -396,14 +418,18 @@ class Arm64Control(unittest.TestCase):
         new_exports = {name + suffix for name in added for suffix in ('', '$base', '$slot')}
         new_exports.update({check.SUBGROUP_POP, check.PANE_SETTER, '_Z13UIGetPaneClipv'})
         new_exports.add('_Z31EEFindDisplayedGameOptionChoice18EEGameOptionChoicelRm')
+        new_exports.update({
+            '_ZN14GEModelManager12AcquireModelERK7UStringRNSt3__13mapImlNS3_4lessImEENS3_9allocatorINS3_4pairIKmlEEEEEEPFbP7GEModelPvESG_',
+            '_ZN14GEModelManager17LoadModelInternalERK7UStringRNSt3__13mapImlNS3_4lessImEENS3_9allocatorINS3_4pairIKmlEEEEEEbPFbP7GEModelPvESG_',
+        })
         self.assertEqual(set(plat.exported), set(control['exports']) | new_exports)
         self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(),
-                         '2a0766567d865830c218837ca1531f5da2a35d9361de338a43d62f0c8c7fec22')
+                         '610f6d362bab47befd1d906940a73b8e39a301b2a4d11a0297e34e51b02c8fe9')
         symbols = ''.join('_' + n + '\n' for n in sorted(plat.exported))
         self.assertEqual(sha256(symbols.encode()).hexdigest(),
-                         'e3405076bdba787d7cfb2ccc26ed0a18b723f55ff5e29e1f33fd67a4eeeeaff4')
+                         '1049c5a1411c3c9adaf886438844de49577a6b862bc2a48e46c3636eb0ac5fe6')
         texts = check.compile_ir(plat, gen.MOD, 2)
-        self.assertEqual(len(texts), 66)
+        self.assertEqual(len(texts), 69)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         report_callers(gaps)
@@ -605,6 +631,16 @@ class Arm64Control(unittest.TestCase):
             'NEWaitForSendTick': 'api/game.cpp',
             'RTSWaitForTimerTick': 'api/game.cpp',
         }
+        loading = {
+            'EEAirplaneCrashEffect': 'api/aircraft_effects.cpp',
+            'EEAirplaneCrashSplash': 'api/aircraft_effects.cpp',
+            'EEHelicopterCrashEffect': 'api/aircraft_effects.cpp',
+            'EEHelicopterCrashSplash': 'api/aircraft_effects.cpp',
+            'EEEffectManager::Update': 'api/effect_lifetime.cpp',
+            'EECreateUnitDeathEffect': 'api/effect_lifetime.cpp',
+            'EEGraphicObject::AcquireMediaModel': 'api/media_load.cpp',
+        }
+        additions.update(loading)
         additions.update(current)
         self.assertEqual(set(result['targets']), set(control['targets']) | set(additions) |
                          {'EEPlayer::AddGatheredResource', research})
@@ -628,10 +664,15 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 279)
+        self.assertEqual(len(overrides), 286)
+        self.assertEqual({override_texts.demangled(n) for n in module}, set(loading))
+        self.assertLessEqual(set(module), overrides)
+        prior_exports = ''.join(n + '\n' for n in sorted(overrides - set(module)))
+        self.assertEqual(sha256(prior_exports.encode()).hexdigest(),
+                         'c3b1beda655b197fae1ee60b4e91ac3f46f80fea5a53f4ebd6b76b442b9dc39a')
         introduced = {n for n in overrides if override_texts.demangled(n) in current}
         self.assertEqual(len(introduced), 39)
-        earlier = ''.join(n + '\n' for n in sorted(overrides - introduced))
+        earlier = ''.join(n + '\n' for n in sorted(overrides - set(module) - introduced))
         self.assertEqual(sha256(earlier.encode()).hexdigest(),
                          '9842c4ae3c1f75d65acedf6795748cbddd18d829f4708f3fd5b4ee10a636b277')
         self.assertLessEqual(set(extra) | set(events) | set(controls), overrides)
@@ -643,7 +684,7 @@ class Arm64Control(unittest.TestCase):
         reused = {name for name in overrides if override_texts.demangled(name) in inherited}
         self.assertEqual(len(reused), 8)
         # Require every override from 432c2a15 as well as the 64 additions.
-        prior = ''.join(n + '\n' for n in sorted(overrides - introduced - set(controls) - reused))
+        prior = ''.join(n + '\n' for n in sorted(overrides - set(module) - introduced - set(controls) - reused))
         self.assertEqual(sha256(prior.encode()).hexdigest(),
                          'eda6d0c2d223f47201bca12913c21d92f880cd485dc85a1dc5f2c978445af849')
         targets = {override_texts.demangled(n) for n in overrides}
@@ -667,6 +708,9 @@ class Arm64Control(unittest.TestCase):
         # path was the last user of the C locale uppercase helper.
         self.assertNotIn('__toupper', result['other_externals'])
         expected_externals.discard('__toupper')
+        # Only the folded wall extension builder used this intrinsic.
+        expected_externals.discard('llvm.maxnum.f64')
+        self.assertFalse({'wx_caps', 'wx_make'} & edges.keys())
         # Test allocation operators with a standalone arm64 SDK link probe.
         # No module objects or game code enter the probe.
         allocation = {'_ZnamRKSt9nothrow_t': 'native_tree_list', '_ZdaPvm': 'native_tree_delete',
@@ -700,6 +744,7 @@ class Arm64Control(unittest.TestCase):
                 expected = {'api/hooks_render.cpp:' + site}
                 if name == '_ZnamRKSt9nothrow_t':
                     expected.add('api/render_effect_queues.cpp:native_create_queues')
+                    expected.add('api/effect_lifetime.cpp:native_effect_pose')
                 if name == '_ZdaPvm':
                     expected.add('api/render_effect_queues.cpp:native_destroy_queues')
                 self.assertEqual(set(result['direct_calls'][name]), expected)
@@ -726,6 +771,7 @@ class Arm64Control(unittest.TestCase):
                          set(allocation) | sort_allocation | action_allocation | set(runtime) | {'snprintf'})
         owners = {name: {unit} for name, unit in intrinsics.items()}
         owners['llvm.is.fpclass.f32'].add('api/render_passes.cpp')
+        owners['llvm.umul.with.overflow.i64'].add('api/effect_lifetime.cpp')
         for intrinsic, units in owners.items():
             self.assertEqual({u for u, ir in texts.items() if '@' + intrinsic in ir}, units)
         for unit in sorted(set.union(*owners.values())):
@@ -743,7 +789,7 @@ class Arm64Control(unittest.TestCase):
         self.assertFalse(check.pane_gaps(edges, plat.exported))
         self.assertFalse(check.binding_gaps(edges, set(result['other_externals'])))
         self.assertFalse(check.RETAIL_DRAW.intersection(result['other_externals']))
-        removed = {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add', 'tile_is_space',
+        removed = {'graphics_lock', 'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add', 'tile_is_space',
                    'unload_site', 'unload_from_rm', 'game_attack_alert', 'game_op_delete',
                    'ui_font_numbers', 'ui_font_title', 'ui_control_change_font', 'edit_box_set_rectangle',
                    'edit_box_set_text', 'edit_text', 'edit_box_set_caret', 'edit_box_tabbed_to',
@@ -905,7 +951,13 @@ class Arm64Control(unittest.TestCase):
             'unit_mgr_train_citizens', 'wall_place', 'world_change_pop_total', 'world_get_pop_each', 'world_recount',
             'world_set_player_count', 'zone_get_drop',
         })
+        # The native media owner holds the lock. The retail callback and
+        # separate graphics_lock call must both disappear from the native path.
+        self.assertFalse({'graphics_lock', 'patch_acquire'} & edges.keys())
+        self.assertFalse(gaps['missing_calls'] or gaps['left_out_calls'])
         native_installers = {
+            'patch_acquire', 'patch_effects_step', 'patch_unit_remove_effect',
+            'patch_air_crash_effect', 'patch_air_crash_splash', 'patch_heli_crash_effect', 'patch_heli_crash_splash',
             'patch_aim', 'patch_allied_both', 'patch_chat_line_draw_text', 'patch_disease_draw', 'patch_error_box',
             'patch_gate_scans', 'patch_gather', 'patch_heal_work', 'patch_healable', 'patch_hurricane_draw',
             'patch_lets_pass', 'patch_limit_steps', 'patch_map_scales', 'patch_missile_aim', 'patch_order_marks_all',
@@ -1021,7 +1073,7 @@ class Arm64Control(unittest.TestCase):
             self.assertNotIn(name, result['stubs']['missing'])
         self.assertIn('ai/founding.c:found_own_ok', result['direct_calls']['player_get_stock'])
         with redirect_stdout(io.StringIO()):
-            self.assertFalse(check.check(texts, plat, gen.MOD))
+            self.assertTrue(check.check(texts, plat, gen.MOD))
 
 
 if __name__ == '__main__':
