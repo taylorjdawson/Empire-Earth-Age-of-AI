@@ -141,6 +141,46 @@ extern "C" void map_ground_set(ee_map *map, const float *h)
     }
 }
 
+extern "C" int setup_get_start_epoch(const ee_setup *o)
+{
+    return layer::as<int>(layer::obj<EEGameOptions>(o)->GetEpochStart());
+}
+
+extern "C" int setup_get_variant(const ee_setup *o)
+{
+    return layer::as<int>(layer::obj<EEGameOptions>(o)->GetVariant());
+}
+
+extern "C" void map_types_add(const char *name, const char *title, const char *generator)
+{
+    EERMGenerator entry;
+    entry.mName = name;
+    entry.mDisplayName = title;
+    entry.mModuleName = generator;
+    EERandomMap::sRandomMapGenerators.push_back(entry);
+}
+
+// The caller supplies physics units. Both games use the three-argument LoadCargo.
+extern "C" int unit_board(ee_unit *h, ee_unit *cargo, int force)
+{
+    return layer::as<int>(layer::obj<EEComplexUnit>(h)->LoadCargo(layer::obj<EEComplexUnit>(cargo), force != 0, false));
+}
+
+extern "C" void unit_set_yaw(ee_unit *o, float v)
+{
+    layer::obj<EEComplexUnit>(o)->mOrientation.SetYaw(v);
+}
+
+// The C caller may pass a float array. SetOrientationYPR writes just the rotation,
+// retaining the translation column and the last row of the caller's transformation.
+extern "C" void transform_orient(void *t, float yaw, float pitch, float roll)
+{
+    GETransformation rotation(false);
+    rotation.SetOrientationYPR(yaw, pitch, roll);
+    for (int row = 0; row < 3; ++row)
+        memcpy(static_cast<unsigned char*>(t) + row * sizeof rotation.mMatrix[0], rotation.mMatrix[row], 3 * sizeof(float));
+}
+
 extern "C" const char *map_type_name_text(const ee_map_type *t)
 {
     return layer::obj<EERMGenerator>(t)->mName.mString;
