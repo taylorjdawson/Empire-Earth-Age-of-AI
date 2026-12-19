@@ -4,8 +4,10 @@
 
 The Mac module links against OpenEE64 `8d58aaa406f3ac4c73510f480beaa0f22520204d`.
 All eight previously called blockers are clear. This is an experimental
-local build. Classic 1.0.7 remains separate. Live activation, game progress
-and multiplayer require separate evidence.
+local build. Classic 1.0.7 remains separate. A local AoC trial verified
+live activation, control of both computer opponents and economy updates.
+The [engine handoff](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
+tracks repeatability and the remaining multiplayer work.
 
 ## Reproduce
 
@@ -47,7 +49,7 @@ for t in clipping diplomacy_edit simulation camera_audio draw_records editor_inp
          startup editor_placement mixer render_walk \
          editor_controls camera_input render_fill player_events menu_guards wall_buffers \
          chat_waits match_setup scenario_tests render_passes scenario_harness \
-         aircraft_effects effect_lifetime media_load module_layout module_trial
+         aircraft_effects effect_lifetime media_load module_layout module_trial space_collision
 do
     "$PY" -IB "tests/$t.py" || exit 1
 done
@@ -301,10 +303,9 @@ the combined counts and the shared action dispatch.
 
 ## Next split
 
-1. Run the isolated classic control and two computer trial in sequence.
-   Check real override order, player takeover, economy rows and ticks with
-   the [private trial checker](a2-module-layout.md). A successful link or a
-   menu screenshot alone cannot prove those behaviors.
+1. Extend the [verified opening](a2-module-layout.md) to Planets Small.
+   Check spaceship contact during a live game. Verify that the mod
+   continues to place buildings, research and advance epochs.
 2. Exercise aircraft crashes, held effects, repeated wall loads, clipping
    and Option drag on the live build. Keep concurrent drawing disabled.
 3. Compare repeated seeded openings, saves and reloads. Investigate any

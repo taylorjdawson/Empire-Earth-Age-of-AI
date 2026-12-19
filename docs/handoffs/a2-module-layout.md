@@ -86,14 +86,22 @@ without AoC and omit `--aoc`. The harness reads the staged config via
 `EE_CONFIG`. Passing `--pt-rate` to the harness overwrites that file
 and loses the mod selection. Specify it only when staging.
 
-After signing and the coordinator's remaining launch checks, the proposed
-single-machine command is
+For the private macOS trial point EXE at the copied, signed executable.
+Use a fresh home and temporary directory and clear inherited EE_ flags.
+Set both HOME and CFFIXED_USER_HOME to the fresh home. Enable Skip Intro
+Movies and set Full Screen to zero in the staged config's Game section.
+Reserve #5 and verify no other game is running. Disable screenshots.
 
 ```sh
-"$PY" -IB "$OPENEE64/tools/harness/posix_game.py" \
-    --exe "$GAME/empire-earth" --data "$DATA" --out "$OUT" \
-    --exercise ai-game --seed 106 --ai-players 2 --lockstep \
-    --play-seconds 15 --map-type Continental
+cd "$OPENEE64" || exit 1
+"$PY" -IB -c 'import sys
+sys.path.insert(0, "tools/harness")
+import posix_game as g
+g.Game.capture = lambda *args: None
+sys.exit(g.main())' --exe "$EXE" --data "$DATA" --out "$OUT" \
+    --exercise ai-game --seed 106 --ai-players 2 --lockstep --sync \
+    --play-seconds 44 --map-type Continental --map-size Small \
+    --difficulty Easy --game-speed 'Very Fast' --capture-every 0
 ```
 
 Inspect the private `Mods/mods.log` for both native start messages in
@@ -101,8 +109,13 @@ order, no dropped mod or missing file, and the AI log under
 `Mods/Age of AI/ageofai` for loaded settings and personalities.
 Check tick progress, map-size labels, AI orders and a fresh save/reload.
 The marker check does not establish binary compatibility, signing,
-successful startup or actual override dispatch. This branch ran no host
-build, link, signing, live trial or multiplayer test.
+successful startup or actual override dispatch. The integrated trial on engine
+`8d58aaa4` caught a missing spaceship callback in AI `af162393`. The
+installer dropped its fourth argument. AI `42f1221e` registers it without
+clearing the three speed callbacks and logs zero for the unused stock
+slots. Its fresh trial passed with both computers active, 12 economy
+heartbeats each and 923 ticks of sampled progress. The harness terminates
+its own process at the end. Clean shutdown and multiplayer remain open.
 
 ## Read a completed private trial
 
@@ -133,8 +146,8 @@ rotated log or reused profile can give insufficient evidence. A pass
 does not prove individual orders, strategy quality, binary identity,
 multiplayer parity or clean shutdown.
 
-`"$PY" -IB tests/module_trial.py` passed 29 synthetic cases using the host
+`"$PY" -IB tests/module_trial.py` passed 31 synthetic cases using the host
 override-table writer. Cases include an omitted or duplicate override,
 a contradictory chain, reversed load order, stale sessions, missing or
-partial heartbeats, wrong slots and nonadvancing ticks. No private trial
-was read for this check.
+partial heartbeats, wrong slots, nonadvancing ticks, failed spaceship
+registration and nonzero values in unused stock columns.
