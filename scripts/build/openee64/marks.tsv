@@ -254,3 +254,5 @@ patch_air_crash_effect	EEAirplaneCrashEffect	long EEAirplaneCrashEffect(EEEffect
 patch_heli_crash_effect	EEHelicopterCrashEffect	long EEHelicopterCrashEffect(EEEffectManager* inManager, EEUnit* inUnit, EEGraphicEffect* inEffect)	src/Empire Earth/Physics Thread/EEPMHelicopter.cpp
 patch_air_crash_splash	EEAirplaneCrashSplash	long EEAirplaneCrashSplash(EEEffectManager* inManager, GE3DPoint& inPoint, EEGraphicEffect* inEffect)	src/Empire Earth/Physics Thread/EEPMAirplane.cpp
 patch_heli_crash_splash	EEHelicopterCrashSplash	long EEHelicopterCrashSplash(EEEffectManager* inManager, GE3DPoint& inPoint, EEGraphicEffect* inEffect)	src/Empire Earth/Physics Thread/EEPMHelicopter.cpp
+patch_effects_step	EEEffectManager::Update	void EEEffectManager::Update()	src/Empire Earth/Graphics Thread/EEEffectManager.cpp
+patch_unit_remove_effect	EECreateUnitDeathEffect	void EECreateUnitDeathEffect(EEEffectManager* inManager, EEUnit* inUnit, EEGraphicEffect* inEffect)	src/Empire Earth/Units/EEUnit.cpp

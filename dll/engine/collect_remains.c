@@ -561,10 +561,17 @@ internal int __thiscall us_hook_remove_effect(ee_effect_mgr *m, ee_unit *unit, v
         for (uint32_t i = 0; i < g_kc_n && !ours; i++) ours = g_kc[i].ship && g_kc[i].serial == s;
         os_lock_leave(&g_kc_cs);
     }
+#ifdef EE_MOD_NATIVE
+    // Native Kill's entry asks whether to suppress just this effect. Its next handler owns creation.
+    return ours;
+#else
     return ours ? 0 : effect_mgr_add_on_unit(m, unit, effect, handle, keeps, tag, goal);
+#endif
 }
+#ifndef EE_MOD_NATIVE
 internal float g_us_kept[UC_CORPSES][12];   // the game's matrices of the wrecks' units during the effects' step
 internal float *g_us_put[UC_CORPSES];
+#endif
 internal uint32_t g_us_fx_made;
 // the effects' step: each wreck's unit has the wreck's pose for its matrix meanwhile (the game's put back after), the
 // splashes and crashes the fall noted made first: an airplane's crash on its unit while the game still has it (it
@@ -588,20 +595,34 @@ internal void __thiscall us_hook_effects_step(ee_effect_mgr *m) {
             ee_unit *cu = k->gone ? NULL : unit_by_id((unsigned)k->serial);
             k->in_game = cu != NULL;
             if (cu) {
+#ifdef EE_MOD_NATIVE
+                float pose[12];
+                memcpy(pose, unit_matrix_at(cu), sizeof pose);
+                us_pose(k, pose);
+                if (native_effect_pose(cu, g_kc_n, pose)) n++;
+                else cu = NULL;   // no safe attachment, use the placed effect
+#else
                 float *mt = unit_matrix_at(cu), pose[16];
                 memcpy(g_us_kept[n], mt, sizeof g_us_kept[n]);
                 memcpy(pose, mt, sizeof g_us_kept[n]);
                 us_pose(k, pose);
                 memcpy(mt, pose, sizeof g_us_kept[n]);
                 g_us_put[n++] = mt;
+#endif
             }
-            if (k->fx_due & US_FX_SPLASH) effect_mgr_add_at(m, k->fx_at[0], unit_type_get_ground_gfx(k->ty), NULL), g_us_fx_made++;
-            if (k->fx_due & US_FX_BOOM) effect_mgr_add_at(m, k->fx_at[2], unit_type_get_impact_gfx(k->ty), NULL), g_us_fx_made++;
-            if (k->fx_due & US_FX_CRASH) {
+            // Neither native creation function accepts a missing graphic effect.
+            if (k->ty && (k->fx_due & US_FX_SPLASH)) {
+                void *fx = unit_type_get_ground_gfx(k->ty);
+                if (fx) effect_mgr_add_at(m, k->fx_at[0], fx, NULL), g_us_fx_made++;
+            }
+            if (k->ty && (k->fx_due & (US_FX_BOOM | US_FX_CRASH))) {
                 void *fx = unit_type_get_impact_gfx(k->ty);
-                if (cu && !k->heli) effect_mgr_add_on_unit(m, cu, fx, NULL, 0, 0, 0);
-                else effect_mgr_add_at(m, k->fx_at[1], fx, NULL);
-                g_us_fx_made++;
+                if (fx && (k->fx_due & US_FX_BOOM)) effect_mgr_add_at(m, k->fx_at[2], fx, NULL), g_us_fx_made++;
+                if (fx && (k->fx_due & US_FX_CRASH)) {
+                    if (cu && !k->heli) effect_mgr_add_on_unit(m, cu, fx, NULL, 0, 0, 0);
+                    else effect_mgr_add_at(m, k->fx_at[1], fx, NULL);
+                    g_us_fx_made++;
+                }
             }
             for (int b = 0; b < 10; b++)   // (ITS FLOATS ON THE GROUND TOO, its crown too: a break's small blast, a first touch's dust)
                 if (k->pt_due & (1 << b)) {
@@ -617,5 +638,7 @@ internal void __thiscall us_hook_effects_step(ee_effect_mgr *m) {
         os_lock_leave(&g_kc_cs);
     }
     effect_mgr_step(m);
+#ifndef EE_MOD_NATIVE
     for (uint32_t i = 0; i < n; i++) memcpy(g_us_put[i], g_us_kept[i], sizeof g_us_kept[i]);
+#endif
 }
