@@ -22,16 +22,19 @@ def fixture(work):
     bindings = (API / 'gen/game_api.h').read_text(encoding='latin-1').splitlines()
     prefixes = ('typedef uint8_t (__thiscall *load_file_fn)', 'int patch_load_file(', 'uint8_t load_file(',
                 'int fs_file_write(', 'int fs_file_read(', 'int fs_file_set_position(', 'int fs_file_get_position(',
-                'int fs_file_get_length(', 'int save_write(')
+                'int fs_file_get_length(', 'int save_write(', 'typedef void (__thiscall *mesh_color_table_fn)')
     declarations = [line for line in bindings if line.startswith(prefixes)]
     assert len(declarations) == len(prefixes)
     (work / 'declarations.inc').write_text('\n'.join(declarations) + '\n')
     palette = (ROOT / 'dll/engine/terrain_palette.c').read_text(encoding='latin-1')
     (work / 'palette.inc').write_text(
-        palette[palette.index('#define TP_SLOTS'):palette.index('internal mesh_color_table_fn')]
-        + palette[palette.index('internal uint8_t g_tp_free'):palette.index('internal uint8_t g_tp_rec')]
+        palette[palette.index('#define TP_SLOTS'):palette.index('internal ee_se_terrain *g_tp_panel')]
         + body(palette, 'internal unsigned tp_parse(') + body(palette, 'internal unsigned tp_owned(')
         + body(palette, 'internal uint32_t tp_save('))
+    (work / 'palette_load.inc').write_text(
+        body(palette, 'internal void tp_apply(') + body(palette, 'internal int tp_same(')
+        + body(palette, 'internal void __thiscall hook_tp_color_table(')
+        + body(palette, 'internal void tp_load('))
     game = (API / 'game.cpp').read_text()
     (work / 'native.inc').write_text(
         game[game.index('extern "C" int fs_file_get_length('):game.index('extern "C" float game_cos(')]

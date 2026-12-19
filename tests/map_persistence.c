@@ -18,11 +18,54 @@ static int calls;
 #include "palette.inc"
 #include "engine/map_file.c"
 
-static void tp_load(const uint8_t *p, uint32_t n) {
+// Exercise both load paths with synthetic mesh storage. The first two
+// sets share a color. The last index must never truncate to slot 12.
+static float colors[TP_SLOTS][3];
+static tp_slot slots[3];
+static int reserve;
+static void *g_fx_map;
+static void render_new_map(void) {}
+static void tp_register(void *mesh) { assert(mesh == colors); }
+static void tp_list_sync(void) {}
+static void *game_map(void) { return colors; }
+static void *tp_mesh(void) { return colors; }
+static void terrain_refresh(void) {
     assert(!map_file_loading());
     ++calls;
-    tp_parse(p, n);
 }
+static void reset_colors(void *mesh, void *input) {
+    assert(mesh == colors && !input);
+    memset(colors, 0, sizeof colors);
+    colors[12][0] = 0.5f;
+    slots[0] = 2;
+    slots[1] = 3;
+    slots[2] = reserve ? 12 : (1UL << 32) + 12;
+}
+static uint8_t *mesh_color_sets(void *mesh, unsigned *n) {
+    assert(mesh == colors);
+    *n = 3;
+    return (uint8_t *)slots;
+}
+static tp_slot *native_color_slots(uint8_t *sets, unsigned i, unsigned *n) {
+    assert(sets == (uint8_t *)slots && i < 3);
+    *n = 1;
+    return &slots[i];
+}
+static float *mesh_color(void *mesh, unsigned i) {
+    assert(mesh == colors && i < TP_SLOTS);
+    return colors[i];
+}
+#include "palette_load.inc"
+
+void build_palette(void) {
+    assert(map_file_loading());
+    g_tp_color_table = reset_colors;
+    hook_tp_color_table(colors, NULL);
+    assert(g_tp_shared == 1 && slots[1] == 2 && g_tp_to[3] == 2);
+    assert(g_tp_free[12] == !reserve);
+}
+void reserve_slot(int held) { reserve = held; }
+float red(void) { return colors[12][0]; }
 
 static int aoc;
 static int native_economy_aoc(void) { return aoc; }

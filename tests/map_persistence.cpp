@@ -13,6 +13,8 @@ extern "C" {
 void configure(int), color(int), order();
 int current_color(), record_color(), loading(), count_loads();
 unsigned quiet();
+void build_palette(), reserve_slot(int);
+float red();
 }
 
 enum { kErrorOK, kErrorNativeError, kErrorNotOpen, kErrorEndOfFile, kErrorBeyondEnd, kErrorFailed,
@@ -99,7 +101,7 @@ static UString name;
 static unsigned long stamp = (1UL << 38) + 31;
 static long saveError, memoryError;
 static int writes, reads, preview;
-static bool allowLoad = true, closeOnAppend = false;
+static bool buildMesh = false, allowLoad = true, closeOnAppend = false;
 static long save(const UString& title, unsigned long time, FSFile& header, FSFile& chunks)
 {
     ++writes;
@@ -127,6 +129,7 @@ static bool load(EEGameStateLoader*, FSFile& from)
     assert(mem.mCurrent == mem.bytes + 1);
     assert(status == memoryError);
     if (loading()) preview = record_color();
+    if (loading() && buildMesh && !status && allowLoad) build_palette();
     return !status && allowLoad;
 }
 static void stock(EEMSelectUnits *m, IDs& ids, unsigned long owner)
@@ -165,7 +168,17 @@ static void roundTrip()
     assert(file.mEnd == file.bytes + sizeof expected && !memcmp(expected, file.bytes, sizeof expected));
     color(9);
     assert(loader.Load(file) && preview == 25 && current_color() == 25 && count_loads() == 1);
-    assert(loader.Load(off) && !preview && !current_color());
+    assert(red() == 25 / 255.0f);
+    int beforeMesh = reads;
+    buildMesh = true;
+    assert(loader.Load(file) && red() == 25 / 255.0f);
+    reserve_slot(1);
+    assert(loader.Load(file) && !current_color() && red() == 0.5f);
+    reserve_slot(0);
+    assert(loader.Load(file) && current_color() == 25 && red() == 25 / 255.0f);
+    assert(loader.Load(off) && !preview && !current_color() && red() == 0.5f);
+    assert(reads == beforeMesh + 4);
+    buildMesh = false;
     color(7);
     allowLoad = false;
     int before = count_loads();
@@ -179,7 +192,7 @@ static void roundTrip()
     saveError = memoryError = 0;
     closeOnAppend = true;
     assert(WriteSaveGame(name, stamp, error, error) == kErrorNotWritable);
-    assert(writes == 6 && reads == 6);
+    assert(writes == 6 && reads == 9);
     for (unsigned i : {8, 20, 27}) {
         file.bytes[i] ^= 0xff;
         assert(loader.Load(file) && !preview && !current_color());
@@ -189,7 +202,7 @@ static void roundTrip()
         file.mEnd = file.bytes + n;
         assert(loader.Load(file) && !preview && !current_color());
     }
-    puts("PASS stock bytes, TPAL round trip, cursor, failed and truncated loads, LP64 time and statuses");
+    puts("PASS stock bytes, TPAL round trip with shared and reserved palette slots, cursor, failed and truncated loads, LP64 time and statuses");
 }
 
 static void selection()
