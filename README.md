@@ -1,6 +1,17 @@
 ![Empire Earth: Age of AI](docs/assets/title.jpg)
 *An unofficial fan mod. Not affiliated with or endorsed by the rights holders of Empire Earth.*
 
+## Apple Silicon fork
+
+The native Mac port is experimental and still stops before linking. Classic
+OpenEE64 1.0.7 uses the original AI. The instructions below describe the
+upstream mod. This fork keeps the Mac work on a separate branch.
+
+[Mac port source](https://github.com/taylorjdawson/Empire-Earth-Age-of-AI/tree/codex/a2-space-terrain)
+| [Matching engine and tests](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
+| [Agent guide](AGENTS.md)
+| [Upstream project](https://github.com/Grille/Empire-Earth-Age-of-AI)
+
 ## Human Foreword 
 
 This started as an experiment since I heard that Claude is very good at reverse engineering... well, that turned out to be a bit of an understatement, the fucking thing walks through binaries like it's open code. 
