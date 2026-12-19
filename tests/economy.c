@@ -23,6 +23,8 @@ static FILE *g_log;
 #define tech_get_tree(n) ((ee_tech_tree *)(n))
 #define tech_data_get_id(d) 17
 #define tech_tree_get_player_index(o) 3
+#define game_map() (&cp)
+#define unit_get_type_data(u) (u)
 #define game_time() 60000
 #define player_of_unit_mgr(u) (&cp)
 #define queue_room(...) room
@@ -84,17 +86,17 @@ void check_intel(void) {
     ee_unit hidden = {1, 19, 25, 0}, seen = {2, 7, 9, 1}, recalled = {3, 30, 40, 0};
     ee_player other = {2, &hidden};
     ee_intel_file file = {&other, 19, 19, 25, 25};
-    assert(!hif_counts(&cp, &file, &hidden, 1));
+    assert(!hif_filter(&cp, &file, &hidden, 1, 1));
     assert(!file.left && !file.top && !file.right && !file.bottom);
-    assert(!hif_counts(&cp, &file, &seen, 0));
-    assert(hif_counts(&cp, &file, &seen, 1));
+    assert(!hif_filter(&cp, &file, &seen, 0, 1));
+    assert(hif_filter(&cp, &file, &seen, 1, 1));
     assert(file.left == 7 && file.right == 7 && file.top == 9 && file.bottom == 9);
     g_hif_mem[1][intel_hash(3) & (HIF_MEM - 1)] = 3;
-    assert(hif_counts(&cp, &file, &recalled, 1));
+    assert(hif_filter(&cp, &file, &recalled, 1, 0));
     assert(g_hif_n[1][2].all == 3 && g_hif_n[1][2].known == 2 && g_hif_n[1][2].walks == 1);
     enemy = 0;
-    assert(hif_counts(&cp, &file, &hidden, 1) && file.left == 7);
+    assert(hif_filter(&cp, &file, &hidden, 1, 1) && file.left == 7);
     enemy = 1;
     g_honest_vision = 0;
-    assert(hif_counts(&cp, &file, &hidden, 1) && file.left == 7);
+    assert(hif_filter(&cp, &file, &hidden, 1, 1) && file.left == 7);
 }

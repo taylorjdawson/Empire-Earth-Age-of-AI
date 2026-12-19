@@ -140,8 +140,11 @@ internal void intel_army(ee_player *pl, float *hp, float *att, float *pw, int *n
 // files) B - A soldiers +14.5 (se 4.8), kills +8.3 (10.9), losses -8.8 (14.3), razed +1.0 (4.1), alive +0.05 (0.05); against
 // the non-cheating game AI (10 each) whole / honest: won 5 / 4, razed 14.7 / 12.9, own losses 64 / 42, soldiers 112 / 123.
 // On by the rule (the AI at its strongest without cheating): what it costs is a few soldiers in the field.
-internal uintptr_t g_hif_skip;   // the walk's next unit (the jle's target)
+internal int g_hif_installed;
+#ifndef EE_MOD_NATIVE
+internal __attribute__((used)) uintptr_t g_hif_skip;   // the walk's next unit (the jle's target)
 internal struct { ee_intel_file *f; int seeded; } g_hif_walk;
+#endif
 internal struct { unsigned known, all, walks; } g_hif_n[16][16];   // [AI][player]: the last walk's units counted, alive; walks
 internal int hif_remembers(int ai, ee_unit *u) {
     int *m = g_hif_mem[ai & 15], id = unit_get_serial(u);
@@ -150,26 +153,39 @@ internal int hif_remembers(int ai, ee_unit *u) {
     return 0;
 }
 // the walk's test of unit u (alive: the game's hit-point test) in the file f of computer player cp: 1 counts it
-__attribute__((used)) int __cdecl hif_counts(ee_player *cp, ee_intel_file *f, ee_unit *u, int alive) {
+internal int hif_filter(ee_player *cp, ee_intel_file *f, ee_unit *u, int alive, int first) {
     ee_player *o = f ? intel_file_get_player(f) : NULL;
     int ai = cp ? player_get_index(cp) : -1, op = o ? player_get_index(o) : -1;
     if (ai <= 0 || ai >= 16 || op < 0 || op >= 16 || g_players[ai] != cp || is_vanilla(cp) || !g_honest_vision
         || !u || !is_enemy(cp, o)) return alive;
     if (player_get_units(o) == u) {   // BASIC: the game's own walk, at its list's head - the walk's start: the known area as the file's reset leaves it, for the first unit counted
+#ifndef EE_MOD_NATIVE
         g_hif_walk.f = f; g_hif_walk.seeded = 0;
+#endif
         intel_file_set_area_left(f, 0); intel_file_set_area_right(f, 0); intel_file_set_area_top(f, 0); intel_file_set_area_bottom(f, 0);
         g_hif_n[ai][op].known = g_hif_n[ai][op].all = 0; g_hif_n[ai][op].walks++;
     }
     if (!alive) return 0;
     g_hif_n[ai][op].all++;
+#ifdef EE_MOD_NATIVE
+    // During map teardown a unit's old tile cannot establish sight.
+    if (!game_map() || !unit_get_type_data(u)) return 0;
+#endif
     if (!seen_by(u, cp) && !hif_remembers(ai, u)) return 0;
     g_hif_n[ai][op].known++;
-    if (g_hif_walk.f == f && !g_hif_walk.seeded) {
-        g_hif_walk.seeded = 1;
+#ifndef EE_MOD_NATIVE
+    first = g_hif_walk.f == f && !g_hif_walk.seeded;
+    if (first) g_hif_walk.seeded = 1;
+#endif
+    if (first) {
         intel_file_set_area_left(f, unit_get_x(u)); intel_file_set_area_right(f, unit_get_x(u));
         intel_file_set_area_top(f, unit_get_y(u)); intel_file_set_area_bottom(f, unit_get_y(u));
     }
     return 1;
+}
+#ifndef EE_MOD_NATIVE
+__attribute__((used)) int __cdecl hif_counts(ee_player *cp, ee_intel_file *f, ee_unit *u, int alive) {
+    return hif_filter(cp, f, u, alive, 0);
 }
 // in place of the jle (a call): the flags the hit points' cmp's, the file in esi, the unit in edi, the computer player at
 // [ebp+8] (the update's frame); returns to the unit, or leaves it out at the loop's end
@@ -195,9 +211,10 @@ __attribute__((naked, used)) void hif_thunk(void) {
             "addl $4, %esp\n\t"
             "jmp *_g_hif_skip");
 }
+#endif
 internal void hif_log(unsigned pi, uint32_t now) {   // once a game minute in tests: what each file on an enemy holds
     static uint32_t t[16];
-    if (!g_log || !g_autotest || !g_hif_skip || (t[pi] && now >= t[pi] && now - t[pi] < 60000)) return;
+    if (!g_log || !g_autotest || !g_hif_installed || (t[pi] && now >= t[pi] && now - t[pi] < 60000)) return;
     t[pi] = now ? now : 1;
     char line[512]; int n = 0;
     line[0] = 0;
@@ -588,7 +605,12 @@ internal void intel_install(void) {
     if (g_log) fprintf(g_log, "# intel: honest_map %d: %s\n", g_honest_map,
                        hm > 0 ? "the mod's players start with the map unexplored" : hm < 0 ? "the map handed over (off)" : "NOT PATCHED (another exe?)");
     g_honest_vision = g_set_ai[1].honest_vision;
+#ifdef EE_MOD_NATIVE
+    int hif = g_honest_vision ? patch_intel_file_hp(hif_filter) : -1;
+#else
     int hif = g_honest_vision ? patch_intel_file_hp(hif_thunk, &g_hif_skip) : -1;
+#endif
+    g_hif_installed = hif > 0;
     if (g_log) fprintf(g_log, "# intel: the game's files on its enemies %s\n",
                        hif > 0 ? "hold what it sees and remembers" : hif < 0 ? "whole (off)" : "whole - NOT PATCHED (another exe?)");
     if (g_log) fprintf(g_log, "# intel: honest_vision %d (%s)\n", g_honest_vision,

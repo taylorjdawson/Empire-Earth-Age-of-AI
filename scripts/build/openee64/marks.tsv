@@ -20,6 +20,7 @@ patch_farms	EECPResourceManager::GetIdleFarms	void EECPResourceManager::GetIdleF
 patch_rm_compute_targets	EECPResourceManager::UpdateWantedGatherers	bool EECPResourceManager::UpdateWantedGatherers()	src/Empire Earth/AI Thread/EECPResourceManager.cpp
 patch_rm_update	EECPResourceManager::Update	void EECPResourceManager::Update(unsigned long inTime)	src/Empire Earth/AI Thread/EECPResourceManager.cpp
 patch_pick_builder	EECPUnitManager::FindBuilder	EEComplexUnit* EECPUnitManager::FindBuilder(GE2DPoint& inLocation, long inUnitClass)	src/Empire Earth/AI Thread/EECPUnitManager.cpp
+patch_intel_file_hp	EECPIntelligencePlayerFile::CountUnit	bool EECPIntelligencePlayerFile::CountUnit(EEComputerPlayer* inPlayer, EEUnit* inUnit, bool inFirst)	src/Empire Earth/AI Thread/EECPIntelligence.cpp
 patch_train_town	EECPUnitManager::StartProduction	bool EECPUnitManager::StartProduction(EECPUMRequest& inRequest, long& outMade)	src/Empire Earth/AI Thread/EECPUnitManager.cpp
 patch_tech_grant	EETechTreeNode::ResearchNode	long EETechTreeNode::ResearchNode()	src/Empire Earth/Tech Tree/EETechTreeNode.cpp
 patch_citizens_wanted	EECPUnitManager::GetWantedCitizens	long EECPUnitManager::GetWantedCitizens()	src/Empire Earth/AI Thread/EECPUnitManager.cpp

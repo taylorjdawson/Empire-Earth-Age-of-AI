@@ -12,6 +12,7 @@ random_map_create	EERandomMap::CreateRandomMap(EEGameOptions*, std::vector<EEPla
 citizen_next_resource	EEUCBasicCitizen::FindNextResource(EEComplexUnit*, EEUnit*, unsigned long, std::vector<EEUnit*, std::allocator<EEUnit*>>*)
 idle_unload	EECPPersonnel::UnloadTransport(EEComplexUnit*)
 ferry_gatherers	EECPResourceManager::FerryGatherers(std::vector<EEComplexUnit*, std::allocator<EEComplexUnit*>>&, EEComplexUnit*, EEUnit*)
+intel_file_hp	EECPIntelligencePlayerFile::CountUnit(EEComputerPlayer*, EEUnit*, bool)
 citizen_update	EECPUnitManager::Update(unsigned long)
 citizens_wanted	EECPUnitManager::GetWantedCitizens()
 cast_done	EEComplexUnit::FleeAfterCalamity(long)

@@ -26,7 +26,8 @@ assert '_ZN15EECPUnitManager15StartProductionER13EECPUMRequestRl' in marks
 assert '_ZN13EEComplexUnit15FindNearestTownEv' not in marks
 # A working policy fixture must never be counted as evidence of a working engine filter.
 assert not any('EECPIntelligencePlayerFile6Update' in name for name in marks)
-assert 'patch_intel_file_hp(' in left_out
+assert '_ZN26EECPIntelligencePlayerFile9CountUnitEP16EEComputerPlayerP6EEUnitb' in marks
+assert 'patch_intel_file_hp(' not in left_out
 
 
 def direct_calls(unit, target):
@@ -66,7 +67,7 @@ with tempfile.TemporaryDirectory() as work:
         + section(econ, 'internal int train_at(')
         + section(intel, '#define HIF_MEM', 'internal int g_hif_mem[16][HIF_MEM];')
         + section(intel, 'internal unsigned intel_hash(', ' }')
-        + section(intel, 'internal struct { ee_intel_file *f;', '    return 1;\n}'))
+        + section(intel, 'internal struct { unsigned known, all, walks;', '    return 1;\n}'))
     (tmp / 'native.inc').write_text(
         section(manager, '// patch_train_town selects', 'return theResult ? 1 : 0;\n}')
         + section(tech, '// EETechTreeNode::ResearchNode:', 'sNext_tech_grant(layer::obj<EETechTreeNode>(o))); }'))
@@ -75,4 +76,4 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run(['clang', '-std=c11', *flags, '-c', HERE / 'economy.c', '-o', tmp / 'policy.o'], check=True)
     subprocess.run(['clang++', '-std=c++17', *flags, HERE / 'economy.cpp', tmp / 'policy.o', '-o', tmp / 'test'], check=True)
     subprocess.run([tmp / 'test'], check=True)
-print('PASS training and research chains, intelligence policy only (no engine filter)')
+print('PASS training and research chains, isolated intelligence policy')
