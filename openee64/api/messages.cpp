@@ -488,3 +488,107 @@ extern "C" int select_these_send(const uint32_t *ids, unsigned n)
     gCommunications->ProcessLocalUserInput(new EEMSelectTheseUnits(selected), kSlotNone);
     return 1;
 }
+
+// over: EEServer::ProcessLocalUserInput
+// over: EEClient::ProcessLocalUserInput
+// A mod observer may forward once or consume the input. Keep the host's full result, including nested
+// sends from an immediate selection. On refusal the caller's message reference still has to be released.
+#include <atomic>
+extern "C" { typedef void (*input_hook)(ee_server*, ee_msg*, int); }
+static std::atomic<input_hook> sInput{nullptr};
+extern "C" long (*sNext_server_input)(EEServer*, NEMessage*, unsigned char)
+    __asm__(EE_MOD_DECORATED("?ProcessLocalUserInput@EEServer@@UEAAJPEAVNEMessage@@E@Z$next", AGE_NEXT_server_input));
+extern "C" long (*sNext_client_input)(EEClient*, NEMessage*, unsigned char)
+    __asm__(EE_MOD_DECORATED("?ProcessLocalUserInput@EEClient@@UEAAJPEAVNEMessage@@E@Z$next", AGE_NEXT_client_input));
+
+namespace {
+struct LocalInput {
+    static thread_local LocalInput *current;
+    LocalInput *outer;
+    NESynchronousCommunications *net;
+    NEMessage *message;
+    bool forwarded = false;
+    long result = 7; // the network client's input refusal result
+    LocalInput(NESynchronousCommunications *n, NEMessage *m) : outer(current), net(n), message(m) { current = this; }
+    ~LocalInput() { current = outer; }
+};
+thread_local LocalInput *LocalInput::current;
+
+void continueInput(ee_server *net, ee_msg *msg, int slot)
+{
+    auto* frame = LocalInput::current;
+    if (!frame || frame->forwarded || frame->net != layer::obj<NESynchronousCommunications>(net)
+        || frame->message != layer::obj<NEMessage>(msg)) return;
+    frame->forwarded = true;
+    unsigned char player = static_cast<unsigned char>(slot);
+    frame->result = frame->net->IsServer()
+        ? sNext_server_input(static_cast<EEServer*>(frame->net), frame->message, player)
+        : sNext_client_input(static_cast<EEClient*>(frame->net), frame->message, player);
+}
+
+template<class Net>
+long processInput(Net *net, NEMessage *message, unsigned char player, long (*next)(Net*, NEMessage*, unsigned char))
+{
+    auto hook = sInput.load();
+    if (!hook || !message) return next(net, message, player);
+    LocalInput frame(net, message);
+    hook(layer::as<ee_server*>(frame.net), layer::as<ee_msg*>(message), player);
+    if (!frame.forwarded) message->Dereference();
+    return frame.result;
+}
+}
+
+long EEServer::ProcessLocalUserInput(NEMessage* inMessage, unsigned char inPlayer)
+{
+    return processInput(this, inMessage, inPlayer, sNext_server_input);
+}
+long EEClient::ProcessLocalUserInput(NEMessage* inMessage, unsigned char inPlayer)
+{
+    return processInput(this, inMessage, inPlayer, sNext_client_input);
+}
+
+extern "C" void native_server_send(ee_server *net, input_hook hook, input_hook *previous)
+{
+    if (!net || !hook || !previous || *previous) return;
+    auto prior = sInput.load();
+    do {
+        *previous = prior ? prior : continueInput;
+    } while (!sInput.compare_exchange_weak(prior, hook));
+}
+
+extern "C" int msg_changes_nothing(const ee_msg *msg)
+{
+    // Never let the single-player command filter consume transport or session-control messages.
+    auto* message = layer::obj<NEMessage>(msg);
+    if ((gCommunications && gCommunications->GetIsMultiplayerSession()) || !dynamic_cast<EEMessage*>(message)) return 1;
+    switch (message->GetType()) {
+    case kMessageSelectUnit:
+    case kMessageSelectUnits:
+    case kMessageAddUnitsToSelectedGroup:
+    case kMessageAddAndRemoveUnitsFromSelectedGroup:
+    case kMessageUnselectAllUnits:
+    case kMessageSelectTheseUnits:
+    case kMessageInGameChat:
+    case kMessageGameSpeed:
+        return 1;
+    default:
+        return 0;
+    }
+}
+extern "C" int select_unit_msg_send(unsigned id)
+{
+    if (!gCommunications || gCommunications->GetIsMultiplayerSession()) return 0;
+    return gCommunications->ProcessLocalUserInput(new EEMSelectUnit(id), kSlotNone) == kErrorOK;
+}
+extern "C" void server_order_seq_add(ee_server *net, int delta)
+{
+    auto* comm = layer::obj<NESynchronousCommunications>(net);
+    auto& seq = comm->IsServer() ? static_cast<EEServer*>(comm)->mFastSelectionID
+                                 : static_cast<EEClient*>(comm)->mFastSelectionID;
+    seq = static_cast<unsigned char>(seq + delta);
+}
+
+extern "C" uint8_t msg_get_kind(const ee_msg *msg)
+{
+    return layer::obj<NEMessage>(msg)->GetType();
+}

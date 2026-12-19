@@ -213,11 +213,17 @@ internal void sync_unit_dump(ee_unit *u, void *ctx) {
 internal DWORD g_sync_tid;
 internal server_send_fn g_srv_send;
 internal void __thiscall sync_srv_send(ee_server *srv, ee_msg *msg, int to) {
+#ifndef EE_MOD_NATIVE
     uintptr_t ret = (uintptr_t)__builtin_return_address(0);
+#endif
     DWORD tid = os_thread_id();
     os_lock_enter(&g_lock);
     if (g_sync)   // (unsigned long): %lu, and DWORD is 32 bits on Linux/macOS
+#ifdef EE_MOD_NATIVE
+        fprintf(g_sync, "  m type %u %s%lu\n", msg ? msg_get_kind(msg) : 0,
+#else
         fprintf(g_sync, "  m type %u from %06x %s%lu\n", msg ? ((uint8_t *)msg)[8] : 0, (unsigned)ret,
+#endif
                 tid == g_sync_tid ? "S" : "thread ", (unsigned long)(tid == g_sync_tid ? 0 : tid));
     os_lock_leave(&g_lock);
     g_srv_send(srv, msg, to);
@@ -227,8 +233,16 @@ internal void sync_hook_server(void) {
     ee_server *srv = game_server();
     if (done || !srv) return;
     done = 1;
+#ifdef EE_MOD_NATIVE
+    native_server_send(srv, sync_srv_send, &g_srv_send);
+#else
     g_srv_send = patch_server_send(srv, sync_srv_send);
+#endif
+#ifdef EE_MOD_NATIVE
+    if (g_log && g_srv_send) fprintf(g_log, "# sync trace: local inputs observed\n");
+#else
     if (g_log) fprintf(g_log, "# sync trace: server messages hooked (vtable %p)\n", *(void **)srv);
+#endif
 }
 internal void sync_step(void *phys) {   // after each step (control.c hook_phys_step)
     g_sync_tid = os_thread_id();

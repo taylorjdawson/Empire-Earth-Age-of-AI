@@ -692,7 +692,7 @@ extern "C" int patch_wall_ghosts(wall_ghosts_hook h) { sHook_wall_ghosts = h; re
 extern "C" void (*sNext_wall_ghosts)(std::vector<EETileCoordinate>&, std::vector<long>&, long, EEPlayer*, float) __asm__(EE_MOD_DECORATED("?EEBuildWallGhosts@@YAXAEAV?$vector@V?$U2DPoint@J@@V?$allocator@V?$U2DPoint@J@@@std@@@std@@AEAV?$vector@JV?$allocator@J@std@@@2@JPEAVEEPlayer@@M@Z$next", AGE_NEXT_wall_ghosts));
 void EEBuildWallGhosts(std::vector<EETileCoordinate>& inTiles, std::vector<long>& inCorners, long inTechnology, EEPlayer* inPlayer, float inRotation)
 {
-    if (sHook_wall_ghosts == NULL) {
+    if (sHook_wall_ghosts == NULL || inTechnology < 0 || inTechnology > UINT32_MAX) {
         sNext_wall_ghosts(inTiles, inCorners, inTechnology, inPlayer, inRotation);
         return;
     }
@@ -1235,3 +1235,100 @@ extern "C" void ground_tell(int x_lo, int x_hi, int y_hi, int y_lo)
 
 extern "C" int editor_get_world_player_count(void) { return static_cast<int>(gWorld.mMaxPlayers); }
 extern "C" void *native_editor_effects(void) { return gEffectManager; }
+
+// over: EEHerd::Update
+// GetContinentID is the same lookup used by EEHerd::AddUnit and RepairPointers.
+extern "C" { typedef void (*herd_before_hook)(ee_herd*, unsigned long); }
+static herd_before_hook sHerdBefore;
+extern "C" void native_herd_before(herd_before_hook hook) { sHerdBefore = hook; }
+extern "C" void (*sNext_herd_update)(EEHerd*, unsigned long)
+    __asm__(EE_MOD_DECORATED("?Update@EEHerd@@QEAAXK@Z$next", AGE_NEXT_herd_update));
+void EEHerd::Update(unsigned long inTime)
+{
+    if (sHerdBefore) sHerdBefore(layer::as<ee_herd*>(this), inTime);
+    sNext_herd_update(this, inTime);
+}
+extern "C" uint16_t herd_get_area(const ee_herd *herd) { return layer::obj<EEHerd>(herd)->mContinent; }
+extern "C" void herd_set_area(ee_herd *herd, uint16_t area) { layer::obj<EEHerd>(herd)->mContinent = area; }
+extern "C" unsigned unit_area(ee_unit *unit)
+{
+    return unit ? gContinentManager.GetContinentID(layer::obj<EEUnit>(unit)) : 0;
+}
+extern "C" unsigned native_herd_members(ee_herd *herd, ee_unit **out, unsigned capacity)
+{
+    const auto& members = layer::obj<EEHerd>(herd)->mUnits;
+    unsigned count = 0;
+    for (auto* member : members) {
+        if (count == capacity) break;
+        out[count++] = layer::as<ee_unit*>(member);
+    }
+    return count;
+}
+
+// Use native vectors throughout the preview. The layout and the ghost builder consume the extended line.
+extern "C" void native_wall_line(const float *from, const float *to, ee_player *player, ee_unit_type *type,
+                                 ee_map *map, uint32_t tech, float rotation)
+{
+    std::vector<EETileCoordinate> line, built;
+    std::vector<long> layout;
+    auto* owner = layer::obj<EEPlayer>(player);
+    EEGetWallLineXY(GE2DPoint(from[0], from[1]), GE2DPoint(to[0], to[1]), line);
+    EEExtendWallLine(line, owner, layer::obj<EEUnitClass>(type), built);
+    EEPickWallPieces(built, layout, layer::obj<EEMap>(map));
+    sNext_wall_ghosts(built, layout, static_cast<long>(tech), owner, rotation);
+}
+void EEPreviewWall(std::vector<EETileCoordinate>& inTiles, long inTechnology, long inPlayer);
+extern "C" void native_wall_preview(const int *xy, unsigned count, int tech, int player)
+{
+    std::vector<EETileCoordinate> tiles;
+    tiles.reserve(count);
+    for (unsigned i = 0; i < count; ++i) tiles.emplace_back(xy[2*i], xy[2*i+1]);
+    EEPreviewWall(tiles, tech, player);
+}
+
+#include "lle/GEPolygonArray.h"
+extern "C" uint32_t polygons_get_count(const ee_polygons *polygons)
+{
+    return static_cast<uint32_t>(layer::obj<GEPolygonArray>(polygons)->GetSize());
+}
+extern "C" ee_polygons *rasterizer_create_polygon_array(ee_rasterizer *ras, uint32_t count)
+{
+    return layer::as<ee_polygons*>(layer::obj<GERasterizer>(ras)->CreatePolygonArray(count));
+}
+extern "C" ee_vertices *rasterizer_create_vertex_array(ee_rasterizer *ras, uint32_t type, uint32_t count)
+{
+    return layer::as<ee_vertices*>(layer::obj<GERasterizer>(ras)->CreateVertexArray(type, count));
+}
+
+// over: EEPlaceWallLink
+// The effect lookup already owns a coherent world view. Check the adjacent tiles in that same view instead
+// of publishing a second grid from another tick. Only living, non-foundation posts of the same owner count.
+extern "C" int energy_wall_piece(ee_unit*);
+static bool sEnergyLinks;
+extern "C" void native_energy_links(void) { sEnergyLinks = true; }
+static bool hasWallPost(long x, long y, unsigned long owner)
+{
+    auto* map = gWorld.mMap;
+    if (!map || x < 0 || y < 0 || x >= map->GetSize() || y >= map->GetSize()) return false;
+    std::vector<EEUnit*> units;
+    EEGetUnitsOnTile(x, y, units);
+    for (auto* unit : units)
+        if (unit && unit->mPlayer && static_cast<unsigned long>(unit->mPlayer->mPlayerID) == owner
+            && energy_wall_piece(layer::as<ee_unit*>(unit))) return true;
+    return false;
+}
+extern "C" void (*sNext_energy_link)(GE3DPoint&, const GE3DPoint&, float, unsigned long&, long, long, long, unsigned long)
+    __asm__(EE_MOD_DECORATED("?EEPlaceWallLink@@YAXAEAVGE3DPoint@@AEBV1@MAEAKJJJK@Z$next", AGE_NEXT_energy_link));
+void EEPlaceWallLink(GE3DPoint& ioPoint, const GE3DPoint& inPosition, float inHeight, unsigned long& ioSegments,
+                     long inIndex, long inX, long inY, unsigned long inOwner)
+{
+    sNext_energy_link(ioPoint, inPosition, inHeight, ioSegments, inIndex, inX, inY, inOwner);
+    if (!sEnergyLinks || inIndex < 1 || inIndex > 8) return;
+    ioPoint.SetX(inPosition.GetX());
+    ioPoint.SetY(inPosition.GetY());
+    if ((inIndex & 1) == 0) {
+        long dx = inIndex == 2 || inIndex == 6 ? -1 : 1;
+        if (hasWallPost(inX + dx, inY, inOwner) || hasWallPost(inX, inY - 1, inOwner))
+            ioSegments &= ~(1UL << inIndex);
+    }
+}

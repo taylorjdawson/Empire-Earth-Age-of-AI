@@ -35,10 +35,17 @@ internal void civ_powers_new_game(int mode, int loading) {
 // game's start: its players are made and their civilizations loaded and applied over its first steps after it
 // returns, one here, the others a step or two later (and a civilization loaded later brings its own) - and not where
 // an attribute is applied, which goes along the list. 16 lists of some 17 numbers a step
+#ifdef EE_MOD_NATIVE
+extern unsigned native_remove_attributes(ee_player *, int (*is_power)(int));
+#endif
 internal void civ_powers_step(void) {
     if (!g_cp_off) return;
     for (unsigned i = 0; i < game_player_count() && i < 16; i++) {
         ee_player *pl = game_players()[i];
+#ifdef EE_MOD_NATIVE
+        unsigned removed = pl ? native_remove_attributes(pl, cp_is_power) : 0;
+        if (removed) log_line("# civilization powers: player %u, %u powers removed\n", i, removed);
+#else
         uint16_t **v = pl ? player_civ_attributes(pl) : NULL;
         if (!v || !v[0] || v[1] <= v[0]) continue;
         uint16_t *w = v[0];
@@ -47,11 +54,18 @@ internal void civ_powers_step(void) {
             else log_line("# civilization powers: player %u's power %d taken out of its civilization\n", i, *a & 0x3F);
         }
         v[1] = w;
+#endif
     }
 }
 internal void civ_powers_install(void) {
+#ifdef EE_MOD_NATIVE
+    if (!native_economy_aoc()) return;
+    const char *installed = "apply and step cleanup, no early query hook";
+#else
     if (!build_is("aoc")) return;
+    const char *installed = "hooked";
+#endif
     g_cp_hooked = patch_civ_powers(cp_hook_has, &g_cp_has, cp_hook_apply, &g_cp_apply);
     if (g_log) fprintf(g_log, "# civilization powers: skirmish_civ_powers=%d (%s)\n", g_set.skirmish_civ_powers,
-                       g_cp_hooked ? "hooked" : "FAILED: not as expected - the powers stay");
+                       g_cp_hooked ? installed : "FAILED: not as expected - the powers stay");
 }

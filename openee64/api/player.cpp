@@ -448,11 +448,19 @@ extern "C" int patch_place_building(place_building_hook h, int *of) { sHook_plac
 extern "C" EEUnit* (*sNext_place_building)(EEPlayer*, long, long, long) __asm__(EE_MOD_DECORATED("?EEMakeBuilding@@YAPEAVEEUnit@@PEAVEEPlayer@@JJJ@Z$next", "_Z14EEMakeBuildingP8EEPlayerlll$next"));
 extern "C" bool (*sNext_build_settlement_for)(EECPResourceManager*, EEComplexUnit*) __asm__(EE_MOD_DECORATED("?BuildSettlementFor@EECPResourceManager@@QEAA_NPEAVEEComplexUnit@@@Z$next", "_ZN19EECPResourceManager18BuildSettlementForEP13EEComplexUnit$next"));
 
-// his patch_place_building: the caller his sites leave out
+// Keep the build-placement exclusion active for the entire chain, including the selection guard.
+extern "C" { typedef char (*dropoff_hook)(void*, ee_unit*); }
+static dropoff_hook sDropoff;
+extern "C" int patch_dropoff_check(dropoff_hook hook) { sDropoff = hook; return hook != nullptr; }
+extern "C" char dropoff_check(void *self, ee_unit *unit)
+{
+    return sNext_build_settlement_for(layer::obj<EECPResourceManager>(self), layer::obj<EEComplexUnit>(unit));
+}
 bool EECPResourceManager::BuildSettlementFor(EEComplexUnit* inUnit)
 {
     tInBuildSettlementFor++;
-    bool theResult = sNext_build_settlement_for(this, inUnit);
+    bool theResult = sDropoff ? sDropoff(this, layer::as<ee_unit*>(inUnit)) != 0
+                              : sNext_build_settlement_for(this, inUnit);
     tInBuildSettlementFor--;
     return theResult;
 }
@@ -673,4 +681,72 @@ extern "C" void flare_add(void *flares, int *tile, int kind, ee_player *pl, int 
     theTile.mY = tile[1];
     layer::obj<EEPPlayerEventList>(flares)->EEPPlayerEventList::AddEvent(theTile, kind, layer::obj<EEPlayer>(pl), p5,
                                                                          p6 != 0);
+}
+
+// over: EESelectClickedUnit
+// Only the click message enters this adapter. Internal selections do not switch the active player.
+extern "C" { typedef void (*click_hook)(ee_player*, uint32_t, uint8_t, uint8_t); }
+static click_hook sClick;
+extern "C" int patch_select_unit(click_hook hook) { sClick = hook; return hook != nullptr; }
+extern "C" void (*sNext_click_unit)(EEPlayer*, unsigned long, bool, bool)
+    __asm__(EE_MOD_DECORATED("?EESelectClickedUnit@@YAXPEAVEEPlayer@@K_N1@Z$next", AGE_NEXT_click_unit));
+void EESelectClickedUnit(EEPlayer* inPlayer, unsigned long inID, bool inCheckFog, bool inClear)
+{
+    if (!sClick || inID > UINT32_MAX)
+        return sNext_click_unit(inPlayer, inID, inCheckFog, inClear);
+    sClick(layer::as<ee_player*>(inPlayer), static_cast<uint32_t>(inID), inCheckFog, inClear);
+}
+extern "C" void player_select_unit(ee_player *player, uint32_t id, uint8_t fog, uint8_t clear)
+{
+    sNext_click_unit(layer::obj<EEPlayer>(player), id, fog != 0, clear != 0);
+}
+
+// over: EEDiscardOrderSelection
+extern "C" { typedef void (*discard_hook)(ee_player*); }
+static discard_hook sDiscard;
+extern "C" int patch_order_discard(discard_hook hook, int *of)
+{
+    if (of) *of += 2;
+    sDiscard = hook;
+    return hook ? 2 : 0;
+}
+extern "C" void (*sNext_discard_order)(EEPlayer*)
+    __asm__(EE_MOD_DECORATED("?EEDiscardOrderSelection@@YAXPEAVEEPlayer@@@Z$next", AGE_NEXT_discard_order));
+void EEDiscardOrderSelection(EEPlayer* inPlayer)
+{
+    if (sDiscard) sDiscard(layer::as<ee_player*>(inPlayer));
+    else sNext_discard_order(inPlayer);
+}
+extern "C" void player_unselect_all(ee_player *player)
+{
+    sNext_discard_order(layer::obj<EEPlayer>(player));
+}
+
+// over: EECanShowCommands
+// Preserve the game's answer for human players. Only the command panel can request the additional buttons.
+extern "C" { typedef char (*panel_human_hook)(ee_player*); }
+static panel_human_hook sPanelHuman;
+extern "C" int patch_cp_is_human(panel_human_hook hook) { sPanelHuman = hook; return hook != nullptr; }
+extern "C" bool (*sNext_panel_commands)(EEPlayer*)
+    __asm__(EE_MOD_DECORATED("?EECanShowCommands@@YA_NPEAVEEPlayer@@@Z$next", AGE_NEXT_panel_commands));
+bool EECanShowCommands(EEPlayer* inPlayer)
+{
+    return sNext_panel_commands(inPlayer) || (sPanelHuman && sPanelHuman(layer::as<ee_player*>(inPlayer)));
+}
+
+extern "C" void ui_panel_again(void)
+{
+    auto* form = gUIManager ? dynamic_cast<EEUIFMainGame*>(gUIManager->GetCurrentForm()) : nullptr;
+    if (form && form->mGroups[0]) form->mGroups[0]->Reset();
+}
+
+// Civ powers live in the same purchased-upgrades vector that the AoC module queries and saves.
+// Erase in order only at the end of the tick, outside the upgrade traversal.
+extern "C" unsigned native_remove_attributes(ee_player *player, int (*matches)(int))
+{
+    auto& upgrades = layer::obj<EEPlayer>(player)->mCivilization.GetPurchasedUpgrades();
+    auto end = std::remove_if(upgrades.begin(), upgrades.end(), matches);
+    auto removed = static_cast<unsigned>(upgrades.end() - end);
+    upgrades.erase(end, upgrades.end());
+    return removed;
 }

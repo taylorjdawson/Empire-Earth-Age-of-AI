@@ -30,6 +30,7 @@
 // but the plain C over the API's names (scripts/build/openee64/keep.txt), which keeps its body.
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
+void native_server_send(ee_server *net, server_send_fn hook, server_send_fn *previous);
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
 #include "api/visible.h"
 void native_read_frame(void *info, native_frame *out);

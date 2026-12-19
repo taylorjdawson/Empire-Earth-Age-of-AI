@@ -1759,6 +1759,11 @@ internal void __cdecl hook_wall_ghosts(ee_tile_vec *tiles, void *codes, uint32_t
     if (!g_set.wall_build_preview || !map || !td || !tb || te <= tb) wall_ghosts(tiles, codes, tech, pl, rotation);
     else {
         float from[2] = { (float)tb[0] + 0.5f, (float)tb[1] + 0.5f }, to[2] = { (float)te[-2] + 0.5f, (float)te[-1] + 0.5f };
+#ifdef EE_MOD_NATIVE
+        extern void native_wall_line(const float *, const float *, ee_player *, ee_unit_type *, ee_map *, uint32_t, float);
+        native_wall_line(from, to, pl, td, map, tech, rotation);
+        wall_ghosts_own(map, pl);
+#else
         void *line[4] = { NULL }, *built[4] = { NULL }, *laid[4] = { NULL };   // the runtime library's vectors, empty
         wall_line(from, to, (ee_tile_vec *)line);
         wall_extend((ee_tile_vec *)line, pl, td, (ee_tile_vec *)built);
@@ -1768,6 +1773,7 @@ internal void __cdecl hook_wall_ghosts(ee_tile_vec *tiles, void *codes, uint32_t
         vector_free(line);
         vector_free(built);
         vector_free(laid);
+#endif
     }
     if (g_ws_on && map) wj_ghosts_fit(map, pl);
 }
@@ -2174,8 +2180,10 @@ internal ee_unit *__cdecl hook_place_building(ee_player *pl, int type, int x, in
 internal void (*g_step_end_also)(void);
 // at a step's end (the same step on every PC): the walls a game starts with (a loaded game, a scenario's) at its
 // first; the areas noted at an earlier step (their new pieces on the map now)
-internal void __thiscall hook_step_end(ee_physics *ph) {
-    physics_step_end(ph);
+#ifdef EE_MOD_NATIVE
+extern int ageofai_on_tick_end(void (*fn)(void));
+#endif
+internal void walls_after_flush(void) {
     if (!game_map()) return;
     if (g_step_end_also && game_time()) g_step_end_also();
     if (game_time()) { g_ws_ed_seen = 0; g_ws_ed_base = 0; }   // a game runs (a test play): not the editor - its time stays 0
@@ -2193,6 +2201,13 @@ internal void __thiscall hook_step_end(ee_physics *ph) {
     }
     g_wj_ev_n = k;
 }
+
+#ifndef EE_MOD_NATIVE
+internal void __thiscall hook_step_end(ee_physics *ph) {
+    physics_step_end(ph);
+    walls_after_flush();
+}
+#endif
 
 // THE SCENARIO EDITOR's time stays 0 (its steps run, its clock doesn't): what its actions note would wait for good,
 // and the walls of a scenario opened there were never fitted. Its actions (placing walls, gates, units, deleting,
@@ -2214,15 +2229,23 @@ struct ws_ed { ee_unit *u; uint32_t h; int x, y; };
 internal struct ws_ed g_ws_ed[2][WS_ED_MAX];
 internal int g_ws_ed_n[2], g_ws_ed_cur;   // the last look's (by unit)
 
-internal int __thiscall hook_editor_frame(ee_editor_form *f, void *rect) {
+#ifdef EE_MOD_NATIVE
+extern int native_editor_frame(void (*before)(ee_editor_form *));
+#endif
+internal void walls_before_frame(ee_editor_form *f) {
     g_ws_ed_seen = (LONG)(os_ticks() | 1);
     // The minimap's top rows hang over the 3D view, which is drawn every frame, and a control is drawn only when it is
     // dirty: they were there for the frame after a change of its picture and gone again (the player, 2026-11-09: "the
     // tope of the minimap that hangs over the 3d view in the editor flickers"). Dirty every frame, they stay.
     eeui_mini_map *mm = editor_form_get_minimap(f);
     if (mm) ui_control_set_dirty((ee_ui_control *)mm, 1);
+}
+#ifndef EE_MOD_NATIVE
+internal int __thiscall hook_editor_frame(ee_editor_form *f, void *rect) {
+    walls_before_frame(f);
     return editor_form_draw_background(f, rect);
 }
+#endif
 
 internal int ws_ed_cmp(const void *a, const void *b) {
     uintptr_t x = (uintptr_t)((const struct ws_ed *)a)->u, y = (uintptr_t)((const struct ws_ed *)b)->u;
@@ -2314,14 +2337,23 @@ internal void walls_install(void) {
     int of = 0, n = g_ws_on ? patch_wall_piece(hook_wall_piece, &of) + patch_wall_joints(hook_wall_joints, &of) : 0;
     g_bl_on = g_set.building_lean;
     int any = g_ws_on || g_bl_on;
+#ifdef EE_MOD_NATIVE
+    // The host's event runs after the tick flush only, never an idle or a replant flush.
+    int more = (any || g_step_end_also ? ageofai_on_tick_end(walls_after_flush) : 0) + (g_ws_on ? patch_gate_convert(hook_gate_convert) : 0);
+#else
     int more = (any || g_step_end_also ? patch_step_end(hook_step_end) : 0) + (g_ws_on ? patch_gate_convert(hook_gate_convert) : 0);
+#endif
     int upg = g_ws_on ? patch_upgrade_convert(hook_upgrade_convert) : 0;
     if (g_ws_on) g_unit_converted = walls_converted;
     if (g_wj_on || g_bl_on) g_foundation_laid = walls_laid;
     if (g_ws_on && !upg && g_log) fprintf(g_log, "# walls: the upgrade's conversion NOT hooked\n");
     if ((g_ws_on || g_set.wall_build_preview) && !patch_wall_ghosts(hook_wall_ghosts) && g_log) fprintf(g_log, "# walls: the placement preview NOT hooked\n");
     int pof = 0, pn = g_wj_on || g_bl_on ? patch_place_building(hook_place_building, &pof) : 0;
-    int ed = patch_editor_frame(hook_editor_frame);   // whatever the walls say: the hills' shadows read it too (render_shadows.c)
+#ifdef EE_MOD_NATIVE
+    int ed = native_editor_frame(walls_before_frame);
+#else
+    int ed = patch_editor_frame(hook_editor_frame);
+#endif   // whatever the walls say: the hills' shadows read it too (render_shadows.c)
     int df = g_bl_on || g_wj_on ? patch_draw_record_fill(hook_draw_record_fill) : 0;
 #ifdef _WIN32
     if ((g_ws_on || g_bl_on) && (!on_module_load("DX7HRDisplay.dll", ws_display_loaded0) || !on_module_load("DX7HRTnLDisplay.dll", ws_display_loaded1)) && g_log)

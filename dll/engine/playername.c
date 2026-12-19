@@ -7,6 +7,13 @@
 // campaign - the name typed was gone ("Unbekannt" again, also in the game: the AIs called the player so). The
 // buttons' handlers (vtable slot 1, thiscall(handler, screen, ?), ret 8) now first copy the field into the settings
 // and save them (0x52AA81 thiscall(settings): every setting into the registry, as the options screens do).
+#ifdef EE_MOD_NATIVE
+extern void native_sp_buttons(void);
+internal void player_name_install(void) {
+    native_sp_buttons();
+    if (g_log) fprintf(g_log, "# player name: native single-player menu preferences enabled\n");
+}
+#else
 internal void *g_sp_orig[6];
 internal void keep_player_name(ee_ui_form *screen) {
     uint8_t **ctl = screen ? ui_form_get_controls(screen) : NULL;
@@ -30,3 +37,4 @@ internal void player_name_install(void) {
     int ok = patch_sp_buttons(hooks, g_sp_orig);
     if (g_log) fprintf(g_log, "# player name: single-player menu buttons hooked %d/6%s\n", ok, ok < 6 ? " - FAILED (exe differs)" : "");
 }
+#endif

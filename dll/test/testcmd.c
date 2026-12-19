@@ -830,15 +830,26 @@ internal void cmd_wallghost(char *out, const char *args) {
     }
     if (!tech) { REPLY("error: no tech builds type %d\n", t); return; }
     int dx = x1 - x0, dy = y1 - y0, n = (abs(dx) > abs(dy) ? abs(dx) : abs(dy)) + 1;
+#ifdef EE_MOD_NATIVE
+    int *xy = malloc((size_t)n * 2 * sizeof *xy);
+    if (!xy) { REPLY("error: cannot allocate wall tiles\n"); return; }
+#else
     int *xy = game_new((uintptr_t)n * 8);
+#endif
     for (int i = 0; i < n; i++) {
         float f = n > 1 ? (float)i / (float)(n - 1) : 0;
         xy[i * 2] = (int)floorf((float)x0 + 0.5f + f * (float)dx);
         xy[i * 2 + 1] = (int)floorf((float)y0 + 0.5f + f * (float)dy);
     }
+#ifdef EE_MOD_NATIVE
+    extern void native_wall_preview(const int *, unsigned, int, int);
+    native_wall_preview(xy, (unsigned)n, tech, p);
+    free(xy);
+#else
     void *v[4] = { NULL, xy, xy + n * 2, xy + n * 2 };   // the runtime library's vector: begin, end, its capacity's end
     wall_preview((ee_tile_vec *)v, (uint32_t)tech, p);
     vector_free(v);
+#endif
     void *gv = ghost_units();
     REPLY("ok: tech %d, %u ghosts\n", tech, vector_size(gv));
     for (uint32_t i = 0; i < vector_size(gv) && i < 64; i++) {
