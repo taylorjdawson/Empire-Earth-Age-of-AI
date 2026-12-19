@@ -193,6 +193,16 @@ int patch_carrier_idle(int (*keep)(ee_player *, ee_unit *));
 #include "game/api/random_map.c"   // the random map's types: the game's list, a type more
 #include "game/api/messages.c"
 #include "game/api/scenario.c"
+#include "game/api/ui.c"
+#include "game/api/engine_display.c"
+#include "game/api/engine_sound.c"
+#include "game/api/graph.c"
+#include "game/api/hooks.c"        // the game's code patched where no object is concerned
+#include "game/api/files.c"        // the data files' search (Low-Level Engine.dll's FSPath)
+#endif
+
+// Keep retail vector aliases outside the API declarations copied by gen_openee64.py.
+#ifndef EE_MOD_NATIVE
 #define sm_triggers scen_mgr_triggers_at
 #define sm_conditions scen_mgr_conds_at
 #define sm_effects_list scen_mgr_effects_at
@@ -201,10 +211,4 @@ int patch_carrier_idle(int (*keep)(ee_player *, ee_unit *));
 #define sm_conditions_of trigger_conds_at
 #define sm_effects_of trigger_effects_at
 #define sm_chars(ws) FIELD((ws), 4, const char *)
-#include "game/api/ui.c"
-#include "game/api/engine_display.c"
-#include "game/api/engine_sound.c"
-#include "game/api/graph.c"
-#include "game/api/hooks.c"        // the game's code patched where no object is concerned
-#include "game/api/files.c"        // the data files' search (Low-Level Engine.dll's FSPath)
 #endif
