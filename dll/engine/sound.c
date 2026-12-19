@@ -91,6 +91,21 @@ internal int __cdecl hook_mix_vol(void *sample, float vol) {
     return r;
 }
 
+// Install together. A native manager can exist without the retail mixer entry points.
+internal int sound_mix_hooks(ee_mixer *mx) {
+    void **set = mixer_fn_at(mx, MIXER_SET_CHANNEL_SAMPLE);
+    void **play = mixer_fn_at(mx, MIXER_PLAY_CHANNEL);
+    void **vol = mixer_fn_at(mx, MIXER_SET_SAMPLE_VOLUME);
+    if (!set || !*set || !play || !*play || !vol || !*vol) return 0;
+    g_mix_set = (mix_set_fn)*set;
+    g_mix_play = (mix_play_fn)*play;
+    g_mix_vol = (mix_vol_fn)*vol;
+    *set = (void *)hook_mix_set;
+    *play = (void *)hook_mix_play;
+    *vol = (void *)hook_mix_vol;
+    return 1;
+}
+
 // Called from the AI tick: hooks once the sound manager exists, then logs the counts once a game minute.
 internal void sound_tick(uint32_t now) {
     static int hooked;
@@ -115,12 +130,7 @@ internal void sound_tick(uint32_t now) {
         if (!a || !b) fprintf(g_log, "# sound: play hooks %d/2 - FAILED (exe differs)\n", a + b);
         ee_mixer *mx = sound_mgr_get_mixer(sm);
         if (mx) {
-            g_mix_set = (mix_set_fn)*mixer_fn_at(mx, MIXER_SET_CHANNEL_SAMPLE);
-            g_mix_play = (mix_play_fn)*mixer_fn_at(mx, MIXER_PLAY_CHANNEL);
-            *mixer_fn_at(mx, MIXER_SET_CHANNEL_SAMPLE) = (void *)hook_mix_set;
-            *mixer_fn_at(mx, MIXER_PLAY_CHANNEL) = (void *)hook_mix_play;
-            g_mix_vol = (mix_vol_fn)*mixer_fn_at(mx, MIXER_SET_SAMPLE_VOLUME);   // SPIMSetSampleVolume
-            *mixer_fn_at(mx, MIXER_SET_SAMPLE_VOLUME) = (void *)hook_mix_vol;
+            if (!sound_mix_hooks(mx)) fprintf(g_log, "# sound: mixer hooks unavailable\n");
 #ifdef _WIN32   // (Linux and macOS have no Miles modules: the channels' Miles status unknown, -1)
             g_mss_mixer = (uintptr_t)GetModuleHandleA("Miles Sound System Mixer.dll");
             HMODULE mss = GetModuleHandleA("mss32.dll");
@@ -179,7 +189,8 @@ internal int g_sound_channels = 32;
 internal int __thiscall hook_set_max_channels(ee_sound_mgr *sm, uint32_t n) {
     static int raised;
     ee_mixer *mx = sm ? sound_mgr_get_mixer(sm) : NULL;
-    uint8_t *get_max = mx ? (uint8_t *)*mixer_fn_at(mx, MIXER_GET_MAX_CHANNELS) : NULL;   // SPIMGetMaximumChannelCount
+    void **slot = mx ? mixer_fn_at(mx, MIXER_GET_MAX_CHANNELS) : NULL;
+    uint8_t *get_max = slot ? (uint8_t *)*slot : NULL;   // SPIMGetMaximumChannelCount
 #ifdef _WIN32   // (Linux and macOS have no Miles mixer's x86 code to raise the maximum in: the count clamped only)
     if (!raised && get_max && g_sound_channels >= 8 && g_sound_channels <= 63 && get_max[0] == 0xA1 && get_max[5] == 0xC3) {
         raised = 1;
@@ -256,6 +267,11 @@ internal void sound_install(void) {
     g_sound_log = g_set.sound_log;
 }
 
+internal int sound_paused_count(ee_sound_mgr *sm) {
+    uint8_t *begin = sound_mgr_get_paused_begin(sm);
+    return begin ? (int)((sound_mgr_get_paused_end(sm) - begin) / sizeof(ee_sound_node *)) : 0;
+}
+
 // sndstate: the manager's channels (node, sound id, node channel, sample channel, Miles status), the mixer's
 // channels, categories in use, the paused queue. sndchan N: SetMaxChannels(N) as the options screen does. Tests.
 internal void cmd_sndstate(char *out, const char *args) {
@@ -269,7 +285,7 @@ internal void cmd_sndstate(char *out, const char *args) {
     for (uint8_t *h = mv; h && h < me; h += 8) nulls += !*(void **)h;
     REPLY("handles missing %d, ", nulls);
     REPLY("channels %u, mixer channels %d, paused %d:", sound_mgr_get_channels(sm), mv ? (int)((me - mv) / 8) : -1,
-          (int)((sound_mgr_get_paused_end(sm) - sound_mgr_get_paused_begin(sm)) / 4));
+          sound_paused_count(sm));
     ee_sound_node **slots = sound_mgr_get_slots(sm);
     for (uint32_t i = 0; slots && i < sound_mgr_get_channels(sm); i++) {
         ee_sound_node *n = slots[i]; ee_sample *smp = n ? sound_node_get_sample(n) : NULL;
