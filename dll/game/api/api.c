@@ -31,6 +31,24 @@
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
+#include "api/visible.h"
+void native_read_frame(void *info, native_frame *out);
+void native_write_fighting(void *info, float value);
+int native_visible_begin(void *context, native_visible *out);
+void native_visible_row(void *context, unsigned long row, long *y, long *first, long *last);
+void native_visible_end(void *context, const native_visible *state);
+uint8_t *native_slot(int tree, uint32_t index);
+int native_tile_sight(const ee_tile *tile, const ee_player *player, int seen);
+unsigned long native_memories(ee_tile *tile);
+ee_doppelganger *native_memory(ee_tile *tile, unsigned long index);
+uint32_t native_morale(ee_unit *cu);
+int native_listed(ee_unit *u);
+int native_first_unit(void *units, ee_unit *u, int dry);
+int native_first_memory(void *memories, ee_doppelganger *d);
+int patch_visible_walk(int (*hook)(void *, void *));
+int native_draw_digest(unsigned long *units, unsigned long *trees, uint32_t *hash);
+uint32_t native_collect_live(void *owner, void *context);
+int native_turn_counts(const ee_unit *cu, uint32_t *a, uint32_t *b);
 int native_copy_turn(const ee_unit *cu, int wheel, uint32_t i, uint32_t *bits, ee_model **model);
 void native_resize_parts(void *record, uint32_t turrets, uint32_t orbitals, uint32_t wheels);
 void native_write_part(void *record, int kind, uint32_t i, uint32_t bits, ee_model *model);

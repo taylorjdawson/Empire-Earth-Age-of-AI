@@ -517,7 +517,12 @@ internal void uc_corpses_walk(const uc_copy *c, uint8_t *recs, uint32_t *n, uint
                          at[1] = 0.25f * (k->sp[0][1] + k->sp[1][1] + k->sp[2][1] + k->sp[3][1]);
             int x = (int)floorf(at[0]) - c->x0, y = (int)floorf(at[1]) - c->y0;
             const uc_ctile *ct = x >= 0 && y >= 0 && x < c->w && y < c->h ? &c->tiles[y * c->w + x] : NULL;
+#ifdef EE_MOD_NATIVE
+            uint8_t *rec = native_slot(0, *n);
+            if (rec && ct && ct->t && (ct->explored || free_cam) && uc_fill_corpse(k, rec, d, !free_cam && !ct->seen))
+#else
             if (ct && ct->t && (ct->explored || free_cam) && uc_fill_corpse(k, recs + (size_t)*n * DRAW_REC, d, !free_cam && !ct->seen))
+#endif
                 ++*n, g_kc_drawn++;
         }
         if (j != i) g_kc[j] = *k;

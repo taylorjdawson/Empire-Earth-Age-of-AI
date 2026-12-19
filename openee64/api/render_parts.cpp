@@ -28,6 +28,14 @@ static int copy_turn(T *const *parts, unsigned long n, uint32_t index, uint32_t 
     *model = layer::as<ee_model *>(part.mModel);
     return 1;
 }
+extern "C" int native_turn_counts(const ee_unit *cu, uint32_t *a, uint32_t *b) {
+    const auto& unit = *layer::obj<EEComplexUnit>(cu);
+    if (unit.mNumOrbitals > UINT32_MAX || unit.mNumWheels > UINT32_MAX ||
+        (unit.mNumOrbitals && !unit.mOrbitals) || (unit.mNumWheels && !unit.mWheels)) return 0;
+    *a = unit.mNumOrbitals;
+    *b = unit.mNumWheels;
+    return 1;
+}
 extern "C" int native_copy_turn(const ee_unit *cu, int wheel, uint32_t i, uint32_t *bits, ee_model **model) {
     const auto& unit = *layer::obj<EEComplexUnit>(cu);
     if (wheel) return copy_turn(unit.mWheels, unit.mNumWheels, i, bits, model);

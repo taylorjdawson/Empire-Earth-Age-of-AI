@@ -111,7 +111,8 @@ internal int cp_grow(void **p, uint32_t *cap, uint32_t need, size_t elem) {
 }
 #ifdef EE_MOD_NATIVE
 internal int cp_turns(uc_copy *c, uc_obj *o, ee_unit *cu) {
-    uint32_t a = unit_get_list_a_n(cu), b = unit_get_list_b_n(cu);
+    uint32_t a, b;
+    if (!native_turn_counts(cu, &a, &b)) return 0;
     if (a > UINT32_MAX - b || a + b > UINT32_MAX - c->n_parts ||
         !cp_grow((void **)&c->parts, &c->parts_cap, c->n_parts + a + b, sizeof *c->parts)) return 0;
     for (uint32_t i = 0; i < a + b; i++) {
@@ -405,10 +406,18 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
     else if (g_cp_smooth) cp_pose_peek(c, u, o, c->clock);
     o->bars_friend = (uint8_t)uc_shows_bars(cu, me);
     if (o->bars_friend) {
+#ifdef EE_MOD_NATIVE
+        o->n_inside = (uint32_t)unit_inside_n(cu);
+#else
         o->n_inside = (uint32_t)unit_count_inside(cu);
+#endif
         o->inside_at = c->n_pool;
         for (uint32_t i = 0; i < o->n_inside; i++) {
+#ifdef EE_MOD_NATIVE
+            ee_unit *in = unit_inside_get(cu, (int)i);
+#else
             ee_unit *in = ((ee_unit **)vector_first(unit_inside_at(cu) - 4))[i];
+#endif
             float v = (float)((long double)unit_get_hp(in) / unit_stats_get_hp(unit_get_stats(in)));
             cp_pool_add(c, &v, 1);
         }
@@ -419,6 +428,9 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
     o->produce_left = unit_get_produce_left(cu);
     ee_ai_state *s = unit_get_ai_state(cu);
     o->ai_state = s ? (int32_t)ai_state_get_id(s) : 0;
+#ifdef EE_MOD_NATIVE
+    if (o->hp > 0) o->goal_value = native_morale(cu);
+#else
     for (void **p = unit_get_goals_first(cu); p != unit_get_goals_end(cu); p++) {
         if (o->hp <= 0) continue;
         uint8_t *h = *p;
@@ -428,6 +440,7 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
             break;
         }
     }
+#endif
 }
 // a remembered building or tree: its doppelganger's answers (the fills' calls, in their order) at the walk's tile x, y
 internal void cp_dopp(uc_dopp *o, ee_doppelganger *d, ee_player *pl, ee_map *map, int x, int y) {
@@ -457,8 +470,13 @@ internal void cp_dopp(uc_dopp *o, ee_doppelganger *d, ee_player *pl, ee_map *map
 // 0x4042E2 / 0x449B21, the same code): the low byte of the tile's sight count in the player's slot - explored above 0,
 // seen 2 or more -, either with the player's explore all. Read here: zoomed out over a 1024 map the copy called the game
 // two or three times for each of half a million tiles (the player's planets, 2026-11-23)
+#ifdef EE_MOD_NATIVE
+internal inline int cp_explored(const ee_tile *t, const ee_player *pl) { return native_tile_sight(t, pl, 0); }
+internal inline int cp_seen(const ee_tile *t, const ee_player *pl) { return native_tile_sight(t, pl, 1); }
+#else
 internal inline int cp_explored(const ee_tile *t, const ee_player *pl) { return (uint8_t)tile_get_sight(t)[player_get_index(pl)] != 0 || player_get_explore_all(pl); }
 internal inline int cp_seen(const ee_tile *t, const ee_player *pl) { return (uint8_t)tile_get_sight(t)[player_get_index(pl)] >= 2 || player_get_explore_all(pl); }
+#endif
 // the copy of the region [x0, x1] x [y0, y1] for player pl; 0 when out of memory
 internal int cp_make(uc_copy *c, ee_map *map, ee_player *pl, int x0, int y0, int x1, int y1, int made_by) {
     int mode = show_hidden_mode(), free_cam = god_see_all();
@@ -514,10 +532,18 @@ internal int cp_make(uc_copy *c, ee_map *map, ee_player *pl, int x0, int y0, int
                 }
             if (!(ct->seen || free_cam)) {
                 // (GetNumDoppelgangers, 0x404C70 / AoC 0x40431C: none without the vector, else its length)
+#ifdef EE_MOD_NATIVE
+                unsigned long nd = native_memories(t);
+#else
                 ee_doppelganger **ds = tile_get_doppelgangers(t);
                 uint32_t nd = ds ? (uint32_t)(tile_get_doppelgangers_end(t) - ds) : 0;
-                for (uint32_t i = 0; i < nd && c->ok; i++) {
+#endif
+                for (unsigned long i = 0; i < nd && c->ok; i++) {
+#ifdef EE_MOD_NATIVE
+                    ee_doppelganger *d = native_memory(t, i);
+#else
                     ee_doppelganger *d = ds[i];
+#endif
                     if (doppelganger_get_player(d) != pl) continue;
                     if (!cp_grow((void **)&c->dopps, &c->dopps_cap, c->n_dopps + 1, sizeof *c->dopps)) { c->ok = 0; break; }
                     cp_dopp(&c->dopps[c->n_dopps++], d, pl, map, x, y);

@@ -113,3 +113,4 @@ patch_key_scroll_execute	EEUIEKeyboardScroll::ProcessEvent	long EEUIEKeyboardScr
 patch_hot_key_zoom_execute	EEUIEHotKeyZoom::ProcessEvent	long EEUIEHotKeyZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEScrollZoomEvents.cpp
 patch_grab_scroll_execute	EEUIEGrabScroll::ProcessEvent	long EEUIEGrabScroll::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEScrollZoomEvents.cpp
 patch_wheel_zoom_execute	EEUIEWheelZoom::ProcessEvent	long EEUIEWheelZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEWheelZoom.cpp
+patch_visible_walk	EERenderObject::WalkVisibleTiles	void EERenderObject::WalkVisibleTiles(EEVisibleWalk& ioWalk)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
