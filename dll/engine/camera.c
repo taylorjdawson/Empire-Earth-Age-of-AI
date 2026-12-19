@@ -999,8 +999,13 @@ internal void cmd_scrolltest(char *out, const char *args) {
     char dir[16] = "right";
     int n = 10;
     sscanf(args, "%15s %d", dir, &n);
+#ifdef EE_MOD_NATIVE
+    ee_scroll *obj = (ee_scroll *)malloc(native_scroll_size());
+    if (!obj) { REPLY("error: no memory for scroll action\n"); return; }
+#else
     uint8_t mem[0x50] = { 0 };
     ee_scroll *obj = (ee_scroll *)mem;
+#endif
     scroll_action_init(obj);
     scroll_set_ticks(obj, 1);
     scroll_set_key(obj, 0, dir[0] == 'l'); scroll_set_key(obj, 1, dir[0] == 'r'); scroll_set_key(obj, 2, dir[0] == 'd');
@@ -1015,4 +1020,8 @@ internal void cmd_scrolltest(char *out, const char *args) {
             REPLY("  call %2d: moved %.3f,%.3f (velocity %.3f,%.3f)\n", i, camera_get_x(cam) - x,
                   camera_get_y(cam) - y, g_vel_x, g_vel_y);
     }
+#ifdef EE_MOD_NATIVE
+    native_scroll_destroy(obj);
+    free(obj);
+#endif
 }

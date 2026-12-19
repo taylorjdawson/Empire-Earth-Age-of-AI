@@ -1,4 +1,8 @@
 #include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
 #include <vector>
 #include "api/layer.h"
 #include "lle/GETerrainMeshFlags.h"
@@ -40,9 +44,26 @@ struct GETerrainMesh {
     struct Row { unsigned long mStart, mCount; Tile mTiles[2]; };
     unsigned long mTileRowCount = 1;
     Row mTileRows[1] = {{2, 2, {{1}, {0x81}}}};
-    double z = -2.5;
-    double GetMeshZ(float, float) const { return z; }
+    struct Point { float mZ = -2.5f; };
+    struct GETMPointRow { unsigned long mStart = 2; Point mPoints[3]; };
+    GETMPointRow rows[2];
+    GETMPointRow* mPointRows = rows;
+    double GetMeshZ(float, float) const;
 #include "mesh.inc"
+};
+#include "height.inc"
+struct UWideString {};
+struct SEConductor {
+    const UWideString* seen = nullptr;
+    long SetMusicFolder(const UWideString& folder) { seen = &folder; return -15; }
+};
+static int actions;
+struct EEAScroll {
+    char largePoll[128];
+    bool mScrollUp = false, mScrollLeft = false, mScrollDown = false, mScrollRight = false;
+    unsigned long mElapsed = 0;
+    EEAScroll() { actions++; }
+    ~EEAScroll() { actions--; }
 };
 struct Node {};
 struct Category {};
@@ -68,8 +89,33 @@ void** mixer_fn_at(ee_mixer*, int k) { return slots[k] ? &slots[k] : nullptr; }
 #define internal static
 #include "sound.inc"
 
+#define EE_MOD_NATIVE
+#define REPLY(...) ((void)0)
+static int bits;
+static void scroll_set_ticks(ee_scroll* obj, unsigned long n) { layer::obj<EEAScroll>(obj)->mElapsed = n; }
+static float camera_get_x(ee_camera* cam) { return camera_look_at(cam)[0]; }
+static float camera_get_y(ee_camera* cam) { return camera_look_at(cam)[1]; }
+static void hook_scroll_execute(ee_scroll* obj)
+{
+    const auto& scroll = *layer::obj<EEAScroll>(obj);
+    assert(actions == 1 && scroll.mElapsed == 1);
+    bits = 0;
+    for (int i = 0; i < 4; i++)
+        bits |= scroll_get_key(obj, i) << i;
+    assert(bits == scroll.mScrollLeft + 2 * scroll.mScrollRight + 4 * scroll.mScrollUp + 8 * scroll.mScrollDown);
+}
+#include "command.inc"
+
 int main()
 {
+    cmd_scrolltest(nullptr, "left 1");
+    assert(bits == 1 && actions == 0);
+    cmd_scrolltest(nullptr, "right 1");
+    assert(bits == 2 && actions == 0);
+    cmd_scrolltest(nullptr, "down 1");
+    assert(bits == 4 && actions == 0);
+    cmd_scrolltest(nullptr, "up 1");
+    assert(bits == 8 && actions == 0);
     auto& cam = gWorld.mCameraControl;
     float* focus = camera_look_at(game_camera());
     camera_pan(-2, 5);
@@ -111,10 +157,14 @@ int main()
     GETerrainMesh terrain;
     assert(!mesh_has_tile(&terrain, 1, 0) && !mesh_has_tile(&terrain, 4, 0) && !mesh_has_tile(&terrain, 2, -1));
     assert(mesh_surface_z(&terrain, 2.5f, 0) == 0 && mesh_surface_z(&terrain, 3.5f, 0) == -2.5f);
-    assert(mesh_surface_z(&terrain, 2, -0.5f) == -2.5f && mesh_surface_z(&terrain, 2, 1) == -2.5f);
-    terrain.z = 4;
+    assert(!mesh_has_tile(&terrain, 2, 1));
+    terrain.mPointRows[0].mPoints[0].mZ = 4;
+    assert(mesh_z(&terrain, 2.5f, 0.5f) == 0.75f);
     assert(mesh_surface_z(&terrain, 2, 0) == 4);
 
+    UWideString folder;
+    SEConductor conductor;
+    assert(set_music_folder(&conductor, &folder) == -15 && conductor.seen == &folder);
     SESoundManager manager;
     assert(!sound_manager());
     gSoundManager = &manager;

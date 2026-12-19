@@ -184,6 +184,11 @@ extern "C" uint8_t *sound_mgr_get_paused_end(const ee_sound_mgr *sm)
     return layer::as<uint8_t *>(paused.data() + paused.size());
 }
 
+extern "C" int32_t set_music_folder(void *conductor, const void *folder)
+{
+    return layer::as<int32_t>(layer::obj<SEConductor>(conductor)->SetMusicFolder(*static_cast<const UWideString *>(folder)));
+}
+
 extern "C" void sound_at(float vol, float *pos, float *out_vol, float *out_pan, float *out_pitch, float range) {
     GE3DPoint thePoint(pos[0], pos[1], pos[2]);
     EEComputeSoundParameters(vol, thePoint, *out_vol, *out_pan, *out_pitch, range);

@@ -173,6 +173,10 @@
 #include "ee/EERenderLists.h"
 #include "ee/EEGameOptions.h"
 #include "ee/EEGamePreferences.h"
+#include "lle/TMPoll.h"
+#include "ee/EEAction.h"
+#include "ee/EEAScroll.h"
+#include <new>
 #include "api/layer.h"
 
 extern "C" ee_camera *game_camera(void)
@@ -210,6 +214,37 @@ extern "C" float scroll_setting(void)
 extern "C" float grab_setting(void)
 {
     return gGamePreferences.mSettings.GetGrabScrollSpeed();
+}
+
+// cmd_scrolltest owns one temporary action. Its native poll and pointers need the host's size.
+extern "C" size_t native_scroll_size(void)
+{
+    return sizeof(EEAScroll);
+}
+
+extern "C" void scroll_action_init(ee_scroll *obj)
+{
+    ::new (static_cast<void *>(obj)) EEAScroll();
+}
+
+extern "C" void native_scroll_destroy(ee_scroll *obj)
+{
+    layer::obj<EEAScroll>(obj)->~EEAScroll();
+}
+
+// scroll_move consumes left, right, top (+Y), bottom (-Y), matching EEAScroll::Update.
+static constexpr bool EEAScroll::*scrollKeys[] = {
+    &EEAScroll::mScrollLeft, &EEAScroll::mScrollRight, &EEAScroll::mScrollUp, &EEAScroll::mScrollDown
+};
+
+extern "C" uint8_t scroll_get_key(const ee_scroll *s, int k)
+{
+    return layer::obj<EEAScroll>(s)->*scrollKeys[k];
+}
+
+extern "C" void scroll_set_key(ee_scroll *s, int k, uint8_t v)
+{
+    layer::obj<EEAScroll>(s)->*scrollKeys[k] = v != 0;
 }
 
 extern "C" int editor_is_on(void)
