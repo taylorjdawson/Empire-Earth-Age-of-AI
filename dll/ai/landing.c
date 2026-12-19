@@ -2546,34 +2546,54 @@ internal void ld_fu_check(uint32_t now) {
         else if (f->state < 2 && now - f->t > 30000) ld_fu_log(f, "never its goal", n);
     }
 }
+// Only an active landing's own transport (not its passengers or escorts). Check the serial too:
+// another ship can occupy the same address. The outpost check takes precedence even for vanilla.
+internal int ld_transport_slot(ee_unit *tr, int *slot) {
+    if (tr && !is_vanilla(unit_get_owner(tr)))
+        for (int p = 0; p < 16; p++)
+            for (int k = 0; k < g_ld[p].nships && g_ld[p].phase; k++)
+                if (g_ld[p].ships[k] == tr && g_ld[p].ships_id[k] == unit_get_serial(tr)) {
+                    if (slot) *slot = k;
+                    return p;
+                }
+    return -1;
+}
+internal int ld_block_idle_unload(ee_unit *tr) {
+    return (tr && expand_ship(tr)) || ld_transport_slot(tr, NULL) >= 0;
+}
+internal int ld_block_ferry(ee_unit *tr, int x, int y) {
+    if (tr && expand_ship(tr)) return 1;
+    if (own_transport(tr)) { g_cen[(unsigned)unit_owner_index(tr) & 15].tr_crossings++; return 1; }
+    int k, p = ld_transport_slot(tr, &k);
+    if (p < 0) return 0;
+    g_foreign_unload[2]++;   // spec/game/goal.cs: the resource manager's crossing in both editions
+    g_ld_mgr_refused++;
+    if (g_log) fprintf(g_log, "# landing: P%d's transport %d (phase %d) - the game's transport manager wanted it for a crossing to %d,%d: refused\n", p, k, g_ld[p].phase, x, y);
+    return 1;
+}
+#ifndef EE_MOD_NATIVE
 internal ee_goal *__thiscall hook_unload_ctor(ee_goal *g, ee_unit *tr, int x, int y, int flag) {
     uintptr_t ret = (uintptr_t)__builtin_return_address(0) - 5;
-    if (unload_from_rm(ret) && tr && expand_ship(tr)) return NULL;   // an outpost's ferry (expand.c): not the transport manager's crossing
-    if (unload_from_rm(ret) && own_transport(tr)) { g_cen[(unsigned)unit_owner_index(tr) & 15].tr_crossings++; return NULL; }   // econ.c THE TRANSPORTS THE MOD'S
-    for (int p = 0; p < 16 && tr && !is_vanilla(unit_get_owner(tr)); p++)   // a vanilla player's transport: never a landing's
-        for (int k = 0; k < g_ld[p].nships && g_ld[p].phase; k++)
-            if (g_ld[p].ships[k] == tr && g_ld[p].ships_id[k] == unit_get_serial(tr)) {
-                int site = unload_site(ret);   // 7 (0x615AE6): the unload goal's copy (vf4), and an unknown one
-                if (site < 0) site = 7;
-                g_foreign_unload[site]++;
-                if (unload_from_rm(ret)) {
-                    g_ld_mgr_refused++;
-                    if (g_log) fprintf(g_log, "# landing: P%d's transport %d (phase %d) - the game's transport manager wanted it for a crossing to %d,%d: refused\n", p, k, g_ld[p].phase, x, y);
-                    return NULL;
-                }
-                if (g_log) fprintf(g_log, "# landing: P%d's transport %d (phase %d) told to unload at %d,%d by the game (call at 0x%X)\n", p, k, g_ld[p].phase, x, y, (unsigned)ret);
-                ee_goal *r = goal_unload_init(g, tr, x, y, flag);
-                int j = 0;
-                while (j < 15 && g_fu[j].sh) j++;
-                if (r) {
-                    if (g_fu[j].sh) ld_fu_log(&g_fu[j], "dropped from the list", g_fu[j].aboard);
-                    g_fu[j] = (struct ld_fu){ tr, r, site, p, x, y, unit_count_inside(tr), 0, g_ld[p].phase,
-                                              game_time(), unit_get_serial(tr) };
-                }
-                return r;
-            }
+    if (unload_from_rm(ret)) return ld_block_ferry(tr, x, y) ? NULL : goal_unload_init(g, tr, x, y, flag);
+    int k, p = ld_transport_slot(tr, &k);
+    if (p >= 0) {
+        int site = unload_site(ret);   // 7 (0x615AE6): the unload goal's copy (vf4), and an unknown one
+        if (site < 0) site = 7;
+        g_foreign_unload[site]++;
+        if (g_log) fprintf(g_log, "# landing: P%d's transport %d (phase %d) told to unload at %d,%d by the game (call at 0x%X)\n", p, k, g_ld[p].phase, x, y, (unsigned)ret);
+        ee_goal *r = goal_unload_init(g, tr, x, y, flag);
+        int j = 0;
+        while (j < 15 && g_fu[j].sh) j++;
+        if (r) {
+            if (g_fu[j].sh) ld_fu_log(&g_fu[j], "dropped from the list", g_fu[j].aboard);
+            g_fu[j] = (struct ld_fu){ tr, r, site, p, x, y, unit_count_inside(tr), 0, g_ld[p].phase,
+                                      game_time(), unit_get_serial(tr) };
+        }
+        return r;
+    }
     return goal_unload_init(g, tr, x, y, flag);
 }
+#endif
 // the game's retry of an unload (0x48CE8F, EEComputerPlayer vf50: a transport with cargo whose goal is an unload makes
 // a new one at the same point and gives it, 0x4412D4 at 0x48D03C). 48 island runs: at sea and ashore (phase 3, 4)
 // it was the landing's own unload at the transport's own point (kept - the landing re-unloads the same way); while
@@ -2609,15 +2629,11 @@ give:
 
 // the game's idle-transport code (0x483E10: cargo aboard, no order, at a shore - 0x42C49A at 0x483E24 says where to
 // land) unloads a transport of a landing waiting for its last passengers or for the warships: for those "nowhere"
-// Retail carries the continent as an int. The native adapter returns the whole pointer.
-typedef __typeof__(continent_mgr_shore_to_unload(NULL, NULL)) shore_result;
-internal shore_result __thiscall hook_idle_unload_shore(ee_continent_mgr *mgr, ee_unit *tr) {
-    if (tr && expand_ship(tr)) return 0;   // an outpost's ferry (expand.c) unloads where it decides
-    for (int p = 0; p < 16 && tr && !is_vanilla(unit_get_owner(tr)); p++)   // a vanilla player's transport: never a landing's
-        for (int k = 0; k < g_ld[p].nships && g_ld[p].phase; k++)
-            if (g_ld[p].ships[k] == tr && g_ld[p].ships_id[k] == unit_get_serial(tr)) return 0;
-    return continent_mgr_shore_to_unload(mgr, tr);
+#ifndef EE_MOD_NATIVE
+internal int __thiscall hook_idle_unload_shore(ee_continent_mgr *mgr, ee_unit *tr) {
+    return ld_block_idle_unload(tr) ? 0 : continent_mgr_shore_to_unload(mgr, tr);
 }
+#endif
 
 // the subgroups' orders (vf57: transport, sea, land, air) through hook_asg_give_goal - once, for the landing and the
 // fleet (fleet.c)
@@ -2645,8 +2661,13 @@ internal void landing_install(void) {
     if (g_land_ships < 1) g_land_ships = 1;
     if (g_land_ships > LD_SHIPS) g_land_ships = LD_SHIPS;
     if (g_landing) {
+#ifdef EE_MOD_NATIVE
+        patch_idle_unload(ld_block_idle_unload);
+        patch_ferry_gatherers(ld_block_ferry);
+#else
         patch_shore_to_unload(hook_idle_unload_shore);
         patch_unload_ctor(hook_unload_ctor, NULL);
+#endif
         patch_unload_retry_give(hook_unload_retry_give);
     }
     int h = patch_asg_update(hook_asg_land_update) & patch_asg_sea_transport_update(hook_asg_sea_transport_update) &

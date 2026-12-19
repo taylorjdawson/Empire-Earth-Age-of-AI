@@ -33,6 +33,9 @@
 // Only the native engine labels gathered credits before ordinary stock accounting.
 int patch_gathered_resource(int (*share)(ee_player *, int, int));
 ee_attack_group *native_launch_attack_group(ee_player *pl, const int *serials, int n, ee_unit *target, int *ok, int *nsg);
+// Native transports can decline the whole order before the game makes any goals.
+int patch_idle_unload(int (*block)(ee_unit *));
+int patch_ferry_gatherers(int (*block)(ee_unit *, int, int));
 #else
 #include "game/api/types.h"        // the game's objects typed: ee_player *, ee_unit * ...
 #include "game/api/builds.h"       // the exe builds the mod knows: the spec's builds (ee, aoc)
