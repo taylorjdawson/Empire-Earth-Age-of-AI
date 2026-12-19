@@ -292,3 +292,36 @@ extern "C" void material_set_lod_count(ee_material *m, unsigned lod, uint32_t v)
 {
     layer::obj<GEMaterial>(m)->mPolygonRangeLengths[lod] = v;
 }
+
+// over: EEGetDamageTagPoints
+// Both damage steps borrow the list for its count. The native callback only
+// reports malformed media. Never expose a C++ map or a list address as an int.
+static void (*sDamagePoints)(void);
+extern "C" int patch_damage_points(void (*report)(void))
+{
+    if (!report || (sDamagePoints && sDamagePoints != report))
+        return 0;
+    sDamagePoints = report;
+    return 1;
+}
+
+extern "C" EETagPointList* (*sNext_damage_points)(EEGraphicObject*, unsigned long, long)
+    __asm__(EE_MOD_DECORATED("?EEGetDamageTagPoints@@YAPEAVEETagPointList@@PEAVEEGraphicObject@@KJ@Z$next", AGE_NEXT_damage_points));
+
+EETagPointList* EEGetDamageTagPoints(EEGraphicObject* inObject, unsigned long inPart, long inKind)
+{
+    if (sDamagePoints) {
+        bool invalid = !inObject || inPart >= sizeof(inObject->mModels) / sizeof(inObject->mModels[0]) ||
+                       !inObject->mModels[inPart];
+        if (!invalid) {
+            const auto& kinds = inObject->mTagPointMaps;
+            const auto kind = kinds.find(inKind);
+            invalid = kind != kinds.end() && !kind->second;
+        }
+        if (invalid) {
+            sDamagePoints();
+            return nullptr;
+        }
+    }
+    return sNext_damage_points(inObject, inPart, inKind);
+}

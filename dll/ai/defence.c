@@ -2776,6 +2776,15 @@ internal void cmd_defence(char *out, const char *args) {
 // by state, then the map found there by the index. Twice (in ~60 runs, not reproducible, since the defence layout) the
 // inner map had no head (+4 = 0) and the lookup crashed (0x4D3BD3, read 00000004). The call at 0x4F80A4 goes through
 // a check: such a model gets "no damage points" (the effect then shows one), logged once per type with the unit.
+#ifdef EE_MOD_NATIVE
+// The native presentation hook checks the typed model and its tag map. Report
+// a malformed lookup once without retaining a unit or a borrowed graphics list.
+internal void damage_points_thunk(void) {
+    static volatile LONG warned;
+    if (g_log && !os_atomic_xchg(&warned, 1))
+        fprintf(g_log, "# engine guard: invalid damage tag map or model part - using one effect\n");
+}
+#else
 __attribute__((used)) ee_unit *g_dmg_unit;   // the effect's unit: esi at the call site
 internal uint8_t *rb_find(uint8_t *map, unsigned key) {   // MSVC map: +4 head; node +0 left, +4 parent, +8 right, +0xC key, +0x15 nil
     uint8_t *head = FIELD(map, 4, uint8_t *), *res, *n;
@@ -2808,6 +2817,7 @@ __attribute__((naked, used)) void damage_points_thunk(void) {
     X86_THUNK("movl %esi, _g_dmg_unit\n\t"
             "jmp _hook_damage_points");
 }
+#endif
 
 // THE GAME'S WALLS ([ai_base] game_walls, default 0 since 2026-10-27; the player: the AI's own wall building is between
 // useless and annoying, a little ugly too - and much of the deadly build orders, citizens sent one by one to wall
