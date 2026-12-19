@@ -2063,9 +2063,10 @@ internal void __thiscall hook_unit_release(ee_unit *u) {
 // below that the game's insertion sort is guarded). Replaced by an insertion sort on keys computed once (floats), ties
 // kept in their order - the order of the game's insertion sort.
 internal void __cdecl hook_range_sort(void **b, void **e, ee_unit *unit) {
-    int n = b && e > b ? (int)(e - b) : 0;
-    if (n < 2) return;
-    if (n > 1024) { range_sort(b, e, unit); return; }
+    if (!b || !e || e - b < 2) return;
+    // Check the native span before narrowing. OpenEE64's large-range path also caches float angles.
+    if (e - b > 1024) { range_sort(b, e, unit); return; }
+    int n = (int)(e - b);
     static float key[1024];   // the simulation's thread only
     for (int i = 0; i < n; i++) key[i] = unit_distance(unit, b[i]);
     for (int i = 1; i < n; i++) {
