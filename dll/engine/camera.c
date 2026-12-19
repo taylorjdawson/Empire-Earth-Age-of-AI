@@ -139,6 +139,10 @@ internal int __thiscall hook_edit_keyboard(ee_ui_control *box) {
 internal volatile LONG g_ct_keyev, g_ct_grabev;   // camtrace: the game thread's arrow and middle-drag events since the last frame
 internal uint32_t __thiscall hook_key_scroll_execute(ee_key_scroll *self, uint32_t a, uint32_t b) {
     os_atomic_inc(&g_ct_keyev);
+#ifdef EE_MOD_NATIVE
+    // Native arrows are polled by EEScrollHeldKeys. Its event also clears the held key on edit capture.
+    return eeuie_keyboard_scroll_execute(self, a, b);
+#else
     if (keyboard_captured()) {
         os_atomic_xchg(&g_arrow_keys, 0);
         return 0;
@@ -148,6 +152,7 @@ internal uint32_t __thiscall hook_key_scroll_execute(ee_key_scroll *self, uint32
     g_arrow_at[d] = os_ticks();
     os_atomic_or(&g_arrow_keys, 1 << d);
     return 0;
+#endif
 }
 
 internal void arrow_frame(float ms) {
@@ -243,9 +248,13 @@ internal float g_cam_far_old[CAM_FAR_OLD];
 internal int g_cam_far_olds;
 internal void camera_far_write(void) {
     float *at = camera_far_at(), v = g_cam_view + g_cam_dist * (g_cam_far_v - 1.0f) * (g_rd_on ? CAM_FAR_PER_TILE_OWN : CAM_FAR_PER_TILE);
-    if (*at == v) return;
-    g_cam_far_old[g_cam_far_olds++ % CAM_FAR_OLD] = *at;
-    *at = v;
+    if (*at != v) {
+        g_cam_far_old[g_cam_far_olds++ % CAM_FAR_OLD] = *at;
+        *at = v;
+    }
+#ifdef EE_MOD_NATIVE
+    native_camera_publish();   // the eye can move while the rear waits for the blend
+#endif
 }
 // the far depth the camera's next step gives a viewport whose far depth is f: further only (going in waits for the ride's end)
 internal float camera_far_pending(float f) {
@@ -305,6 +314,9 @@ internal void camera_zoom_set(float z) {
     if (z < 0) z = 0;
     if (z > top) z = top;
     g_cam_v = z > 1.0f ? z : 1.0f;
+#ifdef EE_MOD_NATIVE
+    g_cam_v_map = game_map();   // a zoom may arrive before this map's first camera update
+#endif
     camera_shape_write(g_cam_v);
     if (cam) camera_zoom_ride(cam, z > 1.0f ? 1.0f : z);
 }
@@ -553,7 +565,13 @@ internal float __cdecl hook_view_pitch(float zoom, int view) {
 internal void __thiscall hook_graphics_screenshot(ee_graphics *g, int *shot) {
     int map = shot && *shot != -1;
     float v = g_cam_v;
-    if (map) { *camera_eye_far_at() = -g_cam_dist; *camera_far_at() = g_cam_view; }
+    if (map) {
+        *camera_eye_far_at() = -g_cam_dist;
+        *camera_far_at() = g_cam_view;
+#ifdef EE_MOD_NATIVE
+        native_camera_publish();
+#endif
+    }
     ee_graphics_screenshot(g, shot);
     if (!map) return;
     if (v > 1.0f) camera_zoom_pipe(v);
@@ -569,7 +587,7 @@ internal void camera_shape_install(void) {
                        smooth < 2 ? "NOT all the mod's" : g_set.camera_height_smooth > 0 ? "the ground's smoothed" : "the ground's under the middle", smooth);
     int epic = g_set.camera_epic_angle ? patch_view_pitch(hook_view_pitch, 0) : -1;
     if (g_log) fprintf(g_log, "# camera: the epic view's angle %s\n", epic < 0 ? "the game's" : epic == 4 ? "ends a notch before the game's" : "FAILED");
-    g_cam_shape = camera_shape_open();
+    g_cam_shape = camera_shape_open(camera_shape_frame);
     if (!g_cam_shape) return;
     g_cam_dist = g_set.camera_distance > 0 ? (float)g_set.camera_distance * CAM_AS_DREXMOD : CAM_DIST_GAME;
     g_cam_view = g_set.camera_view_distance > 0 ? (float)g_set.camera_view_distance * CAM_AS_DREXMOD : CAM_VIEW_GAME;
@@ -580,6 +598,9 @@ internal void camera_shape_install(void) {
     // the most over 108 places of that map: none.
     if (!g_rd_on && g_cam_view > CAM_VIEW_WRAPPER * CAM_AS_DREXMOD) g_cam_view = CAM_VIEW_WRAPPER * CAM_AS_DREXMOD;
     g_cam_fov_set = (float)g_set.camera_fov * 3.14159265f / 180.0f;
+#ifdef EE_MOD_NATIVE
+    if (g_cam_fov_set > 0) *camera_fov_at() = g_cam_fov_set;
+#endif
     if ((float)g_set.camera_distance_max > g_cam_dist) g_cam_v_max = (float)g_set.camera_distance_max / g_cam_dist;
     camera_shape_write(1.0f);
     if (g_log) fprintf(g_log, "# camera: the map's screenshot at zoom 1's own distance %d/1\n", patch_graphics_screenshot(hook_graphics_screenshot));

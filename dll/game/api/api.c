@@ -53,6 +53,8 @@ void native_discard_repair_goal(ee_goal *goal);
 // The scroll test constructs an EEAScroll in storage sized by the host.
 size_t native_scroll_size(void);
 void native_scroll_destroy(ee_scroll *obj);
+void native_camera_publish(void);
+void native_resize_editor(int width, int height);
 // Native transports can decline the whole order before the game makes any goals.
 int patch_idle_unload(int (*block)(ee_unit *));
 int patch_ferry_gatherers(int (*block)(ee_unit *, int, int));

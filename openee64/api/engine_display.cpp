@@ -177,6 +177,9 @@
 #include "ee/EEAction.h"
 #include "ee/EEAScroll.h"
 #include <new>
+#include "ee/EEModCamera.h"
+#include <atomic>
+#include <cmath>
 #include "api/layer.h"
 
 extern "C" ee_camera *game_camera(void)
@@ -515,4 +518,60 @@ EETagPointList* EEGetDamageTagPoints(EEGraphicObject* inObject, unsigned long in
         }
     }
     return sNext_damage_points(inObject, inPart, inKind);
+}
+
+// over: EEGetCameraRange
+extern "C" float (*sNext_camera_range)(long)
+    __asm__(EE_MOD_DECORATED("?EEGetCameraRange@@YAMJ@Z$next", AGE_NEXT_camera_range));
+
+// camera.c writes the mod's working values, including a temporary zoom for a screenshot.
+// The renderer and camera use only the published values. Zero leaves a field to the next mod.
+static float cameraEye, cameraRear, cameraFov;
+static std::atomic<float> publishedEye{0}, publishedRear{0}, publishedLift{0}, publishedFov{0};
+
+// The module installs during EEModMain, before the loader fills $next.
+using CameraUpdate = void (*)();
+static CameraUpdate cameraUpdate;
+extern "C" int camera_shape_open(CameraUpdate update)
+{
+    if (!update || (cameraUpdate && cameraUpdate != update))
+        return 0;
+    cameraUpdate = update;
+    return 1;
+}
+
+extern "C" float *camera_eye_far_at(void) { return &cameraEye; }
+extern "C" float *camera_far_at(void) { return &cameraRear; }
+extern "C" float *camera_fov_at(void) { return &cameraFov; }
+
+extern "C" int camera_lift_reach_set(float tiles)
+{
+    if (!std::isfinite(tiles) || tiles <= 0)
+        return 0;
+    publishedLift.store(tiles);
+    return 1;
+}
+
+extern "C" void native_camera_publish(void)
+{
+    publishedEye.store(std::isfinite(cameraEye) && cameraEye < 0 ? cameraEye : 0);
+    publishedRear.store(std::isfinite(cameraRear) && cameraRear > 0 ? cameraRear : 0);
+    publishedFov.store(cameraFov > 0 && cameraFov < 3.14159265f ? cameraFov : 0);
+}
+
+float EEGetCameraRange(long inKind)
+{
+    float value = 0;
+    switch (inKind) {
+    case kCameraRangeEye: value = publishedEye.load(); break;
+    case kCameraRangeRear: value = publishedRear.load(); break;
+    case kCameraRangeLift: value = publishedLift.load(); break;
+    case kCameraRangeFov:
+        // EECameraControl::Update reads FOV after the blend advances and before rear clipping.
+        if (cameraUpdate)
+            cameraUpdate();
+        value = publishedFov.load();
+        break;
+    }
+    return value != 0 ? value : sNext_camera_range(inKind);
 }

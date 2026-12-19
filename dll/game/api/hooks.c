@@ -396,7 +396,8 @@ internal int patch_reload_stores(void (*thunk)(void)) {
 internal uint32_t g_layout_consts[N_LAYOUT];
 internal int8_t g_layout_state[N_LAYOUT];   // 0 unchecked, 1 patched, -1 didn't match (skipped)
 internal int g_buttons_state;
-internal int apply_editor_layout(int w, int h) {
+internal int apply_editor_layout(ee_editor_form *form, int w, int h) {
+    (void)form;   // retail patches the layout before the form is constructed
     int ok = 0, bad = 0;
     int b = g_exe_build;   // editor_layout.h's column: the 2017 update, AoC (builds.h)
     if (b < 0 || b > 1) return 0;
