@@ -33,7 +33,8 @@ assert not conflicts, conflicts
 unknown = {n for n in external if n.startswith('_Z') and not override_texts.is_runtime(n)}
 assert not unknown, unknown
 helpers = {'native_insert_unit', 'native_insert_tree', 'native_render_map', 'native_render_size', 'native_render_matches'}
-helpers.update('''unit_holds_food engine_display_ambient_sounds_at tree_has_ambient
+helpers.update('''native_copy_pose native_model_visible native_turret_count unit_graphics
+                  unit_holds_food engine_display_ambient_sounds_at tree_has_ambient
                   opacity_consts_now opacity_view_inverse opacity_viewport player_stance_to ro_units_opacity
                   transform_apply transform_apply_vector transform_assign transform_identity transform_mul_export
                   transform_scale transform_set_position tree_shift unit_dead unit_moved unit_rotting viewport_far
@@ -76,10 +77,17 @@ with tempfile.TemporaryDirectory() as temp:
     (out / 'opacity.inc').write_text('#define EE_BASE_ONLY(x) x\nenum { ' + ', '.join(commands) + ' };\n'
                                      + '\n'.join(constants) + '\n' + method(render, 'bool EERenderObject::GetUnitOpacity('))
     code = (ROOT / 'openee64/api/engine_display.cpp').read_text()
-    (out / 'math.inc').write_text(code[code.index('static_assert(sizeof(GETransformation::mMatrix)'):])
+    start = code.index('static_assert(sizeof(GETransformation::mMatrix)')
+    end = code.index('\n}', code.index('extern "C" int native_model_visible(', start))
+    (out / 'math.inc').write_text(code[start:end + 2])
+    physical = (ENGINE / 'src/Low-Level Engine/Graphics Engine/GEPhysicalModel.cpp').read_text()
+    (out / 'physical.inc').write_text(method(physical, 'GEPhysicalModel::~GEPhysicalModel()')
+                                      + method(physical, 'void GEPhysicalModel::GetViewSphere('))
+    collect = (ROOT / 'dll/engine/collect.c').read_text()
+    (out / 'view.inc').write_text(method(collect, 'internal int uc_view_cu('))
     exe = out / 'render_math'
-    subprocess.run(['clang++', '-std=c++17', '-ffp-contract=off', '-fsanitize=address,undefined',
+    subprocess.run(['clang++', '-std=c++17', '-ffp-contract=off', '-fno-access-control', '-fsanitize=address,undefined',
                     '-fno-sanitize-recover=all', '-I', ROOT / 'openee64', '-I', ENGINE / 'include', '-I', out,
                     ROOT / 'tests/render_math.cpp', '-o', exe], check=True)
     subprocess.run([exe], check=True)
-print('render math: host matrices, stock opacity decision, visibility, clipping and event dispatch passed')
+print('render math: host matrices, stock opacity decision, visibility, clipping, borrowed models and event dispatch passed')

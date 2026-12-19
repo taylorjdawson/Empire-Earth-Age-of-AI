@@ -810,6 +810,10 @@ internal int uc_opacity(uc_obj *o, float *out) {
         frame = 0;
         transform_apply(t, (const float *)model_center_at(m), center);
     }
+#ifdef EE_MOD_NATIVE
+    // The model may have changed since the pose was copied.
+    if ((uint32_t)frame >= model_get_frames(m) || !model_get_radii(m)) return see;
+#endif
     transform_apply(opacity_view_inverse(), center, view);
     g_uc_op_land++;
     long double d = ((long double)view[1] - (long double)model_get_radii(m)[frame] * scale - viewport_near(vp)) * range;
@@ -829,21 +833,28 @@ internal int uc_opacity(uc_obj *o, float *out) {
 // shadows' casters off the screen). A path point is never drawn (the game asks a `return false`), a flare neither, a
 // foundation only for its owner. dry: the met set only looked in, not added to (the check: the game's call comes after).
 internal int uc_view_at(const uc_obj *o, int call, float x, float y) {
-    __attribute__((aligned(8))) uint8_t pm[0x60];
     __attribute__((aligned(8))) float t[16];
-    ee_model *m = ((ee_model **)dmg_model_anim_model_at(o->gfx))[0];
+    ee_model *m = graphics_anim_model(o->gfx, 0);
     if (!m) return 0;   // (as uc_fade_model: its graphics' last user gone since the copy)
+#ifndef EE_MOD_NATIVE
+    __attribute__((aligned(8))) uint8_t pm[0x60];
     physical_model_new(pm);
+#endif
     float z = uc_mesh_z(map_mesh_at(game_map()), x, y);
     transform_orient(t, camera_yaw(), 0.0f, 0.0f);
     t[3] = x, t[7] = y, t[11] = z;
     t[12] = t[13] = t[14] = 0.0f, t[15] = 1.0f;
+#ifdef EE_MOD_NATIVE
+    (void)call;   // all native placements use GEPhysicalModel::Intersects
+    return native_model_visible(t, m, 0, o->height);
+#else
     physical_model_lend_model(pm, m);
     physical_model_set_frame(pm, 0);
     float scale = o->height;
     transform_assign(pm, t);
     physical_model_set_scale(pm, scale);
     return units_view_call(call)(pm, opacity_viewport(), *game_camera_fixed_at()) != 0;
+#endif
 }
 // A frame during a step walks the steps' last copy beside the running step, and the step may free the model a complex
 // unit's physical model in the copy names: a model is reference counted by the physical models that hold it and by its
@@ -857,7 +868,11 @@ internal int uc_view_at(const uc_obj *o, int call, float x, float y) {
 // with none there it is not drawn this frame (the next full update's walk tests it as the game does).
 internal uint32_t g_uc_pm_gone, g_uc_pm_other;
 internal int uc_view_cu(const uc_obj *o) {
+#ifdef EE_MOD_NATIVE
+    if (!g_uc_during) return native_model_visible(o->pm, o->locked_model, o->anim_frame, o->cu_height);
+#else
     if (!g_uc_during) return units_view_call(0)(o->pm, opacity_viewport(), *game_camera_fixed_at()) != 0;
+#endif
     int slot = o->pm_slot >= 0 ? o->pm_slot : o->anim;
     ee_model *m = o->pm_gfx && slot >= 0 && slot < UC_ANIM_MODELS ? graphics_anim_model(o->pm_gfx, slot) : NULL;
     if (!m) {
@@ -868,12 +883,17 @@ internal int uc_view_cu(const uc_obj *o) {
         return 0;
     }
     if (o->pm_slot < 0) g_uc_pm_other++;
+#ifdef EE_MOD_NATIVE
+    uint32_t frame = (uint32_t)o->anim_frame;
+    return native_model_visible(o->pm, m, frame < model_get_frames(m) ? frame : 0, o->cu_height);
+#else
     __attribute__((aligned(8))) uint8_t pm[0x60];
     memset(pm, 0, sizeof pm);
     memcpy(pm, o->pm, UC_PM);
     physical_model_lend_model(pm, m);
     if (physical_model_frame(pm) >= model_get_frames(m)) physical_model_set_frame(pm, 0);
     return units_view_call(0)(pm, opacity_viewport(), *game_camera_fixed_at()) != 0;
+#endif
 }
 internal int uc_drawn(uc_obj *o, const uc_ctile *v, void *met, int dry) {
     opacity_consts c = opacity_consts_now();
@@ -1319,24 +1339,29 @@ internal void uc_fill_tree_of(ee_ro_units *ro, uc_obj *o, uint8_t *rec, void *ma
 // key (not its animation's) and the third map. A tree as FillObject makes it, but at the walk's tile x, y and by the
 // type's unknown_42c for its scale, its hit points the doppelganger's; the remembered tree's own transformation (the
 // picker's) never its record's. dry: only the record (the check), no game call that changes the game's lists.
-internal int uc_dopp_view(const uc_dopp *p, void *pm, void *t, float scale, int call) {
-    ee_model *m = ((ee_model **)dmg_model_anim_model_at(p->gfx))[p->anim];
+internal int uc_dopp_view(const uc_dopp *p, float *t, float scale, int call) {
+    ee_model *m = graphics_anim_model(p->gfx, p->anim);
     if (!m) return 0;
+#ifdef EE_MOD_NATIVE
+    (void)call;
+    return native_model_visible(t, m, 0, scale);
+#else
+    __attribute__((aligned(8))) uint8_t pm[0x60];
+    physical_model_new(pm);
     physical_model_lend_model(pm, m);
     physical_model_set_frame(pm, 0);
     transform_assign(pm, t);
     physical_model_set_scale(pm, scale);
     return units_view_call(call)(pm, opacity_viewport(), *game_camera_fixed_at()) != 0;
+#endif
 }
 internal int uc_fill_dopp(const uc_dopp *p, uint8_t *rec, uint32_t *count, void *sort_map, uint32_t room, int x, int y,
                           uc_info *info, int dry) {
     opacity_consts oc = opacity_consts_now();
     ee_map *map = game_map();
     ee_unit_type *ty = p->ty;
-    __attribute__((aligned(8))) uint8_t pm[0x60];
     __attribute__((aligned(8))) float t[16];
     float pos[3] = { 0, 0, 0 }, ground[3] = { 0, 0, 0 };
-    physical_model_new(pm);
     float scale = p->scale;
     if (p->has_t) memcpy(t, p->t, sizeof t);
     else {
@@ -1349,7 +1374,7 @@ internal int uc_fill_dopp(const uc_dopp *p, uint8_t *rec, uint32_t *count, void 
     // (the game turns it twice)
     if (unit_type_get_faces_camera(ty) == 1) transform_orient(t, info->yaw, 0.0f, 0.0f);
     if (unit_type_get_faces_camera(ty) == 1) transform_orient(t, info->yaw, 0.0f, 0.0f);
-    int drawn = *count < room && uc_dopp_view(p, pm, t, scale, 4);
+    int drawn = *count < room && uc_dopp_view(p, t, scale, 4);
     if (drawn) {
         draw_record_set_type(rec, ty);
         draw_record_set_class_id(rec, unit_type_get_class_id(ty));
@@ -1413,9 +1438,7 @@ internal int uc_fill_dopp_tree(const uc_dopp *p, uint8_t *rec, uint32_t *count, 
     fill_consts fc = fill_consts_now();
     ee_map *map = game_map();
     ee_unit_type *ty = p->ty;
-    __attribute__((aligned(8))) uint8_t pm[0x60];
     __attribute__((aligned(8))) float t[16];
-    if (dry != 2) physical_model_new(pm);
     float h = unit_type_get_unknown_42c(ty);
     int id = p->serial, size = unit_type_get_size(ty);
     float *pos = (float *)draw_small_record_pos_at(rec);
@@ -1425,7 +1448,7 @@ internal int uc_fill_dopp_tree(const uc_dopp *p, uint8_t *rec, uint32_t *count, 
     uc_orient_yaw(t, info->yaw);
     t[3] = pos[0], t[7] = pos[1], t[11] = pos[2];
     t[12] = t[13] = t[14] = 0.0f, t[15] = 1.0f;
-    int drawn = *count < room && (dry == 2 || uc_dopp_view(p, pm, t, h, 3));
+    int drawn = *count < room && (dry == 2 || uc_dopp_view(p, t, h, 3));
     if (drawn) {
         draw_small_record_set_scale(rec, h);
         draw_small_record_set_flag(rec, 1);
