@@ -846,6 +846,9 @@ internal void cmd_edmap(char *out, const char *args) {
     int size = 1;
     char name[64] = MG_NAME;
     sscanf(args, "%d %63[^\n]", &size, name);
+#ifdef EE_MOD_NATIVE
+    if (size < 0 || (unsigned)size >= setup_map_scales()) { REPLY("error: invalid editor size\n"); return; }
+#endif
     unsigned i = 0, n = map_types_count();
     while (i < n && os_strcmpi(map_type_name_text(map_types_at(i)), name)) i++;
     if (i == n) { REPLY("error: no map type \"%s\" (%u types)\n", name, n); return; }
