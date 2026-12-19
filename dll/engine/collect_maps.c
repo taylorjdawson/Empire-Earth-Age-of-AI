@@ -10,28 +10,59 @@
 // the ground's shadows - reads them as before. The nodes are the game's (its operator new): the hooks of the maps' clear
 // keep them for the next update instead of deleting them, and anything else that frees them can.
 #define UM_MAPS 6
+// OpenEE64 owns the six lists and their clear/reuse cycle. The optional
+// batch and comparison modes share the collector's staging lists only.
+internal void *um_map(int i) {
+#ifdef EE_MOD_NATIVE
+    return native_render_map(i);
+#else
+    return engine_display_sort_maps_at() + i * 0xC;
+#endif
+}
+internal uint32_t um_count(int i) {
+#ifdef EE_MOD_NATIVE
+    size_t n = native_render_size(i);
+    return n > UINT32_MAX ? UINT32_MAX : (uint32_t)n;
+#else
+    return *(const uint32_t *)((const uint8_t *)um_map(i) + 8);
+#endif
+}
+#ifndef EE_MOD_NATIVE
 #define UM_RED 0
 #define UM_BLACK 1
 #define UM_SPARE (1u << 18)   // nodes kept for the next update at most (beyond them: operator delete)
 typedef struct um_node { struct um_node *left, *parent, *right; uint32_t key; void *rec; uint8_t color, isnil; } um_node;
-typedef struct { uint32_t key; void *rec; } um_entry;
+#endif
+typedef struct { uintptr_t key; void *rec; } um_entry;
 internal struct {
     int force;               // the pipe's: 0 the game's inserts, 1 the lists, 2 both (the game's kept) and compared; -1 the lists
     int hooked;              // both clears' twelve calls hooked
+#ifdef EE_MOD_NATIVE
+    int walk_mode;           // a pipe change takes effect at the following walk
+#endif
     int walking;             // inside the mod's walk (collect_at): its inserts are pushed
     um_entry *e[UM_MAPS], *tmp;
     uint32_t n[UM_MAPS], room[UM_MAPS], tmp_room;
+#ifndef EE_MOD_NATIVE
     um_node *spare, **nodes;
+#endif
     uint32_t nspare, nodes_room;
     LONG builds, unclean, compared, differ, logged;
 } g_um = { .force = -1 };
 internal int um_mode(void) { return g_um.force >= 0 ? g_um.force : g_um.hooked; }
 internal int um_index(const void *map) {
+#ifdef EE_MOD_NATIVE
+    for (int i = 0; i < UM_MAPS; i++) if (map == um_map(i)) return i;
+    return -1;
+#else
     ptrdiff_t d = (const uint8_t *)map - engine_display_sort_maps_at();
     return d >= 0 && d < UM_MAPS * 0xC && d % 0xC == 0 ? (int)(d / 0xC) : -1;
+#endif
 }
+#ifndef EE_MOD_NATIVE
 internal um_node *um_head(const void *map) { return *(um_node **)((uint8_t *)map + 4); }
 internal uint32_t *um_size(void *map) { return (uint32_t *)((uint8_t *)map + 8); }
+#endif
 internal int um_grow(void **p, uint32_t *room, uint32_t need, size_t each) {
     if (need <= *room) return 1;
     uint32_t r = *room ? *room : 1024;
@@ -42,22 +73,40 @@ internal int um_grow(void **p, uint32_t *room, uint32_t need, size_t each) {
     return 1;
 }
 // a record into a map: the game's insert, or the walk's list (collect.c's fills call this for every insert)
-internal void uc_map_insert(void *map, void **pair) {
+#ifdef EE_MOD_NATIVE
+internal void um_build(int i);
+#endif
+internal void uc_map_insert(void *map, void **pair, int tree) {
+#ifdef EE_MOD_NATIVE
+    int mode = g_um.walking ? g_um.walk_mode : 0, i = mode ? um_index(map) : -1;
+#else
     int mode = um_mode(), i = um_index(map);
+#endif
     int push = g_um.walking && i >= 0 && mode && um_grow((void **)&g_um.e[i], &g_um.room[i], g_um.n[i] + 1, sizeof(um_entry));
     if (!push || mode == 2) {
+#ifdef EE_MOD_NATIVE
+        // On growth failure flush older entries first, preserving equal-key order.
+        if (mode == 1 && i >= 0) {
+            um_build(i);
+            g_um.n[i] = 0;
+        }
+        if (tree) native_insert_tree(map, pair[0], pair[1]);
+        else native_insert_unit(map, pair[0], pair[1]);
+#else
+        (void)tree;
         void *found[2];
         sort_map_insert(map, found, pair);
+#endif
         if (!push) return;
     }
     um_entry *e = &g_um.e[i][g_um.n[i]++];
-    e->key = (uint32_t)(uintptr_t)pair[0], e->rec = pair[1];
+    e->key = (uintptr_t)pair[0], e->rec = pair[1];
 }
 // the list in its key's order, equal keys in their order (least significant digit first, 11 bits a pass)
 internal void um_sort(um_entry *a, uint32_t n) {
     if (n < 2 || !um_grow((void **)&g_um.tmp, &g_um.tmp_room, n, sizeof(um_entry))) return;
     um_entry *src = a, *dst = g_um.tmp;
-    for (int shift = 0; shift < 32; shift += 11) {
+    for (int shift = 0; shift < (int)(sizeof(uintptr_t) * 8); shift += 11) {
         uint32_t cnt[2048];
         memset(cnt, 0, sizeof cnt);
         for (uint32_t k = 0; k < n; k++) cnt[(src[k].key >> shift) & 2047]++;
@@ -68,6 +117,30 @@ internal void um_sort(um_entry *a, uint32_t n) {
     }
     if (src != a) memcpy(a, src, n * sizeof *a);
 }
+#ifdef EE_MOD_NATIVE
+// Append to existing host entries. Equal keys retain arrival order even
+// when a different producer contributed entries before the walk.
+internal void um_build(int i) {
+    void *map = um_map(i);
+    if (g_um.n[i] && native_render_size(i)) os_atomic_inc(&g_um.unclean);
+    for (uint32_t k = 0; k < g_um.n[i]; k++) {
+        um_entry *e = &g_um.e[i][k];
+        if (i < 3) native_insert_unit(map, (void *)e->key, e->rec);
+        else native_insert_tree(map, (void *)e->key, e->rec);
+    }
+}
+internal void um_compare(void) {
+    for (int i = 0; i < UM_MAPS; i++) {
+        uint32_t n = g_um.n[i], k = 0;
+        um_sort(g_um.e[i], n);
+        os_atomic_inc(&g_um.compared);
+        while (k < n && native_render_matches(i, k, g_um.e[i][k].key, g_um.e[i][k].rec)) k++;
+        if (k == n && native_render_size(i) == n) continue;
+        os_atomic_inc(&g_um.differ);
+        if (g_um.logged++ < 12) log_locked("# maps: map %d differs at %u, host %u, walk %u\n", i, k, um_count(i), n);
+    }
+}
+#else
 internal um_node *um_take(void) {
     um_node *x = g_um.spare;
     if (x) { g_um.spare = x->left; g_um.nspare--; return x; }
@@ -135,19 +208,41 @@ internal void um_compare(void) {
         if (g_um.logged++ < 12) log_locked("# maps: map %d differs: %u in the game's (%u counted), %u in the list, first at %u\n", i, *um_size(map), k, n, at);
     }
 }
+#endif
 // collect.c collect_at, round the mod's walk
 internal void um_walk_begin(void) {
     memset(g_um.n, 0, sizeof g_um.n);
+#ifdef EE_MOD_NATIVE
+    g_um.walk_mode = um_mode();
+#endif
     g_um.walking = 1;
 }
 internal void um_walk_end(void) {
     g_um.walking = 0;
+#ifdef EE_MOD_NATIVE
+    int mode = g_um.walk_mode;
+#else
     int mode = um_mode();
+#endif
     if (mode == 1) {
         for (int i = 0; i < UM_MAPS; i++) um_build(i);
         os_atomic_inc(&g_um.builds);
     } else if (mode == 2) um_compare();
+#ifdef EE_MOD_NATIVE
+    // Only scratch buffers belong to us. Never clear host-owned entries here.
+    if (mode) {
+        for (int i = 0; i < UM_MAPS; i++) {
+            free(g_um.e[i]);
+            g_um.e[i] = NULL;
+            g_um.room[i] = 0;
+        }
+        free(g_um.tmp);
+        g_um.tmp = NULL;
+        g_um.tmp_room = 0;
+    }
+#endif
 }
+#ifndef EE_MOD_NATIVE
 // a map emptied: its nodes kept for the next update (beyond UM_SPARE given back)
 internal void um_clear(void *map) {
     um_node *head = um_head(map), *stack[256];
@@ -173,10 +268,13 @@ internal void collect_maps_install(void) {
     if (g_log) fprintf(g_log, "# collect: the sort maps %s (their clears hooked %d of %d)\n",
                        g_um.hooked ? "built at once after the mod's walk" : "the game's inserts (exe differs)", a + b, of);
 }
+#endif
 // the pipe: picture maps [game | own | check]
 internal int um_pipe(char *out, const char *arg) {
     if (!strcmp(arg, "game") || !strcmp(arg, "own") || !strcmp(arg, "check")) {
+#ifndef EE_MOD_NATIVE
         if (arg[0] != 'g' && !g_um.hooked) { REPLY("error: the maps' clears aren't hooked\n"); return 1; }
+#endif
         g_um.force = arg[0] == 'g' ? 0 : arg[0] == 'o' ? 1 : 2;
         if (g_um.force == 2) g_um.compared = g_um.differ = g_um.logged = 0;
         REPLY("the sort maps: %s\n", arg[0] == 'g' ? "the game's inserts" : arg[0] == 'o' ? "built after the walk" : "the game's, compared with the walk's lists");

@@ -1180,11 +1180,11 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
     if (o->cu_hp <= 0) rf_wreck_walked(u, o->serial, t);   // render_frame.c: the camera on its wreck
     uc_pick_add(u, rec, draw_record_get_opacity(rec));
     void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_record_get_gfx(rec), draw_record_get_anim(rec)), rec };
-    uc_map_insert(sort_map, pair);
+    uc_map_insert(sort_map, pair, 0);
     if (second && !second_foundation) {
         pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_record_get_gfx(rec));
         pair[1] = rec;
-        uc_map_insert(engine_display_sort_maps_at() + 0x18, pair);
+        uc_map_insert(um_map(2), pair, 0);
     }
 }
 
@@ -1275,11 +1275,11 @@ internal void uc_fill_tree(uc_obj *o, uint8_t *rec, void *sort_map, uc_info *inf
     if (dry == 1) return;
     if (dry == 2) { uc_pick_add(o->u, t, draw_small_record_get_opacity(rec)); return; }
     void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_small_record_get_gfx(rec), draw_small_record_get_anim(rec)), rec };
-    uc_map_insert(sort_map, pair);
+    uc_map_insert(sort_map, pair, 1);
     uc_pick_add(o->u, t, draw_small_record_get_opacity(rec));
     pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_small_record_get_gfx(rec));
     pair[1] = rec;
-    uc_map_insert(engine_display_sort_maps_at() + 0x3C, pair);
+    uc_map_insert(um_map(5), pair, 1);
 }
 
 // the walk's trees' fill: the game's, or the game's held against ours (fill check: the record as it was before the
@@ -1391,10 +1391,10 @@ internal int uc_fill_dopp(const uc_dopp *p, uint8_t *rec, uint32_t *count, void 
         if (!dry) {
             uc_pick_add(p->u, rec, draw_record_get_opacity(rec));
             void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_record_get_gfx(rec), 0), rec };
-            uc_map_insert(sort_map, pair);
+            uc_map_insert(sort_map, pair, 0);
             pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_record_get_gfx(rec));
             pair[1] = rec;
-            uc_map_insert(engine_display_sort_maps_at() + 0x18, pair);
+            uc_map_insert(um_map(2), pair, 0);
             ++*count;
         }
     }
@@ -1453,11 +1453,11 @@ internal int uc_fill_dopp_tree(const uc_dopp *p, uint8_t *rec, uint32_t *count, 
         } else if (!dry) {
             if (info->ambient && tree_has_ambient(ty)) ambient_add_tree(engine_display_ambient_sounds_at(), p->u);
             void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_small_record_get_gfx(rec), 0), rec };
-            uc_map_insert(sort_map, pair);
+            uc_map_insert(sort_map, pair, 1);
             uc_pick_add(p->u, t, draw_small_record_get_opacity(rec));
             pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_small_record_get_gfx(rec));
             pair[1] = rec;
-            uc_map_insert(engine_display_sort_maps_at() + 0x3C, pair);
+            uc_map_insert(um_map(5), pair, 1);
             ++*count;
         }
     }
@@ -1691,7 +1691,7 @@ internal int tl_dopp(const uc_dopp *p, uint8_t *small, uint32_t *sn, uint32_t sm
     if (g_tl.want[1]) {
         uint8_t *rec = small + (size_t)*sn * DRAW_SMALL_REC;
         uint32_t n0 = *sn;
-        uc_fill_dopp_tree(p, rec, sn, engine_display_sort_maps_at() + 0x24, small_room, x, y, info, 0);
+        uc_fill_dopp_tree(p, rec, sn, um_map(3), small_room, x, y, info, 0);
         if (*sn != n0) g_tl.anchor[1] = rec, g_tl.want[1] = 0, g_tl.normal++;
         return 1;
     }
@@ -1719,7 +1719,6 @@ __attribute__((used)) void __cdecl collect_walk(uint8_t *f) {
     void *dset_end = *(void **)((uint8_t *)dset + 4);   // the set's head: its find's answer when not met
     void *lock = *(void **)engine_display_picker_lock_at();
     ee_pick_list *picker = (ee_pick_list *)engine_display_pick_list_at();
-    uint8_t *maps = engine_display_sort_maps_at();
     int free_cam = god_see_all();
     uint8_t *recs = draw_records(), *small = draw_small_records();
     uint32_t room = draw_room(), small_room = draw_small_room(), *n = draw_count_at(), *sn = draw_small_count_at();
@@ -1791,15 +1790,15 @@ __attribute__((used)) void __cdecl collect_walk(uint8_t *f) {
                         uint8_t *rec = recs + (size_t)*n * DRAW_REC;
                         int see = uc_opacity_of(ro, o, draw_record_opacity(rec));
                         if (g_uc_fill == 2) {
-                            uc_fill(ro, c, o, rec, maps + (see ? 0xC : 0), (uc_info *)info);
+                            uc_fill(ro, c, o, rec, um_map(see ? 1 : 0), (uc_info *)info);
                             if (w.fill_hooked) walls_after_fill(o->ty, o->has_cu, o->st, (float *)rec);
-                        } else w.fill(ro, o->u, (float *)rec, maps + (see ? 0xC : 0), info);
+                        } else w.fill(ro, o->u, (float *)rec, um_map(see ? 1 : 0), info);
                         ++*n;
                     } else {
                         uint8_t *rec = small + (size_t)*sn * DRAW_SMALL_REC;
                         int see = uc_opacity_of(ro, o, draw_small_record_opacity(rec));
-                        if (g_uc_fill == 2) uc_fill_tree(o, rec, maps + (see ? 0x30 : 0x24), (uc_info *)info, 0);
-                        else uc_fill_tree_of(ro, o, rec, maps + (see ? 0x30 : 0x24), info);
+                        if (g_uc_fill == 2) uc_fill_tree(o, rec, um_map(see ? 4 : 3), (uc_info *)info, 0);
+                        else uc_fill_tree_of(ro, o, rec, um_map(see ? 4 : 3), info);
                         ++*sn;
                         if (tl == -2 && !see) g_tl.anchor[0] = rec, g_tl.want[0] = 0;
                     }
@@ -1817,14 +1816,14 @@ __attribute__((used)) void __cdecl collect_walk(uint8_t *f) {
                 }
                 dopp++;
                 if (!unit_type_get_is_tree(p->ty))
-                    uc_fill_dopp_of(ro, p, recs + (size_t)*n * DRAW_REC, n, maps + (unit_type_get_is_obstacle(p->ty) ? 0xC : 0), room,
+                    uc_fill_dopp_of(ro, p, recs + (size_t)*n * DRAW_REC, n, um_map(unit_type_get_is_obstacle(p->ty) ? 1 : 0), room,
                                     (int)x, (int)y, info, 0);
                 else if (!g_tl.on || unit_type_get_size(p->ty) != 1 || !tl_dopp(p, small, sn, small_room, (int)x, (int)y, (uc_info *)info))
-                    uc_fill_dopp_of(ro, p, small + (size_t)*sn * DRAW_SMALL_REC, sn, maps + 0x24, small_room, (int)x, (int)y, info, 1);
+                    uc_fill_dopp_of(ro, p, small + (size_t)*sn * DRAW_SMALL_REC, sn, um_map(3), small_room, (int)x, (int)y, info, 1);
             }
         }
     }
-    if (c) uc_corpses_walk(c, recs, n, room, maps, free_cam);
+    if (c) uc_corpses_walk(c, recs, n, room, free_cam);
     g_uc_clock = g_uc_now = -1.0;
     if (c && g_cp_on == 2 && !during) cp_check(c);
     uc_smooth_probe();
@@ -1962,7 +1961,9 @@ internal void collect_install(void) {
         fprintf(g_log, "# collect: the models' frame transformations NOT blended (PrepareTransforms not hooked)\n");
     if (!fx_remake_install() && g_log) fprintf(g_log, "# collect: the rain's, snow's and Prophets' effects' draws NOT hooked (left out of the frames during a step)\n");
     if (g_uc_installed) patch_scene_release(fx_hook_scene_release, &fx_of);
+#ifndef EE_MOD_NATIVE
     if (g_uc_installed) collect_maps_install();
+#endif
     if (g_uc_installed && !(patch_effects_step(us_hook_effects_step) && patch_air_crash_effect(us_hook_crash_effect) &&
                             patch_heli_crash_effect(us_hook_crash_effect) && patch_air_crash_splash(us_hook_crash_splash) &&
                             patch_heli_crash_splash(us_hook_crash_splash) && patch_unit_remove_effect(us_hook_remove_effect)) && g_log)
@@ -2099,11 +2100,10 @@ internal void collect_print(void) {
     const uint8_t *bv = engine_display_bar_records_at();
     log_locked("# collect: the records' vectors and labels: hash %08x (%u elements); health bars' list %u\n", hv, nv,
                (uint32_t)(*(const uint8_t *const *)(bv + 8) - *(const uint8_t *const *)(bv + 4)) / 4);
-    const uint8_t *maps = engine_display_sort_maps_at();
     log_locked("# collect: the walk %s - objects %u (hash %08x), trees %u (hash %08x), picker %u, sort maps %u %u %u %u %u %u; doppelgangers %u (the mod's last walk)\n",
                g_uc_own ? "the mod's" : "the game's", n, h, sn, hs, pick_list_get_count((ee_pick_list *)engine_display_pick_list_at()),
-               *(const uint32_t *)(maps + 8), *(const uint32_t *)(maps + 0x14), *(const uint32_t *)(maps + 0x20),
-               *(const uint32_t *)(maps + 0x2C), *(const uint32_t *)(maps + 0x38), *(const uint32_t *)(maps + 0x44), g_uc_dopp);
+               um_count(0), um_count(1), um_count(2),
+               um_count(3), um_count(4), um_count(5), g_uc_dopp);
     if (g_uc_opacity == 1)
         log_locked("# collect: opacity held against the game's: %u objects, %u differ (land buildings tested by the camera's front plane %u, faded %u)\n",
                    g_uc_op_n, g_uc_op_diff, g_uc_op_land, g_uc_op_near);
