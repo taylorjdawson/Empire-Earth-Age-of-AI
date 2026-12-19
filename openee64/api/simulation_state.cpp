@@ -133,15 +133,27 @@ extern "C" int native_limit_steps(limit_next next)
 struct MapText {
     std::string key, word;
 };
-static std::vector<MapText> sSizeTexts;
+static std::vector<MapText> sRegisteredSizes;
 extern "C" int native_map_size(const char* name, const char* word, int side)
 {
     if (!layer::gModHost || !layer::gMod || !word || !name) return 0;
     MapText text{std::string("ageofai_") + word, word};
     if (!layer::gModHost->mAddMapSize(*layer::gMod, name, text.key.c_str(), side, side)) return 0;
-    sSizeTexts.push_back(text);
+    sRegisteredSizes.push_back(text);
     return 1;
 }
+
+// over: EEUseGiganticPathSectors
+// Use Gigantic's sector and region sizes on wider maps only once the extended sizes are active.
+// Pass the clamped side through the chain so other simulation mods still see the size class.
+extern "C" bool (*sNext_sector_choice)(long)
+    __asm__(EE_MOD_DECORATED("?EEUseGiganticPathSectors@@YA_NJ@Z$next", AGE_NEXT_sector_choice));
+bool EEUseGiganticPathSectors(long inSide)
+{
+    if (!sRegisteredSizes.empty() && inSide > 220) inSide = 220;
+    return sNext_sector_choice(inSide);
+}
+
 extern "C" int native_map_tiles(int scale)
 {
     if (scale < 0) return 0;
@@ -163,7 +175,7 @@ bool EEModGetText(long inID, UWideString& outString)
 {
     // mFindString can change after a script reload. A failed lookup (-1) must never match an invalid ID.
     if (sLookup && layer::gModHost && inID >= 0 && inID <= 0xffff) {
-        for (const auto& text : sSizeTexts) {
+        for (const auto& text : sRegisteredSizes) {
             if (layer::gModHost->mFindString(text.key.c_str()) != inID) continue;
             if (const char* value = sLookup(text.word.c_str())) {
                 outString = value;

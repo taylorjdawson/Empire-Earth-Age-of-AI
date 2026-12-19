@@ -242,3 +242,4 @@ patch_effect_passes	EEE3DParticle::DrawPass6	long EEE3DParticle::DrawPass6()	src
 patch_effect_passes	EEE2DParticle::DrawPass6	long EEE2DParticle::DrawPass6()	src/Empire Earth/Graphics Thread/EEE2DParticle.cpp
 patch_effect_passes	EEE3DWaterSplash::DrawPass6	long EEE3DWaterSplash::DrawPass6()	src/Empire Earth/Graphics Thread/EEE3DWaterSplash.cpp
 patch_model_transforms	GEModel::PrepareTransforms	void GEModel::PrepareTransforms()	src/Low-Level Engine/Graphics Engine/GEModel.cpp
+native_map_size	EEUseGiganticPathSectors	bool EEUseGiganticPathSectors(long inSide)	src/Empire Earth/AI Thread/EEAIContinentManager.cpp

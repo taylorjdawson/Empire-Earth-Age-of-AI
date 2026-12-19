@@ -34,8 +34,16 @@ def fixture(work):
     menu = (SRC / 'Empire Earth/EEGameOptionChoices.cpp').read_text()
     world = (SRC / 'Empire Earth/EEWorld.cpp').read_text()
     allies = (SRC / 'Map/EEMap.cpp').read_text()
+    sectors = (SRC / 'AI Thread/EEAIContinentManager.cpp').read_text()
+    grid = body(sectors, 'void EEAIContinentManager::CreatePathSectors(')
+    (work / 'sectors.inc').write_text(
+        body(sectors, 'bool EEUseGiganticPathSectors(').replace('EEUseGiganticPathSectors', 'stockSectorClass')
+        + 'static bool region(long theSize, long sector, long size) { long theSectorSize = 7, gEEAIRegionSize = 0;\n'
+        + grid[grid.index('    if (theSize <= 0x2a)'):grid.index('    EEAIPathSectorMachine* theStorage')]
+        + '    return theSectorSize == sector && gEEAIRegionSize == size;\n}\n')
     (work / 'host.inc').write_text(
         body(host, 'void EEGameOptions::GetMapDimensions(') + body(menu, 'static long EENextUnitLimit(')
+        + body(menu, 'bool EEFindDisplayedGameOptionChoice(')
         + body(world, 'void EEWorld::SetDiplomaticStance(').replace('::SetDiplomaticStance', '::stockStance')
         + body(allies, 'bool EEPlayer::IsAlliedWith(').replace('::IsAlliedWith', '::stockAllied'))
     strings = (API.parent / 'Strings/0409.txt').read_text()
@@ -73,7 +81,7 @@ def check_target():
     assert not missing, missing
     assert overrides == labels and not conflicts, (overrides ^ labels, conflicts)
     for tag in ('stance', 'allied', 'teams', 'add_team', 'passable', 'gate_enemies', 'gate_passer',
-                'healable', 'heal_work', 'shot', 'missile', 'reload', 'marker_cap', 'game_text'):
+                'healable', 'heal_work', 'shot', 'missile', 'reload', 'marker_cap', 'game_text', 'sector_choice'):
         prefix = '#define AGE_NEXT_' + tag + ' "'
         name = (API / 'gen/next.h').read_text().split(prefix)[1].split('$next"')[0]
         assert name in overrides, tag
@@ -93,7 +101,7 @@ def check_target():
                 'patch_resource_string', 'patch_gate_scans', 'patch_healable', 'patch_heal_work',
                 'patch_lets_pass', 'patch_teams_build', 'patch_team_refit', 'heal_goal_work'}
     assert not replaced.intersection(calls), replaced.intersection(calls)
-    print('PASS arm64 target callers and 14 paired override chains')
+    print('PASS arm64 target callers and 15 paired override chains')
 
 
 if __name__ == '__main__':

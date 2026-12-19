@@ -158,6 +158,8 @@ static void EEFindDropLocation(EEComplexUnit*, EEUnit** target, GE3DPoint* point
     *point = {1,2,3};
 }
 #include "simulation_state.inc"
+#include "sectors.inc"
+decltype(sNext_sector_choice) sNext_sector_choice = stockSectorClass;
 AimNext sNext_shot = EEFindDropLocation;
 AimNext sNext_missile = [](EEComplexUnit*, EEUnit** target, GE3DPoint* point, EEUnit* preferred) {
     ++missileCalls;
@@ -174,10 +176,20 @@ decltype(sNext_game_text) sNext_game_text = [](long id, UWideString& out) {
     return id >= 0;
 };
 decltype(sNext_marker_cap) sNext_marker_cap = [](long n) { return n == 10; };
+enum EEGameOptionChoice { kEEChoiceUnitLimit };
+static bool EEFindGameOptionChoice(EEGameOptionChoice, long value, unsigned long& out)
+{
+    if (value < 50 || value > 1200 || value % 50) return false;
+    out = static_cast<unsigned long>(value/50-1);
+    return true;
+}
 static constexpr long kUnitLimitStep = 50, kWorldUnitLimit = 26;
 static constexpr int kModEventUnitLimitStep = 0;
 static Host* gModHandlers[1];
-static struct { long GetLongValue2(long) { return 2175; } } gWorldTable;
+static struct {
+    long GetLongValue(long) { return 50; }
+    long GetLongValue2(long) { return 2175; }
+} gWorldTable;
 static long EEModAskUnitLimitStep(long limit, long step)
 {
     return reinterpret_cast<long (*)(long,long)>(events.at("unit_limit_step"))(limit, step);
@@ -228,8 +240,11 @@ static void testWeapons()
 static void testChoices()
 {
     configure_sizes(0);
+    assert(region(220, 21, 18) && region(221, 7, 14) && region(500, 7, 14));
     assert(tiles(5) == 440 && tiles(6) == 500 && tiles(7) == 0);
     configure_sizes(1);
+    assert(region(105, 15, 14) && region(160, 19, 16) && region(220, 21, 18));
+    assert(region(221, 21, 18) && region(300, 21, 18) && region(500, 21, 18));
     assert(tiles(-1) == 0 && tiles(0) == 84 && tiles(6) == 500 && tiles(7) == 600);
     assert(tiles(8) == 800 && tiles(9) == 1000 && tiles(10) == 0);
     check_scale(440, 10, 10);
@@ -253,11 +268,18 @@ static void testChoices()
     assert(!marker(&walker, 4, false) && marker(&walker, 4, true));
     configure_limit(0);
     assert(!events.count("unit_limit_step") && EENextUnitLimit(200) == 250);
+    unsigned long slot = 0;
+    assert(EEFindDisplayedGameOptionChoice(kEEChoiceUnitLimit, 250, slot) && slot == 4);
     configure_limit(2175);
     gModHandlers[0] = &host;
     std::vector<long> values;
     for (long n = 50; n <= 2175; n = EENextUnitLimit(n)) values.push_back(n);
     assert((values == std::vector<long>{50,100,150,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500,2000,2175}));
+    for (size_t i = 0; i < values.size(); ++i) {
+        assert(EEFindDisplayedGameOptionChoice(kEEChoiceUnitLimit, values[i], slot) && slot == i);
+        assert(EEFindDisplayedGameOptionChoice(kEEChoiceUnitLimit, values[i] + 1, slot) && slot == i);
+    }
+    assert(EEFindDisplayedGameOptionChoice(kEEChoiceUnitLimit, 250, slot) && slot == 3);
     assert(EEModAskUnitLimitStep(wide, 17) == 17);
 }
 int main()
