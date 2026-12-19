@@ -7,7 +7,7 @@ The native Mac port is experimental and still stops before linking. Classic
 OpenEE64 1.0.7 uses the original AI. The instructions below describe the
 upstream mod. This fork keeps the Mac work on a separate branch.
 
-[Mac port source](https://github.com/taylorjdawson/Empire-Earth-Age-of-AI/tree/codex/a2-space-terrain)
+[Mac port source](https://github.com/taylorjdawson/Empire-Earth-Age-of-AI/tree/codex/a2-integration)
 | [Matching engine and tests](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
 | [Agent guide](AGENTS.md)
 | [Upstream project](https://github.com/Grille/Empire-Earth-Age-of-AI)
