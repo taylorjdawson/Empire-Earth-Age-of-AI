@@ -150,3 +150,16 @@ patch_se_quick_read	LoadSavedGameFile	long LoadSavedGameFile(FSFileSpec& inFile,
 patch_se_ghost_preview	EEPreviewEditorPlacement	void EEPreviewEditorPlacement(const GE2DPoint& inLocation)	src/Empire Earth/Scenario Editor/EESEUnit.cpp
 patch_mesh_color_table	EEInstallTerrainPalette	void EEInstallTerrainPalette(GETerrainMesh* inMesh, std::vector<GEColor>& inColors)	src/Empire Earth/Map/EEMap.cpp
 patch_visible_walk	EERenderObject::WalkVisibleTiles	void EERenderObject::WalkVisibleTiles(EEVisibleWalk& ioWalk)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_camera_lift_z	EECameraGroundZ	double EECameraGroundZ(const GETerrainMesh* inMesh, float inX, float inY)	src/Empire Earth/Empire Earth/EECameraControl.cpp
+patch_cursor_ground_z	EECursorGroundZ	double EECursorGroundZ(const GETerrainMesh* inMesh, float inX, float inY)	src/Empire Earth/User Interface Thread/EEWonNetAvailableGameFormManager.cpp
+native_quake_camera	EEApplyQuakeCamera	void EEApplyQuakeCamera(EECameraControl* inCamera, const GE3DPoint& inOrigin, const GE3DPoint& inTarget)	src/Empire Earth/Calamities/EECCEarthquake.cpp
+native_frame_wait	RTSFrameIdleDelay	unsigned long RTSFrameIdleDelay(double inSecondsSinceDraw)	src/RTS Engine/Graphics/RTSGraphics.cpp
+native_edit_focus	UIEditBox::UpdateKeyboard	long UIEditBox::UpdateKeyboard()	src/Low-Level Engine/User Interface/UIEditBox.cpp
+native_form_changes	UIManager::Push	long UIManager::Push(UIForm* inForm)	src/Low-Level Engine/User Interface/UIManager.cpp
+native_form_changes	UIManager::SwapForm	long UIManager::SwapForm(UIForm* inForm)	src/Low-Level Engine/User Interface/UIManager.cpp
+native_form_changes	UIManager::PopTo	long UIManager::PopTo(UIForm* inForm)	src/Low-Level Engine/User Interface/UIManager.cpp
+native_form_changes	UIManager::Pop	long UIManager::Pop()	src/Low-Level Engine/User Interface/UIManager.cpp
+patch_other_resolution	EEUserInterface::ResizeGameScreen	void EEUserInterface::ResizeGameScreen(unsigned long inWidth, unsigned long inHeight, bool inForce, bool inFlag)	src/Empire Earth/User Interface Thread/EEUserInterface.cpp
+native_edge_scroll	EEAScroll::Update	bool EEAScroll::Update(const GE2DPoint& inPoint)	src/Empire Earth/Actions/EEAScroll.cpp
+native_edge_scroll	EEScrollEdges	void EEScrollEdges(float inSeconds)	src/Empire Earth/Actions/EEAScroll.cpp
+native_edge_scroll	EEAScroll::Virtual4	void EEAScroll::Virtual4()	src/Empire Earth/Actions/EEAScroll.cpp

@@ -106,6 +106,15 @@ void native_scroll_destroy(ee_scroll *obj);
 void native_camera_publish(void);
 void native_camera_capture(float eye, float rear);
 void native_resize_editor(int width, int height);
+void native_resize_other(int w, int h, int force, int flag);
+int native_camera_focus(void);
+int native_camera_pitch(int epic);
+void native_edge_scroll(void (*move)(float, int), uint32_t (*clock)(void));
+void native_quake_camera(int (*offset)(float, float));
+void native_edit_focus(int enabled);
+void native_frame_wait(int mode);
+void native_form_changes(int redraw, long (*policy)(int, void *, void *, ee_ui_form *));
+long native_form_next(int op, void *manager, ee_ui_form *form);
 // Native transports can decline the whole order before the game makes any goals.
 int patch_idle_unload(int (*block)(ee_unit *));
 int patch_ferry_gatherers(int (*block)(ee_unit *, int, int));

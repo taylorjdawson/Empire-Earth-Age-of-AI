@@ -578,14 +578,25 @@ internal void __thiscall hook_graphics_screenshot(ee_graphics *g, int *shot) {
 #endif
 internal void camera_shape_install(void) {
     int lift = g_set.camera_zoom_at_mouse && camera_lift_reach_set(CAM_LIFT_REACH);
+#ifdef EE_MOD_NATIVE
+    // The host keeps its separate ten-tile sight test in EECameraControl::Scroll.
+    if (g_log) fprintf(g_log, "# camera: extended terrain following %d, native hill sight reach\n", lift);
+#else
     int sight = lift ? patch_camera_sight(hook_camera_sight) : -1;
     if (g_log) fprintf(g_log, "# camera: the look-at on the ground %s%s\n", lift ? "at any zoom" : "within the game's 10 tiles",
                        sight < 0 ? "" : sight ? ", over a hill in front within 10" : ", over a hill in front at any zoom (NOT patched)");
+#endif
     int smooth = patch_camera_lift_z(hook_camera_lift_z);
     if (g_log) fprintf(g_log, "# camera: its height %s, over water the surface (%d of 2 calls)\n",
                        smooth < 2 ? "NOT all the mod's" : g_set.camera_height_smooth > 0 ? "the ground's smoothed" : "the ground's under the middle", smooth);
+#ifdef EE_MOD_NATIVE
+    // A pitch handler makes EEMiniMap::Refresh use the live pitch for its outline.
+    int pitch = (g_set.camera_epic_angle || g_set.camera_fov > 0) && native_camera_pitch(g_set.camera_epic_angle);
+    if (g_log) fprintf(g_log, "# camera: native pitch event %d, epic angle requested %d\n", pitch, g_set.camera_epic_angle);
+#else
     int epic = g_set.camera_epic_angle ? patch_view_pitch(hook_view_pitch, 0) : -1;
     if (g_log) fprintf(g_log, "# camera: the epic view's angle %s\n", epic < 0 ? "the game's" : epic == 4 ? "ends a notch before the game's" : "FAILED");
+#endif
     g_cam_shape = camera_shape_open(camera_shape_frame);
     if (!g_cam_shape) return;
     g_cam_dist = g_set.camera_distance > 0 ? (float)g_set.camera_distance * CAM_AS_DREXMOD : CAM_DIST_GAME;
@@ -608,7 +619,11 @@ internal void camera_shape_install(void) {
 #else
     if (g_log) fprintf(g_log, "# camera: the map's screenshot at zoom 1's own distance %d/1\n", patch_graphics_screenshot(hook_graphics_screenshot));
 #endif
+#ifdef EE_MOD_NATIVE
+    int tilt = pitch;
+#else
     int tilt = g_set.camera_fov > 0 ? patch_camera_tilt() : 0;
+#endif
     if (g_log) fprintf(g_log, "# camera: %.2f tiles back at the game's furthest, to %.2f; far %.2f; field of view %.3f (the fixed tilt %s)\n",
                        (double)g_cam_dist, (double)(g_cam_dist * g_cam_v_max), (double)g_cam_view, (double)g_cam_fov_set, tilt ? "made the pitch" : "as it was");
 }
@@ -889,20 +904,67 @@ internal void camera_frame(int own) {   // the render thread, every presented fr
 // scrolling (edge, keys, the middle mouse: the camera's move drops both), the minimap, a jump to a place or a unit.
 internal void __thiscall hook_click_unfollow(ee_camera *cam) { (void)cam; }
 internal void camera_focus_install(void) {
+#ifdef EE_MOD_NATIVE
+    if (g_set.camera_focus_stays) {
+        int ok = native_camera_focus();
+        if (g_log) fprintf(g_log, "# camera: keep follow on click %s\n", ok ? "registered" : "unavailable");
+    }
+#else
     int n = g_set.camera_focus_stays ? patch_click_unfollow(hook_click_unfollow) + patch_click_unlock(hook_click_unfollow) : -1;
     if (g_log) fprintf(g_log, "# camera: the focus over a click %s\n", n < 0 ? "the game's (ends)" : n == 2 ? "kept" : "NOT kept (patches failed)");
+#endif
 }
+#ifdef EE_MOD_NATIVE
+internal uint32_t edge_ticks(void) { return os_ticks(); }
+// The renderer owns movement. In the alternate non-smooth mode take whole 10 ms polls.
+internal void edge_step(float ms, int keys) {
+    static float pending;
+    if (!keys) { pending = g_vel_x = g_vel_y = 0; return; }
+    if (!(ms > 0)) return;
+    if (!g_cam_smooth) {
+        pending += ms;
+        ms = floorf(pending / 10.0f) * 10.0f;
+        pending -= ms;
+        if (!ms) return;
+    }
+    os_atomic_inc(&g_scroll_calls);
+    scroll_move(ms, keys);
+}
+#endif
 internal void camera_install(void) {
+#ifdef EE_MOD_NATIVE
+    // The native executable has one retail column. The expansion is an active mod.
+    int build_aoc = native_economy_aoc();
+#else
     int build_aoc = build_is("aoc");
+#endif
     camera_focus_install();
     enum { SCROLL_GAME, SCROLL_EE, SCROLL_AOC };   // [camera] scroll's names (rows.h)
     g_scroll_aoc = g_set.scroll == SCROLL_GAME ? build_aoc : g_set.scroll == SCROLL_AOC;
     g_scroll_native = g_scroll_aoc == build_aoc;
     g_cam_smooth = g_set.smooth_scroll;
     camera_shape_install();
+#ifdef EE_MOD_NATIVE
+    int cursor = patch_cursor_ground_z(hook_cursor_ground_z);
+    if (g_log) fprintf(g_log, "# camera: off-map cursor guard %d/1\n", cursor);
+#else
     if (g_log) fprintf(g_log, "# camera: the point under the cursor past the map's edge kept off the mesh %d/1\n", patch_cursor_ground_z(hook_cursor_ground_z));
+#endif
     patch_hot_key_zoom_execute(hook_hot_key_zoom);
     // the arrow keys still while an edit box has the keyboard, which a click beside it lets go: always
+#ifdef EE_MOD_NATIVE
+    native_edit_focus(1);
+    int keys = patch_key_scroll_execute(hook_key_scroll_execute);
+    // Base and AoC already step edges per frame. Keep their own acceleration, Option
+    // drag and timer when the player has not selected the other game's scroll curve.
+    if (!g_scroll_native) native_edge_scroll(edge_step, edge_ticks);
+    int wheel = patch_wheel_zoom_execute(hook_wheel_zoom);
+    int grab = patch_grab_scroll_execute(hook_grab_scroll);
+    // The platform has no global mouse hook to take ownership of minimap input.
+    // EEUIMiniMap keeps its control-owned action and its mapped hit coordinates.
+    if (g_log) fprintf(g_log, "# camera: native keys %d wheel %d grab %d, edge movement %s\n",
+                       keys, wheel, grab, g_scroll_native ? "host" : "alternate");
+#else
     int ok = patch_edit_box_keyboard(hook_edit_keyboard, &g_edit_keyboard) + patch_key_scroll_execute(hook_key_scroll_execute);
     if (g_scroll_native && !g_cam_smooth) {   // the build's own way without smoothing: the game untouched but for that
         if (g_log) fprintf(g_log, "# camera: edit boxes and the arrow keys, patches %d/2\n", ok);
@@ -927,6 +989,7 @@ internal void camera_install(void) {
     }
     if (g_log) fprintf(g_log, "# camera: scroll=%s (%s), fine steps %d, patches %d/4\n", g_scroll_aoc ? "aoc" : "ee",
                        g_scroll_native ? "the game's own" : "the other build's", g_cam_smooth, ok);
+#endif
 }
 
 // camtrace N (tests): for the next N presented frames the time since the previous frame, the camera's movement
