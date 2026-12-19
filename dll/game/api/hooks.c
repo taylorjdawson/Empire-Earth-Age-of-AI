@@ -184,6 +184,9 @@ typedef long (__thiscall *sim_wait_hook)(void *ev, unsigned long ms);
 internal inline int patch_sim_wait(sim_wait_hook h) { return patch_import_call(data_hooks_site_sim_wait, data_game_iat_ts_wait, (void *)h); }
 // the lockstep server's wait for its next tick (Low-Level Engine: NESynchronousServer::Send's WaitForMultipleObjects)
 typedef DWORD (WINAPI *send_wait_hook)(DWORD n, const HANDLE *h, BOOL all, DWORD ms);
+internal inline DWORD server_wait_any(DWORD n, const HANDLE *events, BOOL all, DWORD ms) {
+    return WaitForMultipleObjects(n, events, all, ms);
+}
 internal inline int patch_send_wait(send_wait_hook h) {
     uintptr_t base = (uintptr_t)GetModuleHandleA("low-level engine.dll");
     return base && patch_import_call(base + value_hooks_rva_lle_send_wait, base + value_hooks_rva_lle_iat_wfmo, (void *)h);

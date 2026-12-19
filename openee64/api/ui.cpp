@@ -2257,3 +2257,49 @@ extern "C" ee_ui_control *native_editor_rgb(unsigned id, const float rect[4], ee
     ++*index;
     return layer::as<ee_ui_control*>(box);
 }
+
+// over: EEDrawChatName
+#include "api/chat.h"
+#include <atomic>
+extern "C" void (*sNext_chat_name)(UIForm*, const GERectangle&, GEText*, UIControl*)
+    __asm__(EE_MOD_DECORATED("?EEDrawChatName@@YAXPEAVUIForm@@AEBVGERectangle@@PEAVGEText@@PEAVUIControl@@@Z$next", AGE_NEXT_chat_name));
+static std::atomic<native_chat_lookup> chatLookup{nullptr};
+
+extern "C" int native_chat_name(native_chat_lookup lookup)
+{
+    chatLookup.store(lookup);
+    return lookup != nullptr;
+}
+
+void EEDrawChatName(UIForm* form, const GERectangle& clip, GEText* name, UIControl* control)
+{
+    auto lookup = chatLookup.load();
+    native_chat_title title;
+    if (!lookup || !name || !name->GetFont() || !lookup(name->GetText(), &title))
+        return sNext_chat_name(form, clip, name, control);
+
+    // Use the referencing constructor and assignment. The implicit copy ctor would borrow the font
+    // but release it on destruction. A nested draw must still see the complete, unchanged name.
+    GEText piece(name->GetFont());
+    piece = *name;
+    auto width = [&](const char* text) {
+        piece.SetText(UWideString(text));
+        return piece.GetTextExtent().GetRight() - piece.GetTextExtent().GetLeft();
+    };
+    const float x = name->GetLocation().GetX(), y = name->GetLocation().GetY();
+    const float end = x + width(name->GetText());
+    char tail[sizeof title.arrow + sizeof title.to];
+    snprintf(tail, sizeof tail, "%s%s", title.arrow, title.to);
+    const float arrow = std::floor(end - width(tail));
+    const float to = std::floor(end - width(title.to));
+    auto draw = [&](float left, const char* text, const float* rgb) {
+        piece.SetText(UWideString(text));
+        piece.SetLocation(left, y);
+        piece.SetFgColor(GEColor(rgb[0], rgb[1], rgb[2]));
+        sNext_chat_name(form, clip, &piece, control);
+    };
+    static const float white[] = {1.0f, 1.0f, 1.0f};
+    draw(x, title.from, title.from_rgb);
+    draw(arrow, title.arrow, white);
+    draw(to, title.to, title.to_rgb);
+}

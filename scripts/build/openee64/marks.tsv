@@ -213,3 +213,6 @@ patch_ghost_record	EERenderObject::FillGhostRecord	void EERenderObject::FillGhos
 patch_scene_effects	EEReleaseSceneEffects	void EEReleaseSceneEffects()	src/Empire Earth/Graphics Thread/EERenderObject.cpp
 patch_farm_pass2	EEE3DFarm::DrawPass2	long EEE3DFarm::DrawPass2()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
 patch_farm_step	EEE3DFarm::Step	long EEE3DFarm::Step()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
+native_chat_name	EEDrawChatName	void EEDrawChatName(UIForm* inForm, const GERectangle& inClip, GEText* inName, UIControl* inControl)	src/Empire Earth/User Interface Thread/EEUICChatLine.cpp
+patch_sim_wait	RTSWaitForTimerTick	long RTSWaitForTimerTick(TSEvent* inEvent, unsigned long inTimeout)	src/RTS Engine/Physics/RTSPhysics.cpp
+patch_send_wait	NEWaitForSendTick	long NEWaitForSendTick(TSEvent** inEvents, unsigned long inCount, unsigned long inTimeout)	src/Low-Level Engine/Network Engine/NESynchronousServer.cpp

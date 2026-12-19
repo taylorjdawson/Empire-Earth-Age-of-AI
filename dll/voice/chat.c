@@ -94,14 +94,31 @@ internal void chat_line(ee_player *pl, const char *text, int ms) {
 
 // A LINE FROM ONE PLAYER TO ANOTHER, "Chief Bran -> Princess Livia text", each name in its player's colour (the player
 // 2026-12-03: "could a "chief bran -> pincess livia: message" be possible? with both bran and livas title colord in
-// their color?"). The game's chat line (EEUICChatLine) draws its title as one text in one colour: the title is both
-// names, and the line's draw_text draws it here in three pieces, each the whole text clipped to its part - the sender,
-// the arrow (white), the one spoken to. A title is known by its text: the last few made are kept (written by the
-// simulation, read by the thread that draws; a title's text goes in last). A line too long for the screen goes on in a
+// their color?"). Keep the last few titles for the drawing thread. A line too long for the screen goes on in a
 // second one without a title, as the game's.
 #define CHAT_ARROW " -> "
 internal struct chat_to { char title[128], to[64]; float from_rgb[3], to_rgb[3]; } g_chat_to[16];
-internal volatile LONG g_chat_to_n;
+internal unsigned g_chat_to_n;
+internal os_lock g_chat_title_lock;
+internal void chat_remember(const struct chat_to *entry) {
+    os_lock_enter(&g_chat_title_lock);
+    struct chat_to *slot = NULL;
+    for (int i = 0; i < 16 && !slot; i++) if (!strcmp(g_chat_to[i].title, entry->title)) slot = &g_chat_to[i];
+    if (!slot) slot = &g_chat_to[++g_chat_to_n % 16];
+    *slot = *entry;
+    os_lock_leave(&g_chat_title_lock);
+}
+internal int chat_lookup(const char *title, struct chat_to *entry) {
+    if (!title || !strstr(title, CHAT_ARROW)) return 0;
+    int found = 0;
+    os_lock_enter(&g_chat_title_lock);
+    for (int i = 0; i < 16 && !found; i++) if (!strcmp(g_chat_to[i].title, title)) {
+        *entry = g_chat_to[i];
+        found = 1;
+    }
+    os_lock_leave(&g_chat_title_lock);
+    return found;
+}
 internal void chat_line_to(ee_player *pl, ee_player *to, const char *text, int ms) {
     void *ui = game_get_ui();
     const char *a = pl ? player_get_name(pl) : NULL, *b = to ? player_get_name(to) : NULL;
@@ -110,28 +127,37 @@ internal void chat_line_to(ee_player *pl, ee_player *to, const char *text, int m
     int ia = player_get_index(pl) & 15, ib = player_get_index(to) & 15;
     talk_add(ia, ia, ib, text);
     if (ib != own_player()) talk_add(ib, ia, ib, text);
-    char title[128];
-    snprintf(title, sizeof title, "%.56s%s%.56s", a, CHAT_ARROW, b);
-    struct chat_to *e = NULL;
-    for (int i = 0; i < 16 && !e; i++) if (!strcmp(g_chat_to[i].title, title)) e = &g_chat_to[i];
-    if (!e) {
-        e = &g_chat_to[(unsigned)os_atomic_inc(&g_chat_to_n) % 16];
-        e->title[0] = 0;
-    }
-    snprintf(e->to, sizeof e->to, "%.56s", b);
-    memcpy(e->from_rgb, player_color_at(pl), sizeof e->from_rgb);
-    memcpy(e->to_rgb, player_color_at(to), sizeof e->to_rgb);
-    os_barrier();
-    memcpy(e->title, title, sizeof e->title);
+    struct chat_to entry = {0};
+    snprintf(entry.title, sizeof entry.title, "%.56s%s%.56s", a, CHAT_ARROW, b);
+    snprintf(entry.to, sizeof entry.to, "%.56s", b);
+    memcpy(entry.from_rgb, player_color_at(pl), sizeof entry.from_rgb);
+    memcpy(entry.to_rgb, player_color_at(to), sizeof entry.to_rgb);
+    chat_remember(&entry);
     __attribute__((aligned(8))) uint8_t name[GAME_STRING_ROOM], line[GAME_STRING_ROOM];
     wstring_init(name);
     wstring_init(line);
-    wstring_set(name, title);
+    wstring_set(name, entry.title);
     wstring_set(line, text);
-    ui_show_line(ui, e->from_rgb, name, line, ms);
+    ui_show_line(ui, entry.from_rgb, name, line, ms);
     wstring_free(line);
     wstring_free(name);
 }
+#ifdef EE_MOD_NATIVE
+// The native control already checked its timer. Supply only the name pieces, leaving the copied line intact.
+internal int chat_name_pieces(const char *title, native_chat_title *pieces) {
+    struct chat_to entry;
+    if (!chat_lookup(title, &entry)) return 0;
+    size_t n = strlen(entry.title) - strlen(CHAT_ARROW) - strlen(entry.to);
+    if (n >= sizeof pieces->from) return 0;
+    memcpy(pieces->from, entry.title, n);
+    pieces->from[n] = 0;
+    memcpy(pieces->arrow, CHAT_ARROW, sizeof CHAT_ARROW);
+    memcpy(pieces->to, entry.to, sizeof entry.to);
+    memcpy(pieces->from_rgb, entry.from_rgb, sizeof pieces->from_rgb);
+    memcpy(pieces->to_rgb, entry.to_rgb, sizeof pieces->to_rgb);
+    return 1;
+}
+#else
 internal float chat_text_width(ee_text *t, const char *s) {
     text_set_string(t, s);
     return text_get_extent_right(t) - text_get_extent_left(t);
@@ -150,9 +176,8 @@ internal int __thiscall hook_chat_line_draw(eeuic_chat_line *l) {
     static ee_text *measure;   // the drawing thread's alone
     ee_text *t = eeuic_chat_line_get_title(l);
     const char *now = t && eeuic_chat_line_get_drawn(l) ? wstring_text(text_string_at(t)) : NULL;
-    struct chat_to *e = NULL;
-    if (now && strstr(now, CHAT_ARROW))
-        for (int i = 0; i < 16 && !e; i++) if (!strcmp(g_chat_to[i].title, now)) e = &g_chat_to[i];
+    struct chat_to copy;
+    struct chat_to *e = chat_lookup(now, &copy) ? &copy : NULL;
     if (e && !measure) measure = text_new(text_get_font(t));
     if (!e || !measure || !eeuic_chat_line_get_form(l)) return eeuic_chat_line_draw_text(l);
     char title[128], from[128];   // the title's own text is rewritten by the pieces
@@ -180,6 +205,7 @@ internal int __thiscall hook_chat_line_draw(eeuic_chat_line *l) {
     text_set_red(t, was[0]), text_set_green(t, was[1]), text_set_blue(t, was[2]);
     return r;
 }
+#endif
 
 // the game's own line for a stance change, as EEMSetDiplomaticStance::vf10 (0x4BDDCC) writes it: sprintf "%s %s %s"
 // (UWideString data +4) of the player's name, string 0x7B71 "wechselt diplomatische Haltung zu" and 0x734A
@@ -421,11 +447,10 @@ internal long __thiscall hook_speed_wait(void *ev, unsigned long ms) {
 // stood on its loading screen for the whole lead (the player 2026-11-16: "my current game is stuck in loading screen",
 // after a game of 163 minutes sped up: the server's wait 51 minutes, its tick count the last game's).
 #define SPEED_TICK_MS 350u
-#ifdef _WIN32
 internal DWORD WINAPI hook_speed_send(DWORD n, const HANDLE *h, BOOL all, DWORD ms) {
     DWORD most = SPEED_TICK_MS / (DWORD)g_speed_steps;
     if (ms != INFINITE && g_speed_fast && ms > most) ms = most;
-    DWORD r = WaitForMultipleObjects(n, h, all, ms);
+    DWORD r = server_wait_any(n, h, all, ms);
     if (r != WAIT_TIMEOUT || g_speed_steps <= 1 || g_mp) return r;
     // In single player no tick while the last one's steps aren't used up (the player, 2026-11-09: "x10, x20 can queue steps far
     // into the furture, making the game unresponsive"): a speed the machine can't reach is left out, not owed; one tick, 15 steps, ahead at most.
@@ -434,22 +459,22 @@ internal DWORD WINAPI hook_speed_send(DWORD n, const HANDLE *h, BOOL all, DWORD 
         ee_physics *phys = game_physics();
         if (!srv || !phys || game_paused() || !game_time() ||
             (server_get_sent(srv) == server_get_done(srv) && physics_get_steps_granted(phys) == 0)) return WAIT_TIMEOUT;
-        r = WaitForMultipleObjects(n, h, all, 1);
+        r = server_wait_any(n, h, all, 1);
         if (r != WAIT_TIMEOUT) return r;
     }
 }
-#else   // Linux and macOS have no wait on the game's Win32 handles to stand in for (patch_send_wait installs nothing)
-internal DWORD WINAPI hook_speed_send(DWORD n, const HANDLE *h, BOOL all, DWORD ms) {
-    (void)n, (void)h, (void)all, (void)ms;
-    return WAIT_TIMEOUT;
-}
-#endif
 
 internal void chat_install(void) {
     g_chat = g_set.ai_debug_chat;
     g_chat_ms = g_set.ai_debug_chat_seconds * 1000;
     if (g_log) fprintf(g_log, "# chat: level %d, %d s per line\n", g_chat, g_chat_ms / 1000);
-    if (!patch_chat_line_draw_text(hook_chat_line_draw) && g_log) fprintf(g_log, "# chat: the chat line's hook FAILED\n");
+    os_lock_init(&g_chat_title_lock);
+#ifdef EE_MOD_NATIVE
+    int installed = native_chat_name(chat_name_pieces);
+#else
+    int installed = patch_chat_line_draw_text(hook_chat_line_draw);
+#endif
+    if (!installed && g_log) fprintf(g_log, "# chat: the chat line's hook FAILED\n");
     if (g_set.vanilla_compatible) return;   // the game's own speeds: its speed message's execution is every PC's
     if ((!patch_msg_game_speed(hook_speed_msg) || !patch_speed_key(hook_speed_key)) && g_log) fprintf(g_log, "# chat: the game speed keys' hooks FAILED\n");
     if (!g_autotest && (!patch_sim_wait(hook_speed_wait) || !patch_send_wait(hook_speed_send)) && g_log) fprintf(g_log, "# chat: the fast speeds' hooks FAILED\n");   // a test has its own at both places (turbo)
