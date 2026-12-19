@@ -70,6 +70,8 @@ int native_fighting(ee_unit *cu);
 int native_gate_side(ee_unit *cu);
 int native_marker_place(ee_unit *target, int x, int y, float *out);
 void native_reserve_picker(void);
+int patch_media_load(int (*prepare)(ee_rasterizer *, ee_model *));
+void native_wall_catalog(const int *types, unsigned count, unsigned part_mask);
 int patch_frame_passes(int (*during)(void));
 int patch_effect_passes(int (*enter)(void), void (*leave)(void),
                         int (*blend)(void *, float, float *, int, const float *),

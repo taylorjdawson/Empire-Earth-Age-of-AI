@@ -31,6 +31,7 @@
 
 internal int g_ws_on, g_ws_start, g_ws_fitted_game;
 internal unsigned g_ws_pieces, g_ws_posts, g_ws_unsloped, g_ws_skipped, g_ws_no_model;
+#ifndef EE_MOD_NATIVE
 #define WS_GFX_MAX 256   // the walls' and their towers' of every era and player, with room
 internal ee_dmg_model *g_ws_gfx[WS_GFX_MAX];   // the graphics the fit took a user of this game (one each, kept)
 internal int g_ws_gfx_n;
@@ -50,6 +51,8 @@ internal void ws_acquire(ee_dmg_model *gfx) {
     log_locked("# walls: the graphics %p loaded for the fit (%d)\n", (void *)gfx, r);
 }
 
+#endif
+
 // a piece's model by its animation (a sloped one's: the plain one's). Its graphics', not the one it is drawn with:
 // a piece laid out is a building site and draws the site's until built. The game loads a graphics' models when a
 // first user needs them, and a doppelganger (the fog of war's last-seen copy) is one - on each PC by what its player
@@ -59,10 +62,12 @@ internal void ws_acquire(ee_dmg_model *gfx) {
 internal ee_model *ws_model(ee_dmg_model *gfx, int anim) {
     int ma = anim == WS_SLOPE ? WS_STRAIGHT : anim == WS_SLOPE_DIAG ? WS_DIAG : anim;
     ee_model *mdl = gfx ? ((ee_model **)dmg_model_anim_model_at(gfx))[ma] : NULL;
+#ifndef EE_MOD_NATIVE
     if (gfx && !mdl) {
         ws_acquire(gfx);
         mdl = ((ee_model **)dmg_model_anim_model_at(gfx))[ma];
     }
+#endif
     return mdl;
 }
 
@@ -96,6 +101,7 @@ internal ee_model *ws_model(ee_dmg_model *gfx, int anim) {
 #define WS_SKIRT_EDGE 0.02f      // a vertex this close above the mesh's lowest point is on its bottom
 #define WS_TOWER_ANIMS 16        // a tower's graphics: its first model among these animations (its idle ones)
 #define WS_UV_MARGIN 0.008f      // a bottom edge's texture coordinates at least this far inside the sheet (2 texels of 256)
+#ifndef EE_MOD_NATIVE
 typedef ee_rasterizer *(__cdecl *ws_active_ras_fn)(void);
 internal ws_active_ras_fn g_ws_active_ras;   // GERasterizer::GetActiveRasterizer (Low-Level Engine.dll)
 #ifdef _WIN32   // the display DLLs' model draws (BENT OBJECTS' hooks below): Linux and macOS have no such DLLs
@@ -197,6 +203,8 @@ internal void ws_gfx_loaded(ee_dmg_model *g, int t, ee_player *pl) {
                    h > 0 ? "has its halves" : h == 0 ? "has no halves: no length" : "CAN'T have its halves", made & 0xFFFF, made >> 16);
     }
 }
+
+#endif
 
 // a texture coordinate on (or a hair over) the sheet's border drawn inside it: the sheets wrap, so the filtering at
 // the border blends in the opposite one - the Copper Age sheet's bottom row (its walls' bottom edges, v 0.99 .. 1.00)
@@ -1019,7 +1027,7 @@ internal int wx_make(ee_rasterizer *ras, ee_model *m, uint32_t *made) {
 
 // BENT OBJECTS (building_lean): an ambient object's or a resource site's model bent onto the ground where it is drawn (bl_bend below)
 internal volatile LONG g_bl_n;
-#ifdef _WIN32   // the retail display DLLs' draw hooked: Linux and macOS have no such DLLs (OpenEE64 draws itself)
+#if defined(_WIN32) && !defined(EE_MOD_NATIVE)   // the retail display DLLs' draw hooked: Linux and macOS have no such DLLs (OpenEE64 draws itself)
 internal ee_vertices *bl_bend(ee_model *m, int *decal);
 internal void bl_unbend(ee_vertices *a);
 internal int __thiscall ws_hook_draw0(ee_rasterizer *ras, void *m, uint32_t screen, float p3, int8_t p4) {
@@ -1072,6 +1080,14 @@ internal void wj_axis(const ee_unit *u, int *sx, int *sy);
 internal int wj_jog_place(const ee_map *map, int x, int y, const ee_player *pl, struct wj_jog_fit *j);
 internal void wj_upright_m(const ee_map *map, float *m, int tx, int ty, float fx, float fy);
 internal int g_wj_on;
+#ifdef EE_MOD_NATIVE
+// Never load a tower recursively under the manager lock. Use the bottom
+// row of the wall itself. The host has no folded-extension draw pass.
+internal int ws_prepare_media(ee_rasterizer *ras, ee_model *model) {
+    unsigned edges = 0;
+    return ws_skirt_make(ras, model, NULL, &edges) > 0;
+}
+#endif
 // a wall's placement preview on the tiles (THE PREVIEW below), which wj_at reads before the map - only while the thread
 // that makes the preview is at it: the walls' state is the simulation's, the same on every PC, and never sees this
 #define WJ_PV_MAX 1024
@@ -1211,7 +1227,21 @@ struct ws_piece { int tx, ty, anim, type; float scale; ee_player *pl; ee_dmg_mod
 internal int ws_plain_anim(int anim) { return anim == WS_SLOPE ? WS_STRAIGHT : anim == WS_SLOPE_DIAG ? WS_DIAG : anim; }
 
 // one piece (anim a plain one's) onto the ground: its matrix m (3 x 4, by row); 0 when its ground is off the map
+internal int ws_fit_loaded(const struct ws_piece *p, float *m);
 internal int ws_fit_piece(const struct ws_piece *p, float *m) {
+#ifdef EE_MOD_NATIVE
+    // Even a partial first load counts a user. Keep both animation reads
+    // inside one lease, including every early exit from the fit.
+    if (p->gfx) {
+        int failure = dmg_model_acquire(p->gfx);
+        int result = failure ? 0 : ws_fit_loaded(p, m);
+        dmg_model_release(p->gfx);
+        return result;
+    }
+#endif
+    return ws_fit_loaded(p, m);
+}
+internal int ws_fit_loaded(const struct ws_piece *p, float *m) {
     ee_map *map = game_map();
     if (!map) return 0;
     int anim = p->anim, tx = p->tx, ty = p->ty;
@@ -2356,9 +2386,18 @@ internal void walls_safe_point(void) {
 }
 
 internal void walls_new_game(void) {
+#ifdef EE_MOD_NATIVE
+    static const enum ut_name walls[] = { UT_WALL_LINE };
+    int types[sizeof walls / sizeof *walls];
+    unsigned count = sizeof walls / sizeof *walls;
+    for (unsigned i = 0; i < count; ++i) types[i] = g_ut[walls[i]];
+    native_wall_catalog(types, g_set.wall_skirts && g_unit_types_n ? count : 0,
+                        (1u << WS_STRAIGHT) | (1u << WS_DIAG) | (1u << WS_POST) | (1u << WS_SLOPE) | (1u << WS_SLOPE_DIAG));
+#else
     os_lock_enter(&g_ws_gfx_cs);
     g_ws_gfx_n = 0;
     os_lock_leave(&g_ws_gfx_cs);
+#endif
     g_ws_fitted_game = 0; g_ws_laid_n = 0; g_wj_ev_n = 0;
     g_ws_pieces = g_ws_posts = g_ws_unsloped = g_ws_skipped = g_ws_no_model = 0;
     g_wj_to_piece = g_wj_to_post = g_wj_gates = 0;
@@ -2366,7 +2405,9 @@ internal void walls_new_game(void) {
 }
 
 internal void walls_install(void) {
+#ifndef EE_MOD_NATIVE
     os_lock_init(&g_ws_gfx_cs);
+#endif
     g_ws_on = g_set.improved_walls;
     g_ws_start = g_set.wall_start_fit;
     g_wj_on = g_ws_on && g_set.wall_joins;
@@ -2391,16 +2432,20 @@ internal void walls_install(void) {
     int ed = patch_editor_frame(hook_editor_frame);
 #endif   // whatever the walls say: the hills' shadows read it too (render_shadows.c)
     int df = g_bl_on || g_wj_on ? patch_draw_record_fill(hook_draw_record_fill) : 0;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(EE_MOD_NATIVE)
     if ((g_ws_on || g_bl_on) && (!on_module_load("DX7HRDisplay.dll", ws_display_loaded0) || !on_module_load("DX7HRTnLDisplay.dll", ws_display_loaded1)) && g_log)
         fprintf(g_log, "# walls: bent objects - the display DLLs' loads not watchable\n");
+#endif
+#ifndef EE_MOD_NATIVE
+#ifdef _WIN32
     HMODULE lle = GetModuleHandleA("Low-Level Engine.dll");   // PART OF THE MESH: the skirts' arrays
     g_ws_active_ras = lle ? (ws_active_ras_fn)(void *)GetProcAddress(lle, "?GetActiveRasterizer@GERasterizer@@SAPAV1@XZ") : NULL;
 #else
     g_ws_active_ras = NULL;   // Linux and macOS have no display DLLs, no Low-Level Engine.dll: no bent draws, no skirts
 #endif
-    if (g_log) fprintf(g_log, "# walls: wall_skirts=%d wall_build_preview=%d (only the picture)\n", g_set.wall_skirts, g_set.wall_build_preview);
     if (g_set.wall_skirts && !g_ws_active_ras && g_log) fprintf(g_log, "# walls: skirts - the engine's active rasterizer NOT found: no skirts\n");
+#endif
+    if (g_log) fprintf(g_log, "# walls: wall_skirts=%d wall_build_preview=%d (only the picture)\n", g_set.wall_skirts, g_set.wall_build_preview);
     if (g_log) fprintf(g_log, "# walls: improved_walls=%d wall_joins=%d wall_start_fit=%d building_lean=%d (%s%s%s%s%s)\n", g_ws_on, g_wj_on, g_ws_start, g_bl_on,
                        !g_ws_on ? "-" : n == of ? "the layout's calls hooked" : n ? "SOME of the layout's calls hooked" : "FAILED",
                        !any ? "" : more == 1 + g_ws_on ? ", the step's end, the gate's" : ", the step's end or the gate's FAILED",

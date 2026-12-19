@@ -158,3 +158,4 @@ air_crash_splash	EEAirplaneCrashSplash(EEEffectManager*, GE3DPoint&, EEGraphicEf
 heli_crash_splash	EEHelicopterCrashSplash(EEEffectManager*, GE3DPoint&, EEGraphicEffect*)
 effects_step	EEEffectManager::Update()
 unit_remove_effect	EECreateUnitDeathEffect(EEEffectManager*, EEUnit*, EEGraphicEffect*)
+media_model	EEGraphicObject::AcquireMediaModel(EEMediaModel const&)

@@ -112,6 +112,9 @@ internal uint8_t __thiscall hook_pick_listed(void *p, ee_unit *u) {
     return 0;
 }
 #endif
+#ifdef EE_MOD_NATIVE
+internal int ws_prepare_media(ee_rasterizer *ras, ee_model *model);
+#else
 typedef void (__thiscall *ts_lock_fn)(void *cs);
 internal ts_lock_fn g_ts_enter, g_ts_leave;
 internal dmg_model_acquire_fn g_acquire;   // the game's
@@ -155,7 +158,14 @@ internal int __thiscall hook_acquire(ee_dmg_model *g) {
         return r;
     }
 }
+#endif
 internal void draw_many_install(void) {
+#ifdef EE_MOD_NATIVE
+    // LoadMedia counts repeat users under the host database lock. Only the
+    // first user can reach the model manager's private preparation window.
+    int b = patch_media_load(g_set.wall_skirts ? ws_prepare_media : NULL);
+    if (g_set.wall_skirts && g_log) fprintf(g_log, "# walls: first-load skirts %s\n", b ? "installed" : "unavailable");
+#else
 #ifdef _WIN32   // (Linux and macOS have no Low-Level Engine.dll to look its lock up in: acquire stays the game's)
     HMODULE lle = GetModuleHandleA("Low-Level Engine.dll");
     g_ts_enter = lle ? (ts_lock_fn)(void *)GetProcAddress(lle, "?Enter@TSCriticalSection@@QAEXXZ") : NULL;
@@ -166,13 +176,14 @@ internal void draw_many_install(void) {
     // (the own renderer's kept trees and records: render_units.c kt_gfx_loads)
     int b = (g_aq_fast || g_aq_walls || g_set.renderer == 1) && g_ts_enter && g_ts_leave && patch_acquire(hook_acquire, &g_acquire);
     if (g_aq_walls && g_log) fprintf(g_log, "# walls: skirts made as a wall's graphics load - acquire %s\n", b ? "hooked" : "NOT hooked: no skirts");
+#endif
     if (!g_set.draw_many_units) { if (g_log) fprintf(g_log, "# draw many units: off\n"); return; }
 #ifdef EE_MOD_NATIVE
     // The host already inserts accepted entries into EEUnitPicker::mUnits.
     // Pre-size that set under its own lock, never mirror pointers across frames.
     native_reserve_picker();
     if (g_log) fprintf(g_log, "# draw many units: host picker index, host media counting, load callback %s\n",
-                       b ? "hooked" : "unavailable");
+                       b ? "hooked" : "off");
 #else
     int a = patch_pick_listed(hook_pick_listed);
     if (g_log) fprintf(g_log, "# draw many units: the list's search %s, acquire %s\n", a ? "hooked" : "NOT hooked (exe differs)",
