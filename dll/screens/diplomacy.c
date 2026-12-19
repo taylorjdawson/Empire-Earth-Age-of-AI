@@ -2205,7 +2205,12 @@ internal int ds_make_items(ee_ui_form *f, int *index) {
 
 // the form made (once): 0 no memory
 internal int ds_make(void) {
+#ifdef EE_MOD_NATIVE
+    // A missing font can stop construction after the form was stored. Only reuse a completed form.
+    if (g_ds.form) return g_ds.index != 0;
+#else
     if (g_ds.form) return 1;
+#endif
     ee_ui_form *f = ui_form_new(0, DS_CONTROLS, DS_GROUPS);
     if (!f) return 0;
     ui_form_place(f, DS_LEFT, DS_RIGHT, DS_TOP, DS_BOTTOM);

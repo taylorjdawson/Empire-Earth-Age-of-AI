@@ -133,6 +133,7 @@
 #include "lle/UIBackground.h"
 #include "lle/UIFontTable.h"
 #include "lle/ISKeyboard.h"
+#include "lle/ISKeyCode.h"
 #include "lle/ISMouse.h"
 #include "lle/UIHotKey.h"
 #include "lle/UIFormManager.h"
@@ -385,10 +386,115 @@ class EESEARotateUnits;
 #include "ee/EECheatCodes.h"
 #include "api/layer.h"
 
+// The C callers pass four floats in bottom, left, right, top order. Build
+// the native rectangle by value instead of treating the array as a C++ object.
+static GERectangle controlRectangle(const float rect[4])
+{
+    return GERectangle(rect[1], rect[3], rect[2], rect[0]);
+}
+
+// A code-created form, like EEUIFError. The only native caller (ds_make) needs
+// no trailing retail storage. UIForm::Init reads the keyboard and starts all groups disabled.
+extern "C" ee_ui_form *ui_form_new(unsigned extra, unsigned controls_n, unsigned groups)
+{
+    if (extra || !gUIManager || !gISKeyboard)
+        return nullptr;
+    UIForm* form = new UIForm(controls_n, groups ? groups : 1, gUIManager, ~0UL, true);
+    form->GetEntityGroup(0)->Enable();
+    return layer::as<ee_ui_form*>(form);
+}
+
+extern "C" ee_uim *ui_form_get_manager(const ee_ui_form *o)
+{
+    return layer::as<ee_uim*>(layer::obj<UIForm>(o)->GetManager());
+}
+
+extern "C" void ui_form_add_press_hotkey(void *form, unsigned long key, void *ev)
+{
+    // AddHotKey consumes the reference. Only the initial press fires.
+    layer::obj<UIForm>(form)->AddHotKey(key, kKeyNone, kKeyNone, kKeyNone,
+        static_cast<UIEvent*>(ev), nullptr, nullptr, nullptr, 0, false);
+}
+
+extern "C" void ui_form_set_form_update_event(ee_ui_form *ui_form, ee_ui_event *e)
+{
+    // SetFormUpdateEvent keeps its own reference. The caller releases its copy.
+    layer::obj<UIForm>(ui_form)->SetFormUpdateEvent(layer::obj<UIEvent>(e));
+}
+
+extern "C" ee_ui_control *text_label_new(unsigned id, const void *text, void *font, const float rect[4],
+                                         ee_ui_form *form, int *index)
+{
+    if (!text || !font || !form || !index || *index < 0 || static_cast<unsigned>(*index) >= layer::obj<UIForm>(form)->GetControlCount())
+        return nullptr;
+    UITextLabel* label = new UITextLabel(*static_cast<const UWideString*>(text), static_cast<GEFont*>(font), id,
+                                         controlRectangle(rect), layer::obj<UIForm>(form), 0, *index, 0);
+    ++*index;
+    label->GetGEText()->SetFgColor(GEColor(0.99607843f, 0.96862745f, 0.1254902f));
+    label->GetGEText()->SetIsTransparent(true);
+    return layer::as<ee_ui_control*>(static_cast<UIControl*>(label));
+}
+
+extern "C" void ui_label_text_set_transparent(ee_ui_label_text *o, uint8_t v)
+{
+    layer::obj<GEText>(o)->SetIsTransparent(v != 0);
+}
+
+extern "C" void ui_text_label_set_alignment(ui_text_label *o, uint32_t v)
+{
+    layer::obj<UITextLabel>(o)->SetAlignment(v);
+}
+
+extern "C" void ui_button_set_focused_text_color(ee_ui_button *ui_button, float *rgb)
+{
+    layer::obj<UIButton>(ui_button)->SetFocusedTextColor(GEColor(rgb[0], rgb[1], rgb[2]));
+}
+
+extern "C" ee_bitmap *uim_get_sb_up_normal(const ee_uim *o)
+{
+    return layer::as<ee_bitmap*>(layer::obj<UIManager>(o)->GetSBBitmapUpNormal());
+}
+
+extern "C" ee_bitmap *uim_get_sb_up_pressed(const ee_uim *o)
+{
+    return layer::as<ee_bitmap*>(layer::obj<UIManager>(o)->GetSBBitmapUpPressed());
+}
+
+extern "C" ee_bitmap *uim_get_sb_down_normal(const ee_uim *o)
+{
+    return layer::as<ee_bitmap*>(layer::obj<UIManager>(o)->GetSBBitmapDownNormal());
+}
+
+extern "C" ee_bitmap *uim_get_sb_down_pressed(const ee_uim *o)
+{
+    return layer::as<ee_bitmap*>(layer::obj<UIManager>(o)->GetSBBitmapDownPressed());
+}
+
+extern "C" ee_bitmap *uim_get_drag_bar(const ee_uim *o)
+{
+    return layer::as<ee_bitmap*>(layer::obj<UIManager>(o)->GetDragBarBitmap());
+}
+
+extern "C" ee_bitmap *uim_create_bitmap_for_scaled_control(ee_uim *uim, ee_bitmap *bitmap, void *rect)
+{
+    return layer::as<ee_bitmap*>(layer::obj<UIManager>(uim)->CreateBitmapForScaledControl(
+        layer::obj<GEBitmap>(bitmap), controlRectangle(static_cast<const float*>(rect))));
+}
+
+extern "C" float bitmap_get_x_scale(ee_bitmap *bitmap)
+{
+    return layer::obj<GEBitmap>(bitmap)->GetXScale();
+}
+
+extern "C" void bitmap_set_xy_scale(ee_bitmap *bitmap, float x, float y)
+{
+    layer::obj<GEBitmap>(bitmap)->SetXYScale(x, y);
+}
+
 extern "C" ee_ui_control *button_new(unsigned long id, void *normal, void *focused, void *pressed, const float rect[4], ee_ui_form *form, unsigned long index, unsigned long border)
 {
     UIButton* theButton = new UIButton(id, static_cast<GEBitmap*>(normal), static_cast<GEBitmap*>(focused), static_cast<GEBitmap*>(pressed),
-                                       *reinterpret_cast<const GERectangle*>(rect), layer::obj<UIForm>(form), index, border);
+                                       controlRectangle(rect), layer::obj<UIForm>(form), index, border);
     return layer::as<ee_ui_control *>(static_cast<UIControl*>(theButton));
 }
 
@@ -498,6 +604,52 @@ extern "C" void *diplomacy_row_civ(ee_ui_form *f, unsigned row)
 extern "C" void label_set_text(void *label, void *wstr)
 {
     layer::obj<UITextLabel>(label)->SetText(*static_cast<const UWideString*>(wstr), true);
+}
+
+// over: EEUIEMGDisplayDiplomacy::ProcessEvent
+// The retail event hook can only forward a 32-bit argument. Keep the entity
+// and full-width result on the calling thread for the stock fallback.
+extern "C" { typedef uint32_t (*diplomacy_hook)(eeuiemg_display_diplomacy*, ee_ui_form*, uint32_t); }
+static diplomacy_hook sHook_diplomacy_button;
+namespace {
+struct DiplomacyCall;
+thread_local DiplomacyCall* sDiplomacyCall;
+struct DiplomacyCall {
+    DiplomacyCall* outer = sDiplomacyCall;
+    UIEntity* entity;
+    bool forwarded = false;
+    long result = 0;
+    explicit DiplomacyCall(UIEntity* inEntity) : entity(inEntity) { sDiplomacyCall = this; }
+    ~DiplomacyCall() { sDiplomacyCall = outer; }
+};
+}
+extern "C" long (*sNext_diplomacy_button)(EEUIEMGDisplayDiplomacy*, UIForm*, UIEntity*) __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEMGDisplayDiplomacy@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_diplomacy_button));
+
+extern "C" int patch_diplomacy_button(diplomacy_hook hook)
+{
+    sHook_diplomacy_button = hook;
+    return hook != nullptr;
+}
+
+long EEUIEMGDisplayDiplomacy::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!sHook_diplomacy_button)
+        return sNext_diplomacy_button(this, inForm, inEntity);
+    DiplomacyCall call(inEntity);
+    uint32_t result = sHook_diplomacy_button(layer::as<eeuiemg_display_diplomacy*>(this), layer::as<ee_ui_form*>(inForm), 0);
+    return call.forwarded ? call.result : static_cast<int32_t>(result);
+}
+
+extern "C" uint32_t eeuiemg_display_diplomacy_execute(eeuiemg_display_diplomacy *ev, ee_ui_form *form, uint32_t)
+{
+    DiplomacyCall* call = sDiplomacyCall;
+    long result = sNext_diplomacy_button(layer::obj<EEUIEMGDisplayDiplomacy>(ev), layer::obj<UIForm>(form),
+                                         call ? call->entity : nullptr);
+    if (call) {
+        call->forwarded = true;
+        call->result = result;
+    }
+    return static_cast<uint32_t>(result);
 }
 
 // over: EEAMouseClick::Execute
@@ -654,13 +806,6 @@ extern "C" void ui_control_set_dirty(ee_ui_control *ui_control, uint8_t dirty)
 extern "C" void ui_control_set_display_mode(ee_ui_control *ui_control, uint32_t mode)
 {
     layer::obj<UIControl>(ui_control)->SetDisplayMode(static_cast<unsigned long>(mode));
-}
-
-// The C callers pass four floats in bottom, left, right, top order. Build
-// the native rectangle by value instead of treating the array as a C++ object.
-static GERectangle controlRectangle(const float rect[4])
-{
-    return GERectangle(rect[1], rect[3], rect[2], rect[0]);
 }
 
 extern "C" void ui_control_set_rectangle(ee_ui_control *ui_control, void *rect)

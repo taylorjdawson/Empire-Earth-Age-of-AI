@@ -154,6 +154,20 @@ extern "C" const char *chat_msg_get_text(const ee_chat_msg *msg)
     return layer::obj<EEMInGameChat>(msg)->mText.mString;
 }
 
+// Queue recipient changes through the same stock input path as the chat
+// and diplomacy events. ds_send_text queues the chat and restores the choices.
+extern "C" void chat_type_send(int type)
+{
+    if (gCommunications)
+        gCommunications->ProcessLocalUserInput(new EEMSelectPlayerChatType(static_cast<long>(type)), kSlotNone);
+}
+
+extern "C" void chat_pick_send(int player, int on)
+{
+    if (gCommunications && player >= 0 && player < 17)
+        gCommunications->ProcessLocalUserInput(new EEMSelectCustomPlayerForChat(player, on != 0), kSlotNone);
+}
+
 extern "C" void *chat_msg_init(ee_chat_msg *chat_msg, void *wide_text)
 {
     return new (chat_msg) EEMInGameChat(*static_cast<const UWideString *>(wide_text));
