@@ -431,3 +431,21 @@ extern "C" void map_elevation_change(ee_map *map, int *x_lo, int *x_hi, int *y_h
         if (theHis[i] != NULL)
             *theHis[i] = static_cast<int>(theBounds[i]);
 }
+
+// Palette scans include the bottom row. Index within a row is relative to
+// its first corner, unlike the absolute x used by map_corner.
+extern "C" const ee_corner_row *map_corner_row(const ee_map *map, unsigned y)
+{
+    EEMap* m = layer::obj<EEMap>(map);
+    if (!m || !m->mTerrainMesh.mPointRows || y > m->mSize)
+        return nullptr;
+    return layer::as<const ee_corner_row *>(&m->mTerrainMesh.mPointRows[y]);
+}
+
+extern "C" ee_corner *corner_row_at(const ee_corner_row *row, unsigned i)
+{
+    auto* r = layer::obj<GETerrainMesh::GETMPointRow>(row);
+    if (!r || !r->mPoints || i >= r->mCount)
+        return nullptr;
+    return layer::as<ee_corner *>(&r->mPoints[i]);
+}

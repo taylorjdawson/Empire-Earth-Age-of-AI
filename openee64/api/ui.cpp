@@ -374,6 +374,9 @@
 #include "ee/EECPASGUProphetCalamityAnalyzerBase.h"
 #include "ee/EECPASGUProphet.h"
 #include "ee/EEUnitPicker.h"
+#include "ee/EEUICCommandUnits.h"
+class EESEARotateUnits;
+#include "ee/EESEUICCommandUnits.h"
 #include "ee/EEDoppelganger.h"
 #include "ee/EEAIArea.h"
 #include "ee/EEHerd.h"
@@ -872,4 +875,38 @@ extern "C" void edit_box_center_text(ee_ui_control *box)
         theInset = theBorder;
     theBox->mTextRectangle.SetTop(theRect.GetTop() + theInset);
     theBox->mTextRectangle.SetLeft(theRect.GetLeft() + theInset);
+}
+
+// The editor owns the selected units. Only the mouse pick adds a reference.
+extern "C" int editor_selection_n(const ee_editor_form *f)
+{
+    if (!f)
+        return 0;
+    const auto count = layer::obj<EEUIFScenarioEditor>(f)->GetSelectedUnitCount();
+    return count > INT32_MAX ? INT32_MAX : static_cast<int>(count);
+}
+
+extern "C" ee_unit *editor_selection_unit(const ee_editor_form *f, int i)
+{
+    if (i < 0 || i >= editor_selection_n(f))
+        return nullptr;
+    return layer::as<ee_unit *>(layer::obj<EEUIFScenarioEditor>(f)->GetSelectedUnit(i));
+}
+
+extern "C" unsigned editor_unit_under_mouse(void)
+{
+    EEUnit* unit = gMouse ? gUnitPicker.PickUnit(gMouse->mPosition, 0) : nullptr;
+    if (!unit)
+        return UINT32_MAX;
+    const unsigned id = static_cast<unsigned>(unit->GetUnitID());
+    unit->Dereference();
+    return id;
+}
+
+extern "C" vec3 eeseuic_command_units_get_press_at(const eeseuic_command_units *o)
+{
+    if (!o)
+        return {};
+    const auto& point = layer::obj<EESEUICCommandUnits>(o)->mPosition;
+    return {point.GetX(), point.GetY(), point.GetZ()};
 }

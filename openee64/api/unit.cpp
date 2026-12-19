@@ -1158,3 +1158,12 @@ void RTSMiniMap::Ping(const GE2DPoint& inPoint)
     }
     sNext_attack_alert(this, inPoint);
 }
+
+extern "C" void unit_halt(ee_unit *u)
+{
+    if (!u)
+        return;
+    unit_clear_goals(u, 0);
+    unit_drop_goals(u, 0);
+    unit_rest(u);
+}
