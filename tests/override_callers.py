@@ -39,7 +39,7 @@ ir = subprocess.check_output([*plat.head(src, 'exe', ()), '-gline-tables-only', 
 edges = set(calls(ir.splitlines()))
 for owner, hooks in {
     'cz_install': ['patch_citizens_wanted'],
-    'attack_install': ['patch_unit_node_free', 'patch_unit_release'],
+    'attack_install': ['patch_unit_node_free', 'patch_unit_release', 'patch_repair_goal'],
     'landing_install': ['patch_goalset_ask', 'patch_goalset_read'],
     'aim_install': ['patch_attack_alert'],
 }.items():
@@ -50,6 +50,8 @@ assert ('hook_cit_wanted', 'unit_mgr_citizens_wanted') in edges
 assert ('unit_goal', 'unit_assign_goal') in edges
 assert {owner for owner, name in edges if name == 'target_skip_add'} == {'groupmove_install', 'spoils_install'}
 assert ('target_skip_add', 'patch_target_ok') in edges
+assert ('hook_repair_goal', 'unit_assign_goal') in edges
+assert ('hook_repair_goal', 'native_discard_repair_goal') in edges
 
 # Preserve both installers where land and ship movement share one engine entry.
 rows = (root / 'scripts/build/openee64/marks.tsv').read_text().splitlines()
@@ -72,6 +74,8 @@ assert not any(name == labels['target_ok'] + '$base' for _, name in host)
 civilization = '_ZN23EECPCivilizationManager6UpdateEm'
 opening = (civilization, labels['citizens_wanted'])
 update = (civilization, labels['citizen_update'])
+assert (civilization, labels['repair_goal']) in host
+assert host.count((labels['repair_goal'] + '$base', labels['goalset_read'])) == 1
 assert host.index(opening) < host.index(update)
 assert (labels['citizen_update'] + '$base', labels['citizens_wanted']) in host
 assert (labels['attack_hit'] + '$base', labels['attack_alert']) in host

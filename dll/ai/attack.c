@@ -1452,7 +1452,11 @@ internal void __thiscall hook_repair_goal(ee_unit *u, ee_goal *goal, int8_t appe
         else if (repair_walker(pl, b, u)) { g_repair_walking[pi]++; refuse = 1; }
     }
     if (refuse) {
+#ifdef EE_MOD_NATIVE
+        native_discard_repair_goal(goal);
+#else
         OBJ_DELETE(goal);
+#endif
         return;
     }
     unit_assign_goal(u, goal, append, prio);

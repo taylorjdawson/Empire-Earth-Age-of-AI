@@ -1031,6 +1031,43 @@ void EEComplexUnit::StartProduction()
         this->GetPlayer()->RefundTechnology(theLast, this->GetUnitClass()->GetUnitType(), 1.0f);
 }
 
+// over: EECPCivilizationManager::RepairBuildings
+// Both editions send a new build goal through SetGoal(worker, goal, true, 0).
+// Keep the edition's target selection, gate handling and bookkeeping intact.
+extern "C" { typedef void (*repair_goal_hook)(ee_unit*, ee_goal*, int8_t, int); }
+static repair_goal_hook sRepairGoal;
+extern "C" int patch_repair_goal(repair_goal_hook hook)
+{
+    if (!hook || (sRepairGoal && sRepairGoal != hook))
+        return 0;
+    sRepairGoal = hook;
+    return 1;
+}
+
+extern "C" void native_discard_repair_goal(ee_goal *goal)
+{
+    delete layer::obj<EEUnitGoal>(goal);
+}
+
+namespace {
+thread_local EEPlayer* tRepairPlayer;
+struct RepairScope {
+    EEPlayer* previous;
+    explicit RepairScope(EEPlayer* player) : previous(tRepairPlayer) { tRepairPlayer = player; }
+    ~RepairScope() { tRepairPlayer = previous; }
+};
+}
+
+extern "C" void (*sNext_repair_goal)(EECPCivilizationManager*)
+    __asm__(EE_MOD_DECORATED("?RepairBuildings@EECPCivilizationManager@@QEAAXXZ$next", AGE_NEXT_repair_goal));
+void EECPCivilizationManager::RepairBuildings()
+{
+    if (!sRepairGoal)
+        return sNext_repair_goal(this);
+    RepairScope scope(mPlayer);
+    sNext_repair_goal(this);
+}
+
 // over: EEComplexUnit::SetGoal
 // landing_install's goalset_read protects the command read when keeping a queued goal.
 // These installers recognize the retail thunks as registration tokens only. The native
@@ -1046,6 +1083,14 @@ extern "C" int patch_goalset_read(void (*thunk)(void))
 extern "C" void (*sNext_goalset_read)(EEComplexUnit*, EEUnitGoal*, bool, long) __asm__(EE_MOD_DECORATED("?SetGoal@EEComplexUnit@@QEAAXPEAVEEUnitGoal@@_NJ@Z$next", AGE_NEXT_goalset_read));
 void EEComplexUnit::SetGoal(EEUnitGoal* inGoal, bool inKeepCurrent, long inIndex)
 {
+    if (sRepairGoal && tRepairPlayer && mPlayer == tRepairPlayer && inKeepCurrent && inIndex == 0 &&
+        inGoal && inGoal->mKind == kGoalBuildRepair && static_cast<EEUGBuildRepair*>(inGoal)->mPlayer == tRepairPlayer) {
+        // The hook owns the new goal. Accepted orders re-enter here via
+        // unit_assign_goal and continue through the ordinary queue guard once.
+        RepairScope suspend(nullptr);
+        sRepairGoal(layer::as<ee_unit*>(this), layer::as<ee_goal*>(inGoal), 1, 0);
+        return;
+    }
     if (sGoalRead && inKeepCurrent && !mCommand && (unsigned long)inIndex < mGoalQueues.size() &&
         !mGoalQueues[inIndex].mGoals.empty()) {
         StartAction(kActionIdle);

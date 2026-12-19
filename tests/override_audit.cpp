@@ -13,6 +13,20 @@ struct EEUnitGoal {
 };
 constexpr int kGoalLocation = 1, kActionIdle = 5000;
 struct EEUGLocation : EEUnitGoal { bool mIsAutoWaypoint = false; };
+struct EECPUnitManager;
+using EEPlayer = EECPUnitManager;
+struct EECPCivilizationManager {
+    EEPlayer* mPlayer;
+    void RepairBuildings();
+};
+constexpr int kGoalBuildRepair = 4;
+static int destroyed;
+struct EEUGBuildRepair : EEUnitGoal {
+    EEPlayer* mPlayer;
+    EEUnitGoal* mTarget;
+    EEUGBuildRepair(EEPlayer* p, EEUnitGoal* target) : mPlayer(p), mTarget(target) { mKind = kGoalBuildRepair; }
+    ~EEUGBuildRepair() override { ++destroyed; }
+};
 struct Queue {
     std::deque<EEUnitGoal*> mGoals;
     EEUnitGoal* GetFront() { return mGoals.front(); }
@@ -46,6 +60,7 @@ struct EEComplexUnit {
 
 struct RTSUnit : host::RTSUnit { void FreeNode(); };
 struct EEComplexUnit : host::EEComplexUnit {
+    EEPlayer* mPlayer = nullptr;
     int starts = 0;
     bool hasIdle = true;
     void StartAction(long action) {
@@ -115,6 +130,79 @@ decltype(sNext_attack_hit) sNext_attack_hit = [](EEUnit* u, EEUnit* a, long dama
     map.Ping(point);
 };
 
+extern "C" ee_player* unit_get_owner(const ee_unit* u) {
+    return layer::as<ee_player*>(layer::obj<EEComplexUnit>(u)->mPlayer);
+}
+extern "C" {
+void hook_repair_goal(ee_unit*, ee_goal*, int8_t, int);
+extern unsigned g_repair_refused[16], g_repair_walking[16];
+extern int raided, held;
+extern ee_goal* other_order;
+}
+static EEComplexUnit worker;
+static EEUnitGoal building;
+static EEPlayer* orderPlayer = &outer;
+static bool keep = true;
+static long queueIndex;
+decltype(sNext_repair_goal) sNext_repair_goal = [](EECPCivilizationManager*) {
+    worker.SetGoal(new EEUGBuildRepair(orderPlayer, &building), keep, queueIndex);
+};
+
+static void repairs()
+{
+    EECPCivilizationManager manager{&outer};
+    worker.mPlayer = &outer;
+    raided = 1;
+    auto accepted = [&] {
+        int before = goals, deleted = destroyed;
+        manager.RepairBuildings();
+        auto& queue = worker.mGoalQueues[queueIndex].mGoals;
+        assert(goals == before + 1 && destroyed == deleted && !queue.empty());
+        assert(queue.front()->mKind == kGoalBuildRepair);
+        delete queue.front();
+        queue.pop_front();
+        worker.mActiveGoal = worker.mGoalState = nullptr;
+    };
+    accepted(); // disabled
+    assert(!patch_repair_goal(nullptr));
+    assert(patch_repair_goal(hook_repair_goal) && patch_repair_goal(hook_repair_goal));
+    assert(!patch_repair_goal([](ee_unit*, ee_goal*, int8_t, int) { assert(false); }));
+    int before = goals, deleted = destroyed;
+    manager.RepairBuildings();
+    assert(destroyed == deleted + 1 && goals == before && g_repair_refused[3] == 1);
+    assert(!worker.mActiveGoal && worker.mGoalQueues[0].mGoals.empty());
+    held = 1;
+    EEUGBuildRepair walking(&outer, &building);
+    other_order = layer::as<ee_goal*>(&walking);
+    manager.RepairBuildings();
+    assert(destroyed == deleted + 2 && goals == before && g_repair_walking[3] == 1);
+    other_order = nullptr;
+    worker.mGoalQueues[0].AddFront(&walking);
+    accepted(); // a covered site, re-enter the ordinary missing-command guard
+    assert(worker.starts == 1 && walking.mAction == kActionIdle);
+    worker.mGoalQueues[0].PopFront();
+    held = 0;
+    outer.vanilla = true;
+    accepted();
+    outer.vanilla = false;
+    orderPlayer = &inner;
+    accepted();
+    orderPlayer = &outer;
+    worker.mPlayer = &inner;
+    accepted();
+    worker.mPlayer = &outer;
+    keep = false;
+    accepted();
+    keep = true;
+    worker.mGoalQueues.resize(2);
+    queueIndex = 1;
+    accepted();
+    worker.SetGoal(&walking, true, 0); // outside RepairBuildings
+    assert(worker.mActiveGoal == &walking && g_repair_refused[3] == 1);
+    worker.mGoalQueues[0].PopFront();
+    worker.mActiveGoal = worker.mGoalState = nullptr;
+}
+
 int main()
 {
     outer.Update(0x100000001ul);
@@ -154,6 +242,8 @@ int main()
     assert(u.starts == 1);
     u.SetGoal(&third, true, 0);
     assert(u.starts == 2 && u.mActiveGoal == &third && goals == 7);
+
+    repairs();
 
     RTSUnit a, b, c, empty;
     empty.FreeNode();
