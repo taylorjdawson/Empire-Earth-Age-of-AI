@@ -3,13 +3,14 @@ own POSIX module step (its tools/xbuild.py posix_module, the one that builds Art
 `xbuild.py game`) over openee64/, against the game built for that target in <OpenEE64>/build/xbuild/<target>/game
 (its exported names and marked functions: build the game there first, `python -I tools/xbuild.py game --game ee
 --target ...`).
-The module goes to that folder's mods/openee64/, which openee64.sh then names "Age of AI" and lays out.
+The complete module and its runtime files go to that folder's mods/Age of AI/.
 linux-x86_64 builds on Windows (OpenEE64's sysroot: tools/fetch_posix.py); macOS needs a Mac (the SDK).
 usage: python -I -B scripts/build/openee64_posix.py <OpenEE64's tree> <target> [jobs] [--check]
 --check runs only the macOS IR check, without building or deploying a module."""
 import argparse
 import pathlib
 import sys
+import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('engine', type=pathlib.Path)
@@ -51,5 +52,12 @@ if args.check:
     if t.os != "macos":
         sys.exit("--check requires a macOS target")
     sys.exit(0)
-module = native_mod.build(plat, out, folder, None, JOBS, keep=False)
+import openee64_layout
+# Keep native_mod's raw copy outside the discoverable mods tree. Its build
+# diagnostics still go to out/native/openee64. Only publish a complete package.
+(out / "native").mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=out / "native") as scratch:
+    raw = pathlib.Path(scratch).resolve() / "raw"
+    module = native_mod.build(plat, out, folder, raw, JOBS, keep=False)
+    module = openee64_layout.package(module, out / "mods")
 print("openee64_posix: %s" % module)

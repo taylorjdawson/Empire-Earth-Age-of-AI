@@ -16,12 +16,11 @@ O="${OPENEE64:-$(tr -d '\r\n' < "$REPO/local/openee64_dir.txt")}"
 OUT="${OPENEE64_BUILD:-build/clang-ee}"
 PY="${PY:-python}"
 "$PY" -I -B "$REPO/scripts/build/gen_openee64.py"
-"$PY" -I -B "$REPO/scripts/build/gen_openee64_settings.py"
 # the module step names the built folder after the source's (openee64): built there, then moved to the mod's name
 if [ -n "$OPENEE64_TARGET" ]; then
-    "$PY" -I -B "$REPO/scripts/build/openee64_posix.py" "$O" "$OPENEE64_TARGET" "${JOBS:-12}"
-    M="$O/build/xbuild/$OPENEE64_TARGET/game/mods"
+    exec "$PY" -I -B "$REPO/scripts/build/openee64_posix.py" "$O" "$OPENEE64_TARGET" "${JOBS:-12}"
 else
+    "$PY" -I -B "$REPO/scripts/build/gen_openee64_settings.py"
     (cd "$O" && "$PY" -I tools/build.py --out "$OUT" --game ee --native-mod "$REPO/openee64" -j "${JOBS:-12}")
     case "$OUT" in /*|[A-Za-z]:*) M="$OUT/mods" ;; *) M="$O/$OUT/mods" ;; esac
 fi
