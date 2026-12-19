@@ -53,6 +53,11 @@ void native_hover_record(void *record, ee_player *owner);
 int native_fighting(ee_unit *cu);
 int native_gate_side(ee_unit *cu);
 int native_marker_place(ee_unit *target, int x, int y, float *out);
+int patch_frame_passes(int (*during)(void));
+int patch_effect_passes(int (*enter)(void), void (*leave)(void),
+                        int (*blend)(void *, float, float *, int, const float *),
+                        float (*progress)(void *, float, float, int));
+int patch_model_transforms(int (*smooth)(void), void (*blend)(const float *, const float *, float, float *));
 int patch_farm_pass2(long (*hook)(ee_farm_fx *));
 int patch_farm_step(long (*hook)(ee_farm_fx *));
 long native_farm_draw(ee_farm_fx *farm);

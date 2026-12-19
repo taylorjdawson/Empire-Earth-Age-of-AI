@@ -746,6 +746,7 @@ internal int fx_alive(const void *e) {
 // move lost (a flame stood a step or jumped back, its fade rolled back).
 internal os_lock g_fx_remake_cs;
 internal int g_fx_remake_hooked;   // all five's draws under g_fx_remake_cs
+#ifndef EE_MOD_NATIVE
 #define FX_REMAKE_DRAW(name, type) \
     internal uint32_t __thiscall fx_hook_##name##_draw(type *e) { \
         os_lock_enter(&g_fx_remake_cs); uint32_t r_ = eee3_d_##name##_draw(e); os_lock_leave(&g_fx_remake_cs); return r_; }
@@ -762,6 +763,7 @@ internal int fx_remake_install(void) {
             patch_hurricane_draw(fx_hook_hurricane_draw) + patch_virus_draw(fx_hook_virus_draw);
     return g_fx_remake_hooked = n == 5;
 }
+#endif
 // the effects the view shows into g_fx_p: the game's QueueEffects' rows and order
 internal void fx_build(ee_map *map) {
     const uint8_t *tab = map_effect_regions(map);
