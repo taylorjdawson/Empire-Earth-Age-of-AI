@@ -2056,7 +2056,7 @@ internal void __thiscall hook_unit_release(ee_unit *u) {
 }
 
 // RANGE SORT: 0x630466 (under EEUnitClass vf48 0x620122, a unit's look at the enemies around it) sorts the enemies in
-// its range by 0x62D5A4(unit, enemy) (a distance) with std::sort (0x63A355; 0x63AB78 / 0x63B79D). Its unguarded
+// its range by 0x62D5A4(unit, enemy) (EEGetUnitAngle, called unit_distance here) with std::sort (0x63A355; 0x63AB78 / 0x63B79D). Its unguarded
 // partition (0x63B9E5) compares a key just computed on the x87 stack (80 bits) with the pivot's, stored as a float: the
 // pivot can compare greater than itself, and the scan runs off the array - a crash at 0x62D5AC reading 0x88000F20 /
 // 0x8C000F8D (6 of 360 games against the base AI with more citizens, deterministic: it takes 17+ enemies in range,

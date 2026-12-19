@@ -17,6 +17,10 @@ def section(path, first, last):
     return text[i:text.index(last, i)]
 
 
+def function(path, first):
+    return section(path, first, '\n}') + '\n}\n'
+
+
 def action_cases(path):
     source = path / 'Units/EEUnitAI.cpp'
     cast = section(source, 'case kActionPostCalamityFlee:', 'case kActionIdle:')
@@ -56,10 +60,32 @@ static unsigned g_hl_cast_done[16];
 void install_cast(void) { holy_install(); }
 unsigned casts(int index) { return g_hl_cast_done[index]; }
 ''')
+    # Probe two unmarked engine call sites separately from the installed overrides.
+    math = ENGINE / 'src/Low-Level Engine/Utilities/UMath.cpp'
+    earth = ENGINE / 'src/Empire Earth'
+    escape = earth / 'User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp'
+    graphics = earth / 'Data Pre-Loading Thread/EEGraphicObject.cpp'
+    (tmp / 'lookups.inc').write_text(
+        function(ENGINE / 'include/lle/LowLevelEngineCore.h', 'inline long UMFloatToLong(') +
+        section(math, 'static const float kOneThird', 'static const float kMinusInfinity') +
+        function(math, 'double UMArcCos(') + function(math, 'double UMArcTan2(') +
+        function(escape, 'double EEGetUnitAngle(') + function(escape, 'inline bool EEUUAngleLess::operator()') +
+        section(API / 'gen/unit.cpp', 'extern "C" float unit_distance(', '\n') + '\n' +
+        function(graphics, 'EETagPointList* EEGraphicObject::GetTagPoints('))
+    (tmp / 'sort.c').write_text("""#define internal
+#define __cdecl
+typedef struct ee_unit ee_unit;
+float unit_distance(ee_unit *, ee_unit *);
+void range_sort(void **, void **, ee_unit *);
+""" + function(AI / 'attack.c', 'internal void __cdecl hook_range_sort('))
     flags = ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
              '-I', tmp, '-I', ENGINE / 'include', '-I', ROOT / 'openee64']
     subprocess.run(['clang', '-std=c11', *flags, '-c', tmp / 'holy.c', '-o', tmp / 'holy.o'], check=True)
     subprocess.run(['clang++', '-std=c++17', *flags, ROOT / 'tests/combat.cpp', tmp / 'holy.o',
                     '-o', tmp / 'test'], check=True)
     subprocess.run([tmp / 'test'], check=True)
-print('Native post-cast dispatch and missing move goal checks passed')
+    subprocess.run(['clang', '-std=c11', *flags, '-c', tmp / 'sort.c', '-o', tmp / 'sort.o'], check=True)
+    subprocess.run(['clang++', '-std=c++17', *flags, '-I', math.parent, ROOT / 'tests/combat_lookups.cpp',
+                    tmp / 'sort.o', '-o', tmp / 'lookups'], check=True)
+    subprocess.run([tmp / 'lookups'], check=True)
+print('Post-cast, missing goal, offline angle sort and tag lookup checks passed')
