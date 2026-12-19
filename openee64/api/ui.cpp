@@ -606,6 +606,52 @@ extern "C" void label_set_text(void *label, void *wstr)
     layer::obj<UITextLabel>(label)->SetText(*static_cast<const UWideString*>(wstr), true);
 }
 
+// over: EEUIEMGDisplayDiplomacy::ProcessEvent
+// The retail event hook can only forward a 32-bit argument. Keep the entity
+// and full-width result on the calling thread for the stock fallback.
+extern "C" { typedef uint32_t (*diplomacy_hook)(eeuiemg_display_diplomacy*, ee_ui_form*, uint32_t); }
+static diplomacy_hook sHook_diplomacy_button;
+namespace {
+struct DiplomacyCall;
+thread_local DiplomacyCall* sDiplomacyCall;
+struct DiplomacyCall {
+    DiplomacyCall* outer = sDiplomacyCall;
+    UIEntity* entity;
+    bool forwarded = false;
+    long result = 0;
+    explicit DiplomacyCall(UIEntity* inEntity) : entity(inEntity) { sDiplomacyCall = this; }
+    ~DiplomacyCall() { sDiplomacyCall = outer; }
+};
+}
+extern "C" long (*sNext_diplomacy_button)(EEUIEMGDisplayDiplomacy*, UIForm*, UIEntity*) __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEMGDisplayDiplomacy@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_diplomacy_button));
+
+extern "C" int patch_diplomacy_button(diplomacy_hook hook)
+{
+    sHook_diplomacy_button = hook;
+    return hook != nullptr;
+}
+
+long EEUIEMGDisplayDiplomacy::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!sHook_diplomacy_button)
+        return sNext_diplomacy_button(this, inForm, inEntity);
+    DiplomacyCall call(inEntity);
+    uint32_t result = sHook_diplomacy_button(layer::as<eeuiemg_display_diplomacy*>(this), layer::as<ee_ui_form*>(inForm), 0);
+    return call.forwarded ? call.result : static_cast<int32_t>(result);
+}
+
+extern "C" uint32_t eeuiemg_display_diplomacy_execute(eeuiemg_display_diplomacy *ev, ee_ui_form *form, uint32_t)
+{
+    DiplomacyCall* call = sDiplomacyCall;
+    long result = sNext_diplomacy_button(layer::obj<EEUIEMGDisplayDiplomacy>(ev), layer::obj<UIForm>(form),
+                                         call ? call->entity : nullptr);
+    if (call) {
+        call->forwarded = true;
+        call->result = result;
+    }
+    return static_cast<uint32_t>(result);
+}
+
 // over: EEAMouseClick::Execute
 // over: EEEffectManager::CreateEffect
 // EEAMouseClick::Execute and EEEffectManager::CreateEffect: his patch_click_mark (the click's one call of his

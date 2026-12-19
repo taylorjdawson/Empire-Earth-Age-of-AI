@@ -73,6 +73,7 @@ patch_le_game_type	EEUIELEGameType::ProcessEvent	long EEUIELEGameType::ProcessEv
 patch_le_map_type	EEUIELEGameMapType::ProcessEvent	long EEUIELEGameMapType::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIELobbyEvents.cpp
 patch_setup_screen_refresh	LobbyUpdateForm	void LobbyUpdateForm()	src/Empire Earth/UI Events/EEUIELobbyEvents.cpp
 patch_speed_key	EEUIEMGChangeGameSpeed::ProcessEvent	long EEUIEMGChangeGameSpeed::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEMainGameEvents.cpp
+patch_diplomacy_button	EEUIEMGDisplayDiplomacy::ProcessEvent	long EEUIEMGDisplayDiplomacy::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEMainGameEvents.cpp
 patch_group_speeds	EEActiveGroup::ComputeValues	void EEActiveGroup::ComputeValues()	src/Empire Earth/Units/EEActiveGroup.cpp
 patch_unit_release	EEComplexUnit::LastDereference	void EEComplexUnit::LastDereference()	src/Empire Earth/Units/EEComplexUnit.cpp
 patch_cast_done	EEComplexUnit::FleeAfterCalamity	void EEComplexUnit::FleeAfterCalamity(long inArg)	src/Empire Earth/Units/EEComplexUnit.cpp
