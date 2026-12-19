@@ -449,6 +449,36 @@ internal uint32_t __thiscall ws_hook_draw(ee_water_splash *o) {
 // of 119 frames). So the draw puts each top between the two entries round its place at the pieces' game time
 // (pt_clock, the units' too) - the entry the game shows at the farm's first draw (FSW_FARMS remembered; one not drawn
 // for a second taken again) and from there one entry a period, the pace the game means - and back after.
+#ifdef EE_MOD_NATIVE
+typedef long fsw_result;
+#define fsw_next_draw native_farm_draw
+#define fsw_next_step native_farm_step
+#else
+typedef uint32_t fsw_result;
+#define fsw_next_draw eee3_d_farm_draw
+#define fsw_next_step eee3_d_farm_update
+#endif
+// Copy positions while borrowed. Some backends expose only virtual
+// GetPoint and SetPoint, and two adjacent reads must stay independent.
+internal int fsw_read(ee_vertices *va, uint32_t type, uint32_t i, float *xyz) {
+#ifdef EE_MOD_NATIVE
+    (void)type;
+    return native_read_vertex(va, i, xyz);
+#else
+    const float *p = vertices_point_at(va, type, i);
+    if (p) memcpy(xyz, p, 3 * sizeof *xyz);
+    return p != NULL;
+#endif
+}
+internal void fsw_write(ee_vertices *va, uint32_t type, uint32_t i, float x, float y) {
+#ifdef EE_MOD_NATIVE
+    (void)type;
+    native_write_vertex(va, i, x, y);
+#else
+    float *top = vertices_point_at(va, type, i);
+    if (top) top[0] = x, top[1] = y;
+#endif
+}
 #define FSW_FARMS 512
 typedef struct { void *o; LONGLONG seen; double up, down; } fsw_e;   // the farm, when last drawn, its two places at game time 0
 internal fsw_e g_fsw[FSW_FARMS];
@@ -504,26 +534,35 @@ internal void fsw_rb_tag(uint32_t base, uint32_t nv) {
     if (!g_fsw_now.on || g_ro_cur != RO_SHADOWS || g_kg_skip || nv != g_fsw_now.n) return;
     uint32_t rows = g_fsw_now.rows, span = 2u * rows;
     for (uint32_t k = 0; k < nv; k++) {
-        const float *p = vertices_point_at(g_fsw_now.va, g_fsw_now.type, k);
+        float p[3];
+        if (!fsw_read(g_fsw_now.va, g_fsw_now.type, k, p)) return;
         int top = k % span < rows && k + rows < nv;   // a top: its height alone, the rest the whole point
-        if (!p || memcmp(top ? p + 2 : p, (const float *)g_rb.v[base + k].fvf + (top ? 2 : 0), top ? 4 : 12)) return;
+        if (memcmp(top ? p + 2 : p, (const float *)g_rb.v[base + k].fvf + (top ? 2 : 0), top ? 4 : 12)) return;
     }
     for (uint32_t k = 0; k + rows < nv; k++) {
         if (k % span >= rows) continue;
-        const float *b = vertices_point_at(g_fsw_now.va, g_fsw_now.type, k + rows), *d = k & 1 ? g_fsw_now.d_down : g_fsw_now.d_up;
+        const float *d = k & 1 ? g_fsw_now.d_down : g_fsw_now.d_up;
+        float b[3];
+        if (!fsw_read(g_fsw_now.va, g_fsw_now.type, k + rows, b)) return;
         float *p = (float *)g_rb.v[base + k].fvf;
         p[0] = b[0] + d[0], p[1] = b[1] + d[1];
     }
     for (uint32_t k = 0; k + rows < nv && g_fsw_npend < FSW_PEND; k++) {
         if (k % span >= rows) continue;
-        const float *b = vertices_point_at(g_fsw_now.va, g_fsw_now.type, k + rows);
+        float b[3];
+        if (!fsw_read(g_fsw_now.va, g_fsw_now.type, k + rows, b)) return;
         g_fsw_pend[g_fsw_npend++] = (fsw_tag){ base + k, b[0], b[1], k & 1 ? g_fsw_now.down : g_fsw_now.up, k & 1 ? -1.0 : 1.0,
                                                g_fsw_now.period };
     }
 }
 internal void fsw_tags_apply(int v0, int nv) {
     if (!g_fsw_ntags || !g_uc_anim_smooth || g_cp_smooth != 1) return;
+#ifdef EE_MOD_NATIVE
+    float values[128];
+    const float *table = native_farm_table(values) ? values : NULL;
+#else
     const float *table = engine_display_get_farm_sway();
+#endif
     if (!table) return;
     pt_clock();
     double show = g_pt_show_ms;
@@ -541,19 +580,28 @@ internal void fsw_tags_apply(int v0, int nv) {
         p[0] = t->bx + xy[0], p[1] = t->by + xy[1];
     }
 }
-internal uint32_t fsw_draw(ee_farm_fx *o) {
-    if (!g_uc_anim_smooth || g_cp_smooth != 1 || !g_cp_cs_ok || !farm_fx_get_stalks_drawn(o)) return eee3_d_farm_draw(o);
+internal fsw_result fsw_draw(ee_farm_fx *o) {
+    if (!g_uc_anim_smooth || g_cp_smooth != 1 || !g_cp_cs_ok || !farm_fx_get_stalks_drawn(o)) return fsw_next_draw(o);
+#ifdef EE_MOD_NATIVE
+    // Free-camera placement can replace the crop buffers in DrawPass2.
+    if (*game_free_camera_at() || g_fsw_now.on) return fsw_next_draw(o);
+#endif
     ee_model *m = farm_fx_get_stalks(o);
     ee_graphic_effect *kind = farm_fx_get_graphic_effect(o);
+#ifdef EE_MOD_NATIVE
+    float values[128];
+    const float *table = native_farm_table(values) ? values : NULL;
+#else
     const float *table = engine_display_get_farm_sway();
+#endif
     ee_vertices *va = m && model_get_vertices(m) ? model_get_vertices(m)[0] : NULL;
     float period = kind ? graphic_effect_get_period(kind) : 0.0f;
     int32_t rows = farm_fx_get_rows(o);
     uint32_t type = va ? vertices_get_type(va) : 2u, n = va ? vertices_get_count(va) : 0u;
-    if (!va || !table || !(period > 0.0f) || rows < 1 || type > 1 || n > FSW_VERTS) return eee3_d_farm_draw(o);
+    if (!va || !table || !(period > 0.0f) || rows < 1 || type > 1 || n > FSW_VERTS) return fsw_next_draw(o);
     pt_clock();
     double show = g_pt_show_ms;
-    if (show < 0.0) return eee3_d_farm_draw(o);
+    if (show < 0.0) return fsw_next_draw(o);
     LONGLONG t = g_pt_show_at;
     fsw_e *e = fsw_entry(o);
     if (!e->seen || t - e->seen > rd_qpc_ms(1000)) {
@@ -567,30 +615,38 @@ internal uint32_t fsw_draw(ee_farm_fx *o) {
     fsw_sway_at(table, e->up + at, up);
     fsw_sway_at(table, e->down - at, down);
     uint32_t span = 2u * (uint32_t)rows;
+    uint8_t changed[FSW_VERTS] = { 0 };
     for (uint32_t i = 0; i + (uint32_t)rows < n; i++) {
         if (i % span >= (uint32_t)rows) continue;   // a bottom
-        float *top = vertices_point_at(va, type, i), *bottom = vertices_point_at(va, type, i + (uint32_t)rows);
-        if (!top || !bottom) continue;
+        float top[3], bottom[3];
+        if (!fsw_read(va, type, i, top) || !fsw_read(va, type, i + (uint32_t)rows, bottom)) continue;
         const float *d = i & 1 ? down : up;
         g_fsw_keep[i][0] = top[0], g_fsw_keep[i][1] = top[1];
-        top[0] = bottom[0] + d[0], top[1] = bottom[1] + d[1];
+        fsw_write(va, type, i, bottom[0] + d[0], bottom[1] + d[1]);
+        changed[i] = 1;
     }
     g_fsw_now.va = va, g_fsw_now.type = type, g_fsw_now.n = n, g_fsw_now.rows = (uint32_t)rows;
     g_fsw_now.up = e->up, g_fsw_now.down = e->down, g_fsw_now.period = (double)period, g_fsw_now.on = 1;
     memcpy(g_fsw_now.d_up, up, sizeof up), memcpy(g_fsw_now.d_down, down, sizeof down);
-    uint32_t r = eee3_d_farm_draw(o);
+    fsw_result r = fsw_next_draw(o);
     g_fsw_now.on = 0;
+#ifdef EE_MOD_NATIVE
+    g_fsw_now.va = NULL;
+    if (farm_fx_get_stalks(o) != m || !model_get_vertices(m) || model_get_vertices(m)[0] != va) return r;
+#endif
     for (uint32_t i = 0; i + (uint32_t)rows < n; i++) {
         if (i % span >= (uint32_t)rows) continue;
-        float *top = vertices_point_at(va, type, i);
-        if (top) top[0] = g_fsw_keep[i][0], top[1] = g_fsw_keep[i][1];
+        if (changed[i]) fsw_write(va, type, i, g_fsw_keep[i][0], g_fsw_keep[i][1]);
     }
     return r;
 }
 // (under g_fx_remake_cs: its Queue copies the tops into the model drawn on the simulation's thread, pt_hook_draw)
-internal uint32_t __thiscall fsw_hook_draw(ee_farm_fx *o) {
+internal fsw_result __thiscall fsw_hook_draw(ee_farm_fx *o) {
+#ifdef EE_MOD_NATIVE
+    if (!g_uc_anim_smooth || g_cp_smooth != 1 || !g_cp_cs_ok || g_fsw_now.on) return fsw_next_draw(o);
+#endif
     os_lock_enter(&g_fx_remake_cs);
-    uint32_t r = fsw_draw(o);
+    fsw_result r = fsw_draw(o);
     os_lock_leave(&g_fx_remake_cs);
     return r;
 }
@@ -600,14 +656,16 @@ internal uint32_t __thiscall fsw_hook_draw(ee_farm_fx *o) {
 // same whether they moved on or not); headless nobody watches. Held off by the step's way to go far below 1 for the
 // call, put back after (smoothing switched off, the game's own sway goes on from there); the rest of the update - the
 // effect's end with its farm's - runs.
-internal uint32_t __thiscall fsw_hook_update(ee_farm_fx *o) {
-    if (!g_headless && !(g_uc_anim_smooth && g_cp_smooth == 1 && g_cp_cs_ok)) return eee3_d_farm_update(o);
+internal fsw_result __thiscall fsw_hook_update(ee_farm_fx *o) {
+    if (!g_headless && !(g_uc_anim_smooth && g_cp_smooth == 1 && g_cp_cs_ok)) return fsw_next_step(o);
     float left = farm_fx_get_sway_left(o);
     farm_fx_set_sway_left(o, -1e9f);
-    uint32_t r = eee3_d_farm_update(o);
+    fsw_result r = fsw_next_step(o);
     farm_fx_set_sway_left(o, left);
     return r;
 }
+#undef fsw_next_draw
+#undef fsw_next_step
 // THE MODELS' FRAME TRANSFORMATIONS BETWEEN FRAMES (with the animation's: picture collect anim): a model moves by its
 // vertices per frame, which the engine blends by next_frame and fraction, and by a transformation per frame (GEModel
 // frame_transforms), which PrepareTransforms takes from the frame alone. A part that hangs on a model flies by the
@@ -2187,8 +2245,13 @@ internal void collect_install(void) {
 #endif
     if (!patch_particle3d_draw(pt_hook_draw) && g_log) fprintf(g_log, "# collect: the flying pieces' draw NOT hooked\n");
     if (!patch_particle2d_draw(pt_hook_draw2d) && g_log) fprintf(g_log, "# collect: the flames' and smoke's draw NOT hooked\n");
+#ifdef EE_MOD_NATIVE
+    if (!patch_farm_pass2(fsw_hook_draw) && g_log) fprintf(g_log, "# collect: farm draw unavailable\n");
+    if (!patch_farm_step(fsw_hook_update) && g_log) fprintf(g_log, "# collect: farm step unavailable\n");
+#else
     if (!patch_farm_fx_draw(fsw_hook_draw) && g_log) fprintf(g_log, "# collect: the farms' stalks' draw NOT hooked\n");
     if (!patch_farm_fx_update(fsw_hook_update) && g_log) fprintf(g_log, "# collect: the farms' sway step (left out where the draw sways) NOT hooked\n");
+#endif
     if (!patch_water_splash_draw(ws_hook_draw) && g_log) fprintf(g_log, "# collect: the water splashes' draw NOT hooked\n");
     g_mt_apply = transform_mul_export();
     if ((!g_mt_apply || !patch_prepare_transforms(mt_hook_prepare, &g_mt_orig)) && g_log)

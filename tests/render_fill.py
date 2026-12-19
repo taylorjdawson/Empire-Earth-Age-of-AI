@@ -24,7 +24,7 @@ includes = [xbuild.COMPAT, ENGINE / 'include',
 platform = xbuild.posix_module(target, target.out / 'game', ROOT / 'openee64', includes, ['-O1'])
 override_texts.use_itanium()
 texts = {}
-for name in ('ageofai.c', 'api/render_fill.cpp', 'api/render_effect_queues.cpp'):
+for name in ('ageofai.c', 'api/render_fill.cpp', 'api/render_effect_queues.cpp', 'api/render_farm.cpp'):
     source = ROOT / 'openee64' / name
     texts[name] = subprocess.check_output([*platform.head(source, 'exe', ()), '-g0', '-S', '-emit-llvm',
                                            '-Xclang', '-disable-llvm-passes', '-o', '-', source], cwd=ENGINE, text=True)
@@ -33,11 +33,14 @@ assert not conflicts, conflicts
 unknown = {n for n in external if n.startswith('_Z') and not override_texts.is_runtime(n)}
 assert not unknown, unknown
 
-for name in ('patch_scene_effects', 'native_destroy_queues', 'patch_render_pools', 'patch_ghost_record', 'native_hover_record', 'native_bar_id', 'native_fighting',
+for name in ('patch_farm_pass2', 'patch_farm_step', 'native_farm_draw', 'native_farm_step', 'native_farm_table',
+             'native_hull_vertices', 'native_read_vertex', 'native_write_vertex', 'polygons_get_indices', 'sound_play_at', 'gfx_kind',
+             'patch_scene_effects', 'native_destroy_queues', 'patch_render_pools', 'patch_ghost_record', 'native_hover_record', 'native_bar_id', 'native_fighting',
              'native_gate_side', 'native_marker_place', 'game_free_camera_at', 'fill_consts_now', 'map_tile_lit',
              'ground_point', 'arc_cos', 'world_unit', 'group_contains', 'pick_list_entry', 'pick_entry_get_unit'):
     assert name in calls and name not in external, name
-for name in ('patch_draw_list', 'patch_draw_small', 'ghost_records', 'ghost_record_size', 'ghost_record_tile',
+for name in ('patch_farm_fx_draw', 'patch_farm_fx_update', 'vertices_point_at', 'engine_display_get_farm_sway',
+             'patch_draw_list', 'patch_draw_small', 'ghost_records', 'ghost_record_size', 'ghost_record_tile',
              'draw_record_init', 'draw_record_destroy', 'ghost_record_push', 'engine_display_hover_name_at'):
     assert name not in calls, name
 
@@ -62,10 +65,21 @@ with tempfile.TemporaryDirectory() as temp:
     copy = (ROOT / 'dll/engine/collect_copy.c').read_text()
     for file, token in [('take', 'internal void collect_fx_take('), ('cleanup', 'internal void __cdecl fx_hook_scene_release(')]:
         (out / (file + '.inc')).write_text(copy[copy.index(token):].split('\n}', 1)[0] + '\n}')
-    for test in ('render_fill', 'render_queues'):
+    farm = (ROOT / 'openee64/api/render_farm.cpp').read_text()
+    hooks = farm[farm.index('// over: EEE3DFarm'):]
+    (out / 'farm.inc').write_text('\n'.join(line for line in hooks.splitlines() if '__asm__' not in line))
+    sway = c[c.index('#ifdef EE_MOD_NATIVE\ntypedef long fsw_result;'):c.index('// THE STALKS IN THE FRAMES')]
+    sway += next(line for line in c.splitlines() if '} g_fsw_now;' in line) + '\n'
+    sway += c[c.index('internal fsw_result fsw_draw('):c.index("// THE MODELS' FRAME TRANSFORMATIONS")]
+    (out / 'sway.inc').write_text(sway)
+    wreck = (ROOT / 'dll/engine/collect_remains_physics.c').read_text()
+    math = (ROOT / 'dll/base/math.c').read_text()
+    find = next(line for line in math.splitlines() if line.startswith('internal int uf_find('))
+    (out / 'hull.inc').write_text(find + '\n' + wreck[wreck.index('#define US_HULL_VERTS'):wreck.index('internal void us_start(')])
+    for test in ('render_fill', 'render_queues', 'render_farm'):
         exe = out / test
         subprocess.run(['clang++', '-std=c++17', '-ffp-contract=off', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-I', ROOT / 'openee64', '-I', ENGINE / 'include', '-I', out,
                         ROOT / 'tests' / (test + '.cpp'), '-o', exe], check=True)
         subprocess.run([exe], check=True)
-print('render fill: stock placement, host growth, mode guards, hover, selection, terrain and copied inputs and locked queue teardown passed')
+print('render fill: stock placement, host growth, mode guards, hover, selection, terrain and copied inputs, locked queue teardown and farm passes passed')
