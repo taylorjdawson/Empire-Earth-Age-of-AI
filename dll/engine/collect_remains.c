@@ -432,9 +432,9 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, uint8_t *maps, double d,
         draw_record_set_ground_z(rec, ground[2]);
     }
     if (!k->ship) uc_sink_at(t, k->gfx, k->anim, k->frame, k->scale, d);
-    void *pair[2] = { (void *)(uintptr_t)graphics_anim_key(k->gfx, anim), rec };
+    void *pair[2] = { (void *)(uintptr_t)draw_anim_key(k->gfx, anim), rec };
     uc_map_insert(maps + (op < 1.0f ? 0xC : 0), pair);
-    pair[0] = (void *)(uintptr_t)dmg_model_get_shadow_key(k->gfx);
+    pair[0] = (void *)(uintptr_t)draw_shadow_key(k->gfx);
     pair[1] = rec;
     uc_map_insert(engine_display_sort_maps_at() + 0x18, pair);
     return 1;

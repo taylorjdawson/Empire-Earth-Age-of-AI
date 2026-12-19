@@ -1464,7 +1464,8 @@ internal struct {
     int force;              // the pipe's: 0 off, 1 on; -1: on
     int on;                 // this walk lists trees here
     uint8_t *rec;           // the records (DRAW_SMALL_REC each)
-    uint32_t *key, *order;  // each's sort key; the draw's order
+    uintptr_t *key;         // the texture address, including its high bits
+    uint32_t *order;        // the draw's order
     uint16_t *swq;          // each's place in the sway's circle (its id's: render_tree_chunks.c), TL_NO_SWAY none
     uint32_t clock;         // the sway's clock the walk filled them with
     uint32_t n, cap;
@@ -1504,7 +1505,8 @@ internal void tl_after(ee_ro_units *ro, float *at, const void *rec) {
     int fog = rec == g_tl.anchor[0] ? 0 : rec == g_tl.anchor[1] ? 1 : -1;
     if (fog < 0 || !g_tl.n) return;
     if (tc_draw(ro, at, fog)) return;
-    uint32_t keys[TL_GFX], at_k[TL_GFX], nk = 0, m = 0;
+    uintptr_t keys[TL_GFX];
+    uint32_t at_k[TL_GFX], nk = 0, m = 0;
     for (uint32_t i = 0; i < g_tl.n; i++) {
         if (!tl_of(i, fog)) continue;
         uint32_t k = 0;
@@ -1517,8 +1519,8 @@ internal void tl_after(ee_ro_units *ro, float *at, const void *rec) {
     }
     for (uint32_t a = 1; a < nk; a++)   // the keys ascending, their counts with them
         for (uint32_t b = a; b > 0 && keys[b - 1] > keys[b]; b--) {
-            uint32_t t = keys[b]; keys[b] = keys[b - 1]; keys[b - 1] = t;
-            t = at_k[b]; at_k[b] = at_k[b - 1]; at_k[b - 1] = t;
+            uintptr_t t = keys[b]; keys[b] = keys[b - 1]; keys[b - 1] = t;
+            uint32_t n = at_k[b]; at_k[b] = at_k[b - 1]; at_k[b - 1] = n;
         }
     for (uint32_t k = 0, sum = 0; k < nk; k++) { uint32_t c = at_k[k]; at_k[k] = sum; sum += c; }
     for (uint32_t i = 0; i < g_tl.n; i++) {
