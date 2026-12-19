@@ -71,6 +71,7 @@ void native_clear_draw_bars(void *rec);
 uintptr_t native_shadow_key(const ee_dmg_model *g);
 #define draw_shadow_key native_shadow_key
 #define draw_anim_key(g, anim) ((uintptr_t)graphics_anim_texture((g), (anim)))
+ee_ui_control *native_editor_rgb(unsigned id, const float rect[4], ee_ui_form *form, int *index, int (*submit)(const char *));
 int native_editor_shift(void);
 int native_editor_control(void);
 int native_queue_base_text(ee_status_button *button);

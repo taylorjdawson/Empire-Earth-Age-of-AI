@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <tuple>
 #include <vector>
+#include <cstring>
+#include <string>
 namespace layer {
 template<class T> T* obj(void* p) { return static_cast<T*>(p); }
 template<class T> T as(void* p) { return static_cast<T>(p); }
@@ -108,6 +110,57 @@ void sNext_map_cliff_pass_paint(EEMap*, long l, long r, long b, long t)
 }
 void sNext_map_cliff_remove(EEMap*, long, long, long) { ++removed; }
 void sNext_map_elevation_change(RTSMap*, long*, long*, long*, long*, float, float, float, float, bool) { ++raised; }
+#define internal static
+struct ee_se_color_list {};
+static ee_se_color_list list, *g_tp_panel;
+static unsigned g_tp_types = 2, g_tp_list_base = 11, selection;
+enum { TP_FLAT, TP_SRGB };
+static bool space;
+static ee_se_color_list* se_terrain_get_color_list(ee_se_color_list* p) { return p; }
+static int tp_type_put(unsigned i, int mode, int blend, unsigned n, const uint8_t (*rgb)[3])
+{
+    assert(i == g_tp_types && mode == TP_FLAT && blend == TP_SRGB && n == 1);
+    assert(rgb[0][0] == 0 && rgb[0][1] == 0xb7 && rgb[0][2] == 0xff);
+    if (!space) return 0;
+    ++g_tp_types;
+    return 1;
+}
+static void se_color_list_select(ee_se_color_list* p, unsigned i, int scroll, int fire)
+{
+    assert(p == &list && scroll && fire);
+    selection = i;
+}
+
+constexpr int kErrorOK = 0, kControlTriggerEnterPressed = 1, gU531930 = 5;
+using UWideString = std::string;
+struct UIEntity {};
+struct UIEvent {
+    int refs = 1;
+    virtual ~UIEvent() = default;
+    virtual long ProcessEvent(UIForm*, UIEntity*) = 0;
+    void Reference() { ++refs; }
+    void Dereference() { if (!--refs) delete this; }
+};
+struct UIEditBox : UIEntity {
+    UIForm* owner;
+    UIEvent* event{};
+    bool selected{};
+    std::string text;
+    UIEditBox(unsigned, int, unsigned cap, bool numeric, GERectangle, UIForm* form, unsigned long, int, bool multi, bool)
+        : owner(form) { assert(cap == 7 && !numeric && !multi); }
+    virtual ~UIEditBox() { event->Dereference(); }
+    UIForm* GetForm() { return owner; }
+    void SetTriggerEvent(int kind, UIEvent* ev)
+    {
+        assert(kind == kControlTriggerEnterPressed);
+        event = ev;
+        event->Reference();
+    }
+    virtual long MouseLButtonUp() { return 9; }
+    void SetText(const UWideString& data) { text = data; }
+    const char* GetText(int) { return text.c_str(); }
+    void SelectText() { selected = true; }
+};
 #include "controls.inc"
 
 int main()
@@ -152,6 +205,27 @@ int main()
     assert(!select_these_send(nullptr, 2));
     assert(select_these_send(ids, 2) && comm.ids == std::vector<long>({5, -5}));
     assert(select_these_send(nullptr, 0) && comm.ids.empty());
+
+    assert(!td_add_rgb("#00B7ff"));
+    g_tp_panel = &list;
+    for (auto bad : {"#01234", "00B7ff!", "g0B7ff", " 0B7ff", "RRGGBB", ""}) assert(!td_add_rgb(bad));
+    auto* input = new RGBInput(3, {}, &form, 4, td_add_rgb);
+    auto* queued = input->event;
+    queued->Reference();
+    input->SetText("#00B7ff");
+    queued->ProcessEvent(&form, input);
+    assert(input->selected && !selection && g_tp_types == 2);
+    space = true;
+    UIForm other;
+    queued->ProcessEvent(&other, input);
+    assert(!selection && g_tp_types == 2);
+    queued->ProcessEvent(&form, input);
+    assert(selection == 13 && g_tp_types == 3 && input->text.empty());
+    input->SetText("00b7fF");
+    delete input;
+    queued->ProcessEvent(&form, nullptr);
+    queued->Dereference();
+    assert(selection == 13 && g_tp_types == 3);
 
     EEMap map;
     assert(patch_map_cliff_pass_paint([](EEMap* m, uint32_t l, uint32_t r, int b, int t) {

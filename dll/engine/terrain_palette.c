@@ -128,7 +128,7 @@ internal void tp_list_sync(void) {
         se_terrain_color_type_push(p, t);
     }
 #ifdef EE_MOD_NATIVE
-    // There is no native color dialog yet. Only list types that the editor can actually paint.
+    // New colors come from the RGB field. Every list row remains paintable.
     unsigned n = se_color_list_count(list);
 #else
     float hue[12][3];   // the "new" item (terrain_dialog.c): the hues round
@@ -152,8 +152,9 @@ internal void tf_panel_delete(ee_se_terrain *p);
 internal void tp_made(ee_se_terrain *p, int *index, ee_ui_form *form, void *font) {
 #ifdef EE_MOD_NATIVE
     native_editor_cliffs(p, word("cliff_rock_1"), word("cliff_rock_2"));
-#endif
+#else
     tf_panel_init(p, form, index, font);
+#endif
     ee_se_color_list *list = se_terrain_get_color_list(p);
     unsigned types = se_terrain_color_type_count(p), items = list ? se_color_list_count(list) : 0;
 #ifndef EE_MOD_NATIVE
@@ -164,6 +165,9 @@ internal void tp_made(ee_se_terrain *p, int *index, ee_ui_form *form, void *font
         g_tp_list_base = types;
         tp_list_sync();
     }
+#ifdef EE_MOD_NATIVE
+    tf_panel_init(p, form, index, font);
+#endif
     if (g_log) log_locked("# terrain palette: the editor's colour list, %u of the game's%s, the map's own %u\n", items,
                           g_tp_panel == p ? "" : " (its types differ: left alone)", g_tp_panel == p ? g_tp_types : 0);
 }
@@ -439,7 +443,9 @@ internal int tp_type_delete(unsigned i) {
     return 1;
 }
 
+#ifndef EE_MOD_NATIVE
 internal int terrain_dialog_install(void);   // terrain_dialog.c
+#endif
 internal int terrain_filter_install(void);   // terrain_filter.c
 #define TF_HOOKS 2
 internal void terrain_palette_install(void) {
@@ -452,9 +458,14 @@ internal void terrain_palette_install(void) {
 #else
     n += patch_se_terrain_init(hook_tp_panel_init) + patch_se_terrain_delete(hook_tp_panel_delete);
 #endif
+#ifdef EE_MOD_NATIVE
+    int cliffs = terrain_cliffs_install(), filters = terrain_filter_install();
+    if (g_log) fprintf(g_log, "# editor: terrain palette %d/4, cliffs %d/%d, filters %d/%d\n", n, cliffs, TC_HOOKS, filters, TF_HOOKS);
+#else
     int dialog = terrain_dialog_install(), cliffs = terrain_cliffs_install(), filters = terrain_filter_install();
     if (g_log) fprintf(g_log, "# editor: terrain palette %d/4, dialog %d/2, cliffs %d/%d, filters %d/%d\n",
                        n, dialog, cliffs, TC_HOOKS, filters, TF_HOOKS);
+#endif
 }
 
 // pipe: palette type add|set <i> flat <r g b> | ramp <n> [srgb|linear|oklab] <r g b> <r g b> | each <n> <r g b> x n - a
@@ -462,7 +473,9 @@ internal void terrain_palette_install(void) {
 // in the reply; palette type delete <i>; palette type select <i> (the editor's colour list's
 // item, as a click on it; i the count of types: the "new" item - the dialog opens, the reply comes when it is closed);
 // palette type edit <i> (the dialog for type i, as a double click on its item opens it)
+#if defined(_WIN32) && !defined(EE_MOD_NATIVE)
 internal void td_open(int i, int sel);   // terrain_dialog.c
+#endif
 internal void tf_cmd_limits(char *out, const char *args);   // terrain_filter.c
 internal void tp_cmd_type(char *out, const char *args) {
     char op[16] = "", mode[16] = "";
@@ -473,7 +486,7 @@ internal void tp_cmd_type(char *out, const char *args) {
     if (!strcmp(op, "delete")) { REPLY(tp_type_delete((unsigned)i) ? "ok: type %d deleted\n" : "error: no type %d\n", i); return; }
     if (!strcmp(op, "edit")) {
         if (!g_tp_panel || i < 0 || (unsigned)i >= g_tp_types) { REPLY("error: no editor or no type %d\n", i); return; }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(EE_MOD_NATIVE)
         td_open(i, (int)(g_tp_list_base + (unsigned)i));
         REPLY("ok: the dialog closed, %u types\n", g_tp_types);
 #else

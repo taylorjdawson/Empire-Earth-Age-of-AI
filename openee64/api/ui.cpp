@@ -1948,3 +1948,56 @@ extern "C" void native_editor_cliffs(ee_se_terrain *panel, const char *rock1, co
         p->mTerrainType->AppendLine(row);
     }
 }
+
+// The single-line field uses the stock Enter trigger (including IME handling). The UI manager
+// can still hold the queued event after the terrain tab has detached and deleted the field.
+namespace {
+class RGBEnter final : public UIEvent {
+public:
+    UIEditBox* field;
+    int (*submit)(const char*);
+    RGBEnter(UIEditBox* box, int (*add)(const char*)) : field(box), submit(add) {}
+
+    long ProcessEvent(UIForm* form, UIEntity* entity) override
+    {
+        if (field && field == entity && field->GetForm() == form) {
+            if (submit(field->GetText(0))) field->SetText(UWideString(""));
+            else field->SelectText();
+        }
+        return kErrorOK;
+    }
+};
+
+class RGBInput final : public UIEditBox {
+    RGBEnter* enter;
+public:
+    RGBInput(unsigned id, const GERectangle& rect, UIForm* form, unsigned long index, int (*submit)(const char*))
+        : UIEditBox(id, gU531930, 7, false, rect, form, index, 2, false, false), enter(new RGBEnter(this, submit))
+    {
+        SetTriggerEvent(kControlTriggerEnterPressed, enter);
+        SetText(UWideString("RRGGBB"));
+    }
+
+    long MouseLButtonUp() override
+    {
+        long result = UIEditBox::MouseLButtonUp();
+        SelectText();
+        return result;
+    }
+
+    ~RGBInput() override
+    {
+        enter->field = nullptr;
+        enter->Dereference();
+    }
+};
+}
+
+extern "C" ee_ui_control *native_editor_rgb(unsigned id, const float rect[4], ee_ui_form *form,
+                                            int *index, int (*submit)(const char*))
+{
+    if (!submit || !gU531930 || !editorSlot(form, index)) return nullptr;
+    UIControl* box = new RGBInput(id, controlRectangle(rect), layer::obj<UIForm>(form), *index, submit);
+    ++*index;
+    return layer::as<ee_ui_control*>(box);
+}
