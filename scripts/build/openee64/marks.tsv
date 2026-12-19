@@ -101,3 +101,6 @@ patch_tile_sight	RTSTile::RemoveSight	void RTSTile::RemoveSight(EEPlayer* inPlay
 patch_unit_node_free	RTSUnit::FreeNode	void RTSUnit::FreeNode()	src/RTS Engine/Units/RTSUnit.cpp
 patch_carrier_idle	EEUnitClass::ActionChanged	void EEUnitClass::ActionChanged(EEComplexUnit* inUnit)	src/Empire Earth/Units/EEUnitAI.cpp
 patch_range_sort	EESortEscapeAttackers	void EESortEscapeAttackers(EEComplexUnit* inUnit, std::vector<EEUnit*>& ioAttackers)	src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp
+patch_graph_add_point	EEAppendSummaryPoint	void EEAppendSummaryPoint(UGraphSeries* inSeries, const U2DPoint<long>& inPoint)	src/Empire Earth/User Interface Thread/EEUIPGSLineGraph.cpp
+patch_graph_prune	EEPruneSummary	void EEPruneSummary(UGraph* inGraph)	src/Empire Earth/UI Events/EEUIEPostGameSummaryEvents.cpp
+patch_graph_combine	EECombineSummary	void EECombineSummary(UGraph* inGraph, const UGraph* inOther, UGraph* outGraph)	src/Empire Earth/UI Events/EEUIEPostGameSummaryEvents.cpp
