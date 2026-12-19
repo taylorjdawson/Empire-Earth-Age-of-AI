@@ -29,6 +29,9 @@ typedef struct {
     ee_player *owner, *cowner;
     int32_t x, y, serial, hp, st_hp, cu_hp, anim, anim_frame, next_frame, ai_state, producing, produce_left, goal_state,
             rot_ms, rot_t, owner_index;
+#ifdef EE_MOD_NATIVE
+    uint8_t fighting;
+#endif
     uint32_t goal_value, n_parts, parts_at, n_a, a_at, n_b, b_at, n_inside, inside_at, target_id;
     float height, cu_height, fraction, cu_opacity, power_bar, own_bar, gate_open, range, sight, los, tile_z;
     float tint[3], at[3];
@@ -315,6 +318,14 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
         if (o->marker) {
             o->tile_z = tile_get_height((ee_tile *)unit_get_vis(u));
             ee_unit *target = world_unit((uint32_t)o->hp), *tcu;
+#ifdef EE_MOD_NATIVE
+            if (target && (tcu = unit_get_physics(target))) {
+                o->tcu = tcu;
+                o->t_foundation = unit_is_foundation(tcu) != 0;
+                o->target_id = (uint32_t)unit_get_serial(tcu) & 0xFFFFFF;
+                o->marker_ok = (uint8_t)native_marker_place(tcu, o->x, o->y, o->at);
+            }
+#else
             if (target && (tcu = unit_get_physics(world_unit((uint32_t)o->hp)))) {
                 o->tcu = tcu;
                 o->t_foundation = unit_is_foundation(tcu) != 0;
@@ -325,6 +336,7 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
                     o->at[0] = at[0], o->at[1] = at[1], o->at[2] = at[2];
                 }
             }
+#endif
         }
         return;
     }
@@ -364,9 +376,14 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
     o->tint_on = unit_get_tint_on(cu) != 0;
     memcpy(o->tint, unit_tint_at(cu), 12);
     if (unit_type_get_class_id(cty) == CLS_GATE) {
+#ifdef EE_MOD_NATIVE
+        o->gate = 1;
+        o->gate_shown = (uint8_t)native_gate_side(cu);
+#else
         void *gate = gate_class_of(cty);
         o->gate = 1;
         o->gate_shown = unit_alive(cu) && ((!unit_get_chained(cu) && unit_get_chain(cu)) || gate_drawn_open(gate, cu));
+#endif
         o->gate_open = unit_get_gate_open(cu);
     }
     ee_goal *g = unit_get_goal(cu);
@@ -422,7 +439,12 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
             cp_pool_add(c, &v, 1);
         }
     }
+#ifdef EE_MOD_NATIVE
+    o->fighting = (uint8_t)native_fighting(cu);
+    int power = unit_stats_get_power(st) != 0;
+#else
     int power = build_is("aoc") ? unit_stats_get_power(st) != 0 : unit_type_get_has_power(ty) != 0;
+#endif
     o->power_bar = power ? (float)((long double)unit_get_power(cu) / unit_stats_get_power(st)) : fill_consts_now().bar_full;
     o->producing = unit_get_producing(cu);
     o->produce_left = unit_get_produce_left(cu);

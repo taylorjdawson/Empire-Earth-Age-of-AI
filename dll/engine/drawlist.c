@@ -9,7 +9,9 @@
 // references (found by a disassembly scan of the exe, all in the render code) and the two 512 limits point there.
 // (DRAW_REC, DRAW_OLD_N and the operands: game/api/hooks.c patch_draw_list, patch_draw_small)
 internal int g_draw_limit = 16384;
+#ifndef EE_MOD_NATIVE
 internal uint8_t *g_draw_recs, *g_draw_small_recs;
+#endif
 
 internal void drawlist_install(void) {
     g_draw_limit = g_set.draw_limit;
@@ -18,6 +20,11 @@ internal void drawlist_install(void) {
         return;
     }
     if (g_draw_limit > 32768) g_draw_limit = 32768;
+#ifdef EE_MOD_NATIVE
+    int requested = patch_render_pools((uint32_t)g_draw_limit);
+    if (g_log) fprintf(g_log, "# draw limit: pool minimum %d/%d %s at the next frame boundary\n",
+                       g_draw_limit, g_draw_limit * 3, requested ? "requested" : "rejected");
+#else
     int ok = 0, n = 0, r = patch_draw_list(g_draw_limit, &g_draw_recs, &ok, &n);
     if (!r) {
         if (g_log) fprintf(g_log, "# draw limit: exe differs (%d of %d operands), the original %d\n", ok, n, DRAW_OLD_N);
@@ -33,10 +40,17 @@ internal void drawlist_install(void) {
     if (g_log && r > 0) fprintf(g_log, "# draw limit: %d small objects (was %d)\n", g_draw_limit * 3, DRAW_SMALL_OLD_N);
     else if (g_log) fprintf(g_log, "# draw limit: small objects the original %d (%s)\n", DRAW_SMALL_OLD_N,
                             r ? "no memory" : "exe differs");
+#endif
 }
 
 // the draw list is the larger one (render_shadows.c: the casters off the screen collected only then)
-internal int draw_list_moved(void) { return g_draw_recs != NULL; }
+internal int draw_list_moved(void) {
+#ifdef EE_MOD_NATIVE
+    return draw_room() > DRAW_OLD_N && draw_small_room() > DRAW_SMALL_OLD_N;
+#else
+    return g_draw_recs != NULL;
+#endif
+}
 
 // DRAWING MANY UNITS ([patches] draw_many_units). Two costs of the collection's that grow with what is on the screen
 // (the 8000-unit save: 1000 objects drawn a frame, the drawing thread a third in the collection, 2026-11-06):
@@ -162,6 +176,10 @@ internal volatile LONG g_uc_print_ask;   // collect.c
 internal void cmd_drawcount(char *out, const char *args) {
     while (*args == ' ') args++;
     if (!strncmp(args, "hash", 4)) { g_uc_print_ask = 1; REPLY("ok: the next update's lists go to the log (# collect)\n"); return; }
+#ifdef EE_MOD_NATIVE
+    REPLY("objects %u of %u, small objects %u of %u\n", draw_count(), draw_room(), draw_small_count(), draw_small_room());
+#else
     REPLY("objects %u of %d, small objects %u of %d\n", draw_count(),
           g_draw_recs ? g_draw_limit : DRAW_OLD_N, draw_small_count(), g_draw_small_recs ? g_draw_limit * 3 : DRAW_SMALL_OLD_N);
+#endif
 }

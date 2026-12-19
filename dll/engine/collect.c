@@ -1000,10 +1000,21 @@ internal void uc_bars(uint8_t *rec, const uc_copy *c, const uc_obj *o) {
     draw_record_set_power_bar(rec, o->power_bar);
 }
 internal int uc_in_bar_ids(int32_t serial) {
+#ifdef EE_MOD_NATIVE
+    return native_bar_id((uint32_t)serial);
+#else
     const uint8_t *v = engine_display_bar_ids_at();
     const uint32_t *p = vector_first(v), *e = *(const uint32_t *const *)(v + 8);
     for (; p != e; p++) if (*p == (uint32_t)serial) return 1;
     return 0;
+#endif
+}
+internal int uc_show_labels(void) {
+#ifdef EE_MOD_NATIVE
+    return native_show_labels();
+#else
+    return *(const uint32_t *)engine_display_show_labels_at();
+#endif
 }
 internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec, void *sort_map, uc_info *info) {
     sil_tag(rec, g_uc_walk_gen, o->has_cu && o->cloakable && !o->rotting && o->cu_opacity < 1.0f && !god_see_all() ? SIL_CLOAKED :
@@ -1058,7 +1069,11 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
             draw_record_set_gate_open(rec, o->gate_open);
             draw_record_set_gated(rec, 1);
         }
+#ifdef EE_MOD_NATIVE
+        if (o->fighting)
+#else
         if (*engine_display_music_counts_at() && o->cu_hp && (o->goal_state == 2 || o->goal_state == 3 || o->goal_state == 0xB))
+#endif
             info->fighting = (float)((long double)info->fighting + oc.one);
         if (build_is("aoc") && unit_type_get_id(cty) == 0x2F0 && o->finished &&
             uc_in_group(o, me, cu))   // AoC's: its ground circle at its range
@@ -1103,7 +1118,11 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
         if (!bars) bars = uc_in_bar_ids(o->serial);
         if (bars) {
             if (!unit_type_is_land_building(ty) || o->hp) {
+#ifdef EE_MOD_NATIVE
+                int mode = native_circle_mode();
+#else
                 int mode = *(const int *)engine_display_circle_mode_at();
+#endif
                 if (mode == 0) draw_record_set_circle(rec, unit_type_get_mark_size(ty));
                 else if (mode == 1 || mode == 2) {
                     float r = mode == 2 ? o->range : build_is("aoc") ? o->los : o->sight;
@@ -1115,13 +1134,17 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
         } else if (info->picked == u) {
             wstring_assign(label, unit_stats_name_at(o->cst));
             uc_bars(rec, c, o);
+#ifdef EE_MOD_NATIVE
+            native_hover_record(rec, owner);
+#else
             *(uint8_t **)engine_display_ui_record_at() = rec;
             if (owner != game_players()[0] && owner != me) {
                 *(uint8_t **)engine_display_hover_record_at() = rec;
                 int named = player_is_human(owner) || player_get_shows_name(owner);
                 wstring_assign(engine_display_hover_name_at(), named ? (void *)player_name_at(owner) : (void *)player_civ_name_at(owner));
             }
-        } else if (*(const uint32_t *)engine_display_show_labels_at())
+#endif
+        } else if (uc_show_labels())
             wstring_assign(label, unit_stats_name_at(o->cst));
         if ((uint32_t)o->producing != producing_none() && o->produce_left > 0) draw_record_set_producing(rec, o->producing);
         if (!o->foundation) {
@@ -1581,6 +1604,14 @@ internal void uc_fill_dopp_of(ee_ro_units *ro, const uc_dopp *p, uint8_t *rec, u
 // record held against the game's (want: its records of this call, n of them) in the dwords the record's constructor
 // or the fill sets (uc_ghost_set), the differences counted.
 internal uint32_t g_uc_gh_n, g_uc_gh_diff, g_uc_gh_calls;
+#ifdef EE_MOD_NATIVE
+// Only the live walk can opt into native ghost fields. FillGhostRecords
+// still owns the lock and decides whether anything needs rebuilding.
+internal int uc_ghost_own(void) {
+    return g_uc_own && !g_uc_during && !g_uc_during_on && !g_uc_fill && !g_uc_drawn &&
+           !g_uc_opacity && !g_cp_on && !g_cp_smooth && !g_tl.on;
+}
+#else
 // a ghost record's dword the record's constructor or the fill sets (the check's: the rest - its circle, bars, ground's
 // height, opacity, state, serial, player ... - is the stack's as it was, in the game's fill too; the placement's
 // drawing sets the opacity and reads none of the rest; the vectors and label are allocations of the copy)
@@ -1656,6 +1687,7 @@ internal void __thiscall uc_hook_fill_ghosts(ee_ro_units *ro) {
     g_uc_gh_calls++;
     uc_fill_ghosts(1, *(uint8_t **)(v + 4) + (size_t)n0 * size, n1 - n0);
 }
+#endif
 // the walk's fill: the game's or ours (the pipe: picture collect fill game | own). walls.c's hook of its site calls
 // collect_fill for the fill in the game's walk (ours then of an object copied there and then) and shears its farms
 // after it (walls_after_fill, which ours calls too)
@@ -2141,14 +2173,16 @@ internal void collect_install(void) {
     g_cp_cs_ok = 1;
 #ifdef EE_MOD_NATIVE
     g_uc_live_installed = patch_visible_walk(collect_at);
+    int ghosts = patch_ghost_record(uc_ghost_own);
 #else
     g_uc_lock_at = (uintptr_t)engine_display_picker_lock_at();
     g_uc_end = (uintptr_t)engine_display_units_walk_end_at();
     uint8_t want[6] = { 0x8B, 0x0D };   // mov ecx, [picker_lock]
     memcpy(want + 2, &g_uc_lock_at, 4);
     g_uc_installed = g_uc_enter && g_uc_leave && patch_insn6_call((uintptr_t)engine_display_units_walk_at(), want, collect_thunk);
+    int ghosts = g_uc_installed && patch_fill_ghosts(uc_hook_fill_ghosts);
 #endif
-    int ghosts = g_uc_installed && patch_fill_ghosts(uc_hook_fill_ghosts), fx_of = 0;
+    int fx_of = 0;
     if (!patch_particle3d_draw(pt_hook_draw) && g_log) fprintf(g_log, "# collect: the flying pieces' draw NOT hooked\n");
     if (!patch_particle2d_draw(pt_hook_draw2d) && g_log) fprintf(g_log, "# collect: the flames' and smoke's draw NOT hooked\n");
     if (!patch_farm_fx_draw(fsw_hook_draw) && g_log) fprintf(g_log, "# collect: the farms' stalks' draw NOT hooked\n");
@@ -2179,8 +2213,8 @@ internal void collect_install(void) {
         g_fx_on = 1;
     } else if (g_set.units_smooth && g_log) fprintf(g_log, "# collect: units_smooth off - the own renderer doesn't draw\n");
 #ifdef EE_MOD_NATIVE
-    if (g_log) fprintf(g_log, "# collect: live walk %s (stock by default), copied walk disabled\n",
-                       g_uc_live_installed ? "hooked" : "not hooked");
+    if (g_log) fprintf(g_log, "# collect: live walk %s, ghost fields %s (stock by default), copied walk disabled\n",
+                       g_uc_live_installed ? "hooked" : "not hooked", ghosts ? "hooked" : "not hooked");
 #else
     if (g_log) fprintf(g_log, "# collect: the units' walk %s (the game's until the pipe's picture collect own), the ghosts' fill %s\n",
                        g_uc_installed ? "hooked" : "NOT hooked (exe differs)", ghosts ? "hooked" : "NOT hooked");
