@@ -31,6 +31,10 @@
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
+int native_copy_turn(const ee_unit *cu, int wheel, uint32_t i, uint32_t *bits, ee_model **model);
+void native_resize_parts(void *record, uint32_t turrets, uint32_t orbitals, uint32_t wheels);
+void native_write_part(void *record, int kind, uint32_t i, uint32_t bits, ee_model *model);
+float *native_part_angles(void *record, int kind, uint32_t required);
 ee_model *native_copy_pose(const ee_unit *cu, float *pose);
 uint32_t native_turret_count(const ee_unit *cu, const ee_dmg_model *graphics);
 int native_model_visible(const float *pose, ee_model *model, uint32_t frame, float scale);

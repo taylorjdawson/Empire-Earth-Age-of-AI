@@ -16,6 +16,9 @@
 // update_hidden (the opacity's "show hidden units" 1) is the one call that writes to a unit: made for an obstacle or a
 // moved unit of the region when the copy is made, where the game asks it for the ones it draws.
 #define UC_MARGIN 4   // tiles round the frame's last view the simulation's copy takes
+#ifdef EE_MOD_NATIVE
+typedef struct { uint32_t turn; ee_model *model; } uc_part;
+#endif
 enum { UC_PM = 0x4C, UC_COPIES = 3 };
 #define UC_ANIM_MODELS 14   // a graphics' anim_model slots its release frees (EEGraphicObject.release's loop)
 typedef struct {
@@ -83,6 +86,10 @@ typedef struct {
     uint32_t n_dopps, dopps_cap;
     uint32_t *pool;       // the objects' lists: part values, the two lists' pairs, the units inside's bars
     uint32_t n_pool, pool_cap;
+#ifdef EE_MOD_NATIVE
+    uc_part *parts;
+    uint32_t n_parts, parts_cap;
+#endif
     uint32_t *ne;         // by row of the region: the x (from x0) of its tiles with objects or doppelgangers, rising
     uint32_t *ne_row;     // ... row r's from ne_row[r] to ne_row[r + 1] (h + 1 of them)
     uint32_t n_ne, ne_cap, ne_row_cap;
@@ -92,15 +99,43 @@ typedef struct {
 internal int cp_grow(void **p, uint32_t *cap, uint32_t need, size_t elem) {
     if (need <= *cap) return 1;
     uint32_t n = *cap ? *cap : 256;
-    while (n < need) n *= 2;
+    while (n < need) {
+        if (n > UINT32_MAX / 2) return 0;
+        n *= 2;
+    }
     void *q = realloc(*p, (size_t)n * elem);
     if (!q) return 0;
     *p = q;
     *cap = n;
     return 1;
 }
+#ifdef EE_MOD_NATIVE
+internal int cp_turns(uc_copy *c, uc_obj *o, ee_unit *cu) {
+    uint32_t a = unit_get_list_a_n(cu), b = unit_get_list_b_n(cu);
+    if (a > UINT32_MAX - b || a + b > UINT32_MAX - c->n_parts ||
+        !cp_grow((void **)&c->parts, &c->parts_cap, c->n_parts + a + b, sizeof *c->parts)) return 0;
+    for (uint32_t i = 0; i < a + b; i++) {
+        uc_part *part = &c->parts[c->n_parts + i];
+        if (!native_copy_turn(cu, i >= a, i >= a ? i - a : i, &part->turn, &part->model)) return 0;
+    }
+    o->a_at = c->n_parts;
+    o->b_at = c->n_parts + a;
+    o->n_a = a;
+    o->n_b = b;
+    c->n_parts += a + b;
+    return 1;
+}
+#endif
+internal uint32_t cp_turn_at(const uc_copy *c, uint32_t at, uint32_t i) {
+#ifdef EE_MOD_NATIVE
+    return c->parts[at + i].turn;
+#else
+    return c->pool[at + 2 * i];
+#endif
+}
 internal uint32_t cp_pool_add(uc_copy *c, const void *v, uint32_t words) {
-    if (!cp_grow((void **)&c->pool, &c->pool_cap, c->n_pool + words, 4)) { c->ok = 0; return 0; }
+    if (!words) return c->n_pool;
+    if (words > UINT32_MAX - c->n_pool || !cp_grow((void **)&c->pool, &c->pool_cap, c->n_pool + words, 4)) { c->ok = 0; return 0; }
     uint32_t at = c->n_pool;
     memcpy(c->pool + at, v, (size_t)words * 4);
     c->n_pool += words;
@@ -207,8 +242,8 @@ internal uint32_t cp_pose_pv(const uc_copy *c, const uc_obj *o, uint32_t *v) {
     uint32_t n = o->n_parts + o->n_a + o->n_b;
     if (o->foundation || n > CP_PV) return 0;
     for (uint32_t i = 0; i < o->n_parts; i++) v[i] = c->pool[o->parts_at + i];
-    for (uint32_t i = 0; i < o->n_a; i++) v[o->n_parts + i] = c->pool[o->a_at + 2 * i];
-    for (uint32_t i = 0; i < o->n_b; i++) v[o->n_parts + o->n_a + i] = c->pool[o->b_at + 2 * i];
+    for (uint32_t i = 0; i < o->n_a; i++) v[o->n_parts + i] = cp_turn_at(c, o->a_at, i);
+    for (uint32_t i = 0; i < o->n_b; i++) v[o->n_parts + o->n_a + i] = cp_turn_at(c, o->b_at, i);
     return n;
 }
 internal cp_pose_e *cp_pose_find(ee_unit *u) {
@@ -346,6 +381,9 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
         o->n_parts = vector_size(gc + 4);
 #endif
         o->parts_at = cp_pool_add(c, unit_get_part_values(cu), o->n_parts);
+#ifdef EE_MOD_NATIVE
+        if (!c->ok || !cp_turns(c, o, cu)) { c->ok = 0; return; }
+#else
         o->n_a = unit_get_list_a_n(cu);
         o->a_at = c->n_pool;
         for (uint32_t i = 0; i < o->n_a; i++) {
@@ -360,6 +398,7 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
             uint32_t pair[2] = { *(uint32_t *)(e + 0xC), *(uint32_t *)(e + 4) };
             cp_pool_add(c, pair, 2);
         }
+#endif
     }
     // after the parts' turns: a pose keeps them (cp_pose_pv)
     if (g_cp_smooth && c->made_by == 1) cp_pose_swap(c, u, o, c->clock);
@@ -428,6 +467,9 @@ internal int cp_make(uc_copy *c, ee_map *map, ee_player *pl, int x0, int y0, int
     c->at = c->dt = 0;
     c->clock = physics_get_time_ms(game_physics());
     if (g_cp_smooth && made_by == 1) cp_pose_turn(c->objs_cap);
+#ifdef EE_MOD_NATIVE
+    c->n_parts = 0;
+#endif
     c->n_objs = c->n_seq = c->n_dopps = c->n_pool = c->n_ne = 0;
     c->ok = 1;
     uint32_t nt = (uint32_t)(c->w * c->h);
@@ -892,6 +934,11 @@ internal void cp_check(const uc_copy *c) {
     }
     for (uint32_t i = 0; !what && i < c->n_dopps; i++)
         if (memcmp(&c->dopps[i], &f->dopps[i], sizeof *c->dopps)) what = "doppelganger", at = i;
+#ifdef EE_MOD_NATIVE
+    if (!what && c->n_parts != f->n_parts) what = "part counts";
+    for (uint32_t i = 0; !what && i < c->n_parts; i++)
+        if (c->parts[i].turn != f->parts[i].turn || c->parts[i].model != f->parts[i].model) what = "parts";
+#endif
     if (!what && memcmp(c->pool, f->pool, (size_t)c->n_pool * 4)) what = "lists";
     if (what && g_cp_chk_diff++ < 8)
         log_locked("# collect: the copy differs from the world: %s %u (+%u)%s%d; objects %u / %u, tiles' %u / %u, doppelgangers %u / %u\n",

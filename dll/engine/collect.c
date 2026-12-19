@@ -241,8 +241,14 @@ internal void uc_turns_between(const uc_copy *c, const uc_obj *o, uint8_t *rec) 
         tw = fw - 1, alpha = 0.0f;   // the next newer only for the jump test below
     }
     if (uc_turns_of(c, o, fw, fv) != n || uc_turns_of(c, o, tw, tv) != n) return;
+#ifdef EE_MOD_NATIVE
+    float *pv = native_part_angles(rec, 0, o->n_parts), *av = native_part_angles(rec, 1, o->n_a),
+          *bv = native_part_angles(rec, 2, o->n_b);
+    if ((o->n_parts && !pv) || (o->n_a && !av) || (o->n_b && !bv)) return;
+#else
     float *pv = (float *)vector_first(draw_record_part_values_at(rec)), *av = (float *)vector_first(draw_record_list_a_c_at(rec)),
           *bv = (float *)vector_first(draw_record_list_b_c_at(rec));
+#endif
     for (uint32_t i = 0; i < n; i++) {
         float a, b;
         memcpy(&a, &fv[i], 4);
@@ -1044,6 +1050,18 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
             ground_circle(ro, (float *)o->pm, o->range, 2);
         if (!o->foundation) {
             uint32_t n = o->n_parts;
+#ifdef EE_MOD_NATIVE
+            native_resize_parts(rec, n, o->n_a, o->n_b);
+            for (uint32_t i = 0; i < n; i++) native_write_part(rec, 0, i, c->pool[o->parts_at + i], NULL);
+            for (uint32_t i = 0; i < o->n_a; i++) {
+                const uc_part *p = &c->parts[o->a_at + i];
+                native_write_part(rec, 1, i, p->turn, p->model);
+            }
+            for (uint32_t i = 0; i < o->n_b; i++) {
+                const uc_part *p = &c->parts[o->b_at + i];
+                native_write_part(rec, 2, i, p->turn, p->model);
+            }
+#else
             vector_resize(draw_record_part_values_at(rec), n, 0);
             vector_resize(draw_record_part_models_at(rec), n, 0);
             for (uint32_t i = 0; i < n; i++) {
@@ -1063,6 +1081,7 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
                 ((uint32_t *)vector_first(draw_record_list_b_c_at(rec)))[i] = c->pool[o->b_at + 2 * i];
                 ((uint32_t *)vector_first(draw_record_list_b_4_at(rec)))[i] = c->pool[o->b_at + 2 * i + 1];
             }
+#endif
             uc_turns_between(c, o, rec);
         }
         int bars = !free_cam ? uc_in_group(o, me, cu) || player_get_ui_unit(me) == u : o->selected;
@@ -1622,8 +1641,12 @@ internal uc_copy g_cp_one;   // the pool of an object copied for the game's walk
 internal void __thiscall collect_fill(void *c, ee_unit *u, float *rec, void *p3, void *p4) {
     if (g_uc_fill != 2) { draw_record_fill(c, u, rec, p3, p4); return; }
     uc_obj o;
+#ifdef EE_MOD_NATIVE
+    g_cp_one.n_parts = 0;
+#endif
     g_cp_one.n_pool = 0, g_cp_one.ok = 1;
     cp_obj(&g_cp_one, &o, u, local_player(), game_map(), show_hidden_mode());
+    if (!g_cp_one.ok) { draw_record_fill(c, u, rec, p3, p4); return; }
     uc_fill((ee_ro_units *)c, &g_cp_one, &o, (uint8_t *)rec, p3, (uc_info *)p4);
 }
 
