@@ -788,8 +788,3 @@ dialog_back_init	refused: retail float* is incompatible with the GEColor referen
 stock_add_gathered	refused: retail return addresses only. Native gathered credits enter EEPlayer::AddGatheredResource.
 ee_player_stock_add	refused: retail human vtable original only. Native transfers use the virtual player_stock_add.
 ui_control_vtable_copy	unbound: copying retail vtable slots is not portable
-ui_form_place	unbound: the retail layout is not a native UILayout
-edit_box_center_text	unbound: edit text position and font height adapters are missing
-ui_form_set_design_size	unbound: the native width and height setters are missing
-ui_form_show	unbound: ui_push has no native body
-ui_label_measure	unbound: string assignment and text extents have no native bodies
