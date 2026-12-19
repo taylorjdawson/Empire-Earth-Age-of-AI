@@ -36,6 +36,8 @@ void native_clear_draw_bars(void *rec);
 uintptr_t native_shadow_key(const ee_dmg_model *g);
 #define draw_shadow_key native_shadow_key
 #define draw_anim_key(g, anim) ((uintptr_t)graphics_anim_texture((g), (anim)))
+ee_ui_control *native_diplomacy_edit(unsigned id, unsigned long chars, const float rect[4], ee_ui_form *form,
+                                     int *index, long (*keyboard)(ee_ui_control *, int, long));
 // Native training uses an actual EETown. The expansion is a mod of the same game.
 ee_town *native_training_town(void);
 int native_economy_aoc(void);
