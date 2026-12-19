@@ -260,7 +260,12 @@ internal int fo_fit(int n) {
     return off;
 }
 
+#ifdef EE_MOD_NATIVE
+#include "api/formation.h"
+internal void *g_fo_owner;   // MakeSlotGoal receives the assigned unit, so never retain the temporary slot vector
+#else
 internal void *g_fo_slots;   // the slots of the group move being dispatched, laid out (NULL: the game's own)
+#endif
 internal int g_fo_n;
 internal ee_active_group *g_fo_group;   // its group, till its march is set (formation_march)
 internal unsigned g_fo_marches;         // groups set to march at their slowest unit's speed
@@ -2702,6 +2707,10 @@ internal void ff_turn(ee_unit *u, const float *left, float *rate, float *heading
 internal float __thiscall hook_ff_speed(void *model, ee_unit *u, float dist, float angle) { return ff_speed(u, physics_model_speed_step(model, u, dist, angle), angle); }
 
 internal void groupmove_new_game(void) {
+#ifdef EE_MOD_NATIVE
+    g_fo_owner = NULL;
+    g_fo_group = NULL;
+#endif
     memset(g_ff, 0, sizeof g_ff);
     g_ff_ticked = ~0u;
     memset(g_ff_u, 0, sizeof g_ff_u);
@@ -2715,7 +2724,11 @@ internal void groupmove_new_game(void) {
 
 internal void __thiscall hook_formation_slots(void *f, void *group, void *slots) {
     formation_slots(f, group, slots);
+#ifdef EE_MOD_NATIVE
+    g_fo_owner = NULL;
+#else
     g_fo_slots = NULL;
+#endif
     g_fo_group = NULL;   // a dispatch before that never reached hook_slot_goal leaves no group of its own behind
     int n = formation_slot_count(slots), kind = g_set.formation_kind >= 0 ? g_set.formation_kind : formation_get_kind(f);   // (tests: a kind's layout without its button)
     for (int i = 0; i < n; i++) fo_unmarch(fslot_get_unit(formation_slot(slots, i)));   // the units of the new group
@@ -2910,7 +2923,11 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
         p.y = g_fo[i].at.y;
         fslot_set_pos(s, p);
     }
+#ifdef EE_MOD_NATIVE
+    g_fo_owner = group;
+#else
     g_fo_slots = slots;
+#endif
     g_fo_group = (ee_active_group *)group;
     g_fo_n = n;
     g_fo_moves++;
@@ -2924,6 +2941,41 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
                        n, kind, g_fo_queued ? "queued, " : "", from_last, reface ? " (the click's facing turned to their way)" : "", mean.x, mean.y, c.x, c.y, fwd.x, fwd.y, facing == 0 ? "click" : "drag", gl, spread, same >= 0 ? "in place as it stands, " : in_place ? "in place, " : "", g_ff_on ? g_ff_count : 0, g_fo_forced ? "" : ", an attack-move", g_ff_on ? g_ff_no_march : "");
 }
 
+// The actual goal is the key for both the queued move and its leader.
+internal void fo_track_goal(ee_unit *u, ee_goal *g, vec2 at, uint32_t facing) {
+    struct ff_unit *fe = u && g_ff_count ? ff_find((uint32_t)unit_get_serial(u), 0) : NULL;
+    struct ff_pend *fp = fe ? ff_pend_last(fe) : NULL;
+    if (fp && (unsigned)(fp->g - g_ff_first + FF_GROUPS) % FF_GROUPS < (unsigned)g_ff_count) {
+        fp->goal = g;   // the goal of the queued march it joins (this move's)
+        fp->goal_at = at;
+        fp->goal_yaw = facing;
+    }
+    for (int m = 0; m < g_ff_count && u; m++) {   // a march goes by its leader's goal
+        struct ff_group *gr = &g_ff[(g_ff_first + m) % FF_GROUPS];
+        if ((uint32_t)unit_get_serial(u) != gr->leader) continue;
+        gr->goal = g;
+        gr->goal_at = at;
+        gr->goal_yaw = facing;
+    }
+}
+
+#ifdef EE_MOD_NATIVE
+internal int fo_goal_target(void *group, ee_unit *u, vec2 *point, uint32_t *facing) {
+    if (!group || group != g_fo_owner || !u) return 0;
+    for (int i = 0; i < g_fo_n; i++) if (g_fo[i].u == u) {
+        *point = g_fo[i].at;
+        *facing = g_fo[i].facing;
+        return 1;
+    }
+    return 0;
+}
+
+internal void fo_goal_ready(ee_unit *u, ee_goal *g, vec2 at, uint32_t facing) {
+    fo_track_goal(u, g, at, facing);
+    if (g_fo_group && g_set.formation_march && !g_ff_on) fo_march(g_fo_group);
+    g_fo_group = NULL;
+}
+#else
 // a unit's location goal in the dispatch: its own spot (and facing) instead of the slot it was paired with - the slot
 // found by the point the dispatch copied from it, the unit it was paired with in the slot
 internal void *__thiscall hook_slot_goal(ee_goal *g, float *pt, uint32_t a, uint32_t b, uint32_t c, uint32_t facing, uint32_t e, uint32_t f) {
@@ -2935,28 +2987,14 @@ internal void *__thiscall hook_slot_goal(ee_goal *g, float *pt, uint32_t a, uint
             ee_unit *u = fslot_get_unit(s);
             for (int k = 0; k < g_fo_n; k++)
                 if (g_fo[k].u == u) { pt[0] = g_fo[k].at.x; pt[1] = g_fo[k].at.y; facing = g_fo[k].facing; break; }
-            // the goal's key: the point and facing it is built from below (goal_move_at copies both as they are)
-            vec2 at = v2(pt[0], pt[1]);
-            struct ff_unit *fe = u && g_ff_count ? ff_find((uint32_t)unit_get_serial(u), 0) : NULL;
-            struct ff_pend *fp = fe ? ff_pend_last(fe) : NULL;
-            if (fp && (unsigned)(fp->g - g_ff_first + FF_GROUPS) % FF_GROUPS < (unsigned)g_ff_count) {
-                fp->goal = g;   // the goal of the queued march it joins (this move's)
-                fp->goal_at = at;
-                fp->goal_yaw = facing;
-            }
-            for (int m = 0; m < g_ff_count && u; m++) {   // a march goes by its leader's goal
-                struct ff_group *gr = &g_ff[(g_ff_first + m) % FF_GROUPS];
-                if ((uint32_t)unit_get_serial(u) != gr->leader) continue;
-                gr->goal = g;
-                gr->goal_at = at;
-                gr->goal_yaw = facing;
-            }
+            fo_track_goal(u, g, v2(pt[0], pt[1]), facing);
             break;
         }
     if (g_fo_group && g_set.formation_march && !g_ff_on) fo_march(g_fo_group);
     g_fo_group = NULL;
     return goal_move_at(g, pt, a, b, c, facing, e, f);
 }
+#endif
 
 // the ripple timer's 1 / top speed (unit_inv_speed at the timer's call): its product with the unit's speed held at 1.
 // A ship sends a ripple every max - (max - min) x speed / top ms (a frigate 4000 - 3700 x ...): above its top speed -
@@ -2993,7 +3031,12 @@ internal void __thiscall hook_halt_msg(ee_halt_msg *msg) { ff_stop_selected(halt
 
 internal void groupmove_install(void) {
     g_fo_on = g_set.formations;
-    int n = g_fo_on ? patch_formation_slots(hook_formation_slots) : 0, goals = n ? patch_slot_goal(hook_slot_goal) : 0;
+    int n = g_fo_on ? patch_formation_slots(hook_formation_slots) : 0;
+#ifdef EE_MOD_NATIVE
+    int goals = n ? patch_formation_goals(fo_goal_target, fo_goal_ready) : 0;
+#else
+    int goals = n ? patch_slot_goal(hook_slot_goal) : 0;
+#endif
     int markers = g_set.goal_markers ? patch_order_marks_all() : 0;   // every unit's circle shows where it goes
     int queued = goals ? patch_path_msg_execute(hook_path_execute) : 0;
     int march = goals && g_set.formation_march ? patch_group_speeds(hook_group_speeds) : 0;
