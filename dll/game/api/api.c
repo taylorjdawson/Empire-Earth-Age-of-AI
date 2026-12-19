@@ -31,6 +31,11 @@
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
+void native_draw_bars(void *rec, float own, const uint32_t *cargo, uint32_t count);
+void native_clear_draw_bars(void *rec);
+uintptr_t native_shadow_key(const ee_dmg_model *g);
+#define draw_shadow_key native_shadow_key
+#define draw_anim_key(g, anim) ((uintptr_t)graphics_anim_texture((g), (anim)))
 // Native training uses an actual EETown. The expansion is a mod of the same game.
 ee_town *native_training_town(void);
 int native_economy_aoc(void);
@@ -43,6 +48,8 @@ int patch_idle_unload(int (*block)(ee_unit *));
 int patch_ferry_gatherers(int (*block)(ee_unit *, int, int));
 int patch_carrier_idle(int (*keep)(ee_player *, ee_unit *));
 #else
+#define draw_shadow_key dmg_model_get_shadow_key
+#define draw_anim_key graphics_anim_key
 #include "game/api/types.h"        // the game's objects typed: ee_player *, ee_unit * ...
 #include "game/api/builds.h"       // the exe builds the mod knows: the spec's builds (ee, aoc)
 #include "game/api/gen/values.c"   // the spec's values: offsets, addresses, slots (spec_select sets them)

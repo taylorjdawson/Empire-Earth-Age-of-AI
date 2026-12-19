@@ -87,3 +87,73 @@ extern "C" void draw_record_fill(void *collection, ee_unit *u, float *record, vo
     sNext_draw_record_fill(layer::obj<EERenderObject>(collection), layer::arg(u),
                            reinterpret_cast<EERenderUnit*>(record), layer::arg(p3), layer::arg(p4));
 }
+
+// Native draw records. Borrow fields only for the duration of a fill or draw.
+// In particular, no caller can keep an address across GrowFullPools.
+#include <iterator>
+#include "ee/EEUnitClassIDs.h"
+#include "ee/EETechTreeTechID.h"
+
+static vec3 draw_colour(const GEColor& c) { return {c.GetRed(), c.GetGreen(), c.GetBlue()}; }
+
+extern "C" vec3 draw_record_get_color(const void *o) { return draw_colour(layer::obj<EERenderUnit>(o)->mPlayerColor); }
+extern "C" void draw_record_set_color(void *o, vec3 v) { layer::obj<EERenderUnit>(o)->mPlayerColor = GEColor(v.x, v.y, v.z); }
+extern "C" vec3 draw_record_get_tint(const void *o) { return draw_colour(layer::obj<EERenderUnit>(o)->mTintColor); }
+extern "C" void draw_record_set_tint(void *o, vec3 v) { layer::obj<EERenderUnit>(o)->mTintColor = GEColor(v.x, v.y, v.z); }
+extern "C" vec3 material_get_colour(const ee_material *o) { return draw_colour(layer::obj<GEMaterial>(o)->GetColor()); }
+extern "C" void material_set_colour(ee_material *o, vec3 v) { layer::obj<GEMaterial>(o)->SetColor(GEColor(v.x, v.y, v.z)); }
+
+extern "C" vec3 draw_small_record_get_pos(const void *o) {
+    const auto& p = layer::obj<EERenderShadow>(o)->mLocation;
+    return {p.mX, p.mY, p.mZ};
+}
+extern "C" void draw_small_record_set_pos(void *o, vec3 v) {
+    layer::obj<EERenderShadow>(o)->mLocation = GE3DPoint(v.x, v.y, v.z);
+}
+extern "C" float *draw_record_opacity(uint8_t *rec) { return &layer::obj<EERenderUnit>(rec)->mOpacity; }
+extern "C" float *draw_small_record_opacity(uint8_t *rec) { return &layer::obj<EERenderShadow>(rec)->mOpacity; }
+
+// The copy pool stores cargo fractions as float bits. Never expose the host vector to C.
+extern "C" void native_draw_bars(void *rec, float own, const uint32_t *cargo, uint32_t count) {
+    static_assert(sizeof(float) == sizeof(*cargo));
+    auto& bars = layer::obj<EERenderUnit>(rec)->mHealthBars;
+    bars.resize(size_t(count) + 1);
+    bars[0] = own;
+    if (count) std::memcpy(bars.data() + 1, cargo, sizeof(*cargo) * count);
+}
+extern "C" void native_clear_draw_bars(void *rec) { layer::obj<EERenderUnit>(rec)->mHealthBars.clear(); }
+
+extern "C" int draw_record_tints_model(const void *rec) {
+    return layer::obj<EERenderUnit>(rec)->mUnitClassIndex == kUnitTypeWaypoint;
+}
+extern "C" int type_is_path_point(const ee_unit_type *t) { return layer::obj<EEUnitClass>(t)->GetUnitType() == kUnitTypePathPoint; }
+extern "C" uint32_t producing_none(void) { return kTechNone; }
+extern "C" int show_hidden_mode(void) { return static_cast<int>(gRenderEnvironment.mShowHiddenUnits); }
+
+extern "C" ee_model *graphics_anim_model(const ee_dmg_model *g, int anim) {
+    if (!g) return nullptr;
+    auto& models = layer::obj<EEGraphicObject>(g)->mModels;
+    return size_t(anim) < std::size(models) ? layer::as<ee_model *>(models[anim]) : nullptr;
+}
+extern "C" ee_texture *graphics_anim_texture(const ee_dmg_model *g, int anim) {
+    if (!g) return nullptr;
+    auto& textures = layer::obj<EEGraphicObject>(g)->mTextures;
+    return size_t(anim) < std::size(textures) ? layer::as<ee_texture *>(textures[anim]) : nullptr;
+}
+extern "C" uintptr_t native_shadow_key(const ee_dmg_model *g) {
+    return g ? reinterpret_cast<uintptr_t>(layer::obj<EEGraphicObject>(g)->mShadowTexture) : 0;
+}
+extern "C" ee_box *model_box(const ee_model *m, uint32_t frame) {
+    auto *model = layer::obj<GEModel>(m);
+    if (!model || !model->mBoundingBoxes || frame >= model->GetFrameCount()) return nullptr;
+    return layer::as<ee_box *>(&model->mBoundingBoxes[frame]);
+}
+
+// Both retail pairs of pool limits are the number of constructed slots in the host.
+static uint32_t draw_size(size_t n) { return n > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(n); }
+extern "C" uint32_t draw_room(void) { return draw_size(EERenderLists::sInstance.mRenderUnits.size()); }
+extern "C" uint32_t draw_small_room(void) { return draw_size(EERenderLists::sInstance.mRenderShadows.size()); }
+extern "C" uint32_t drawn_room(void) { return draw_room(); }
+extern "C" uint32_t drawn_small_room(void) { return draw_small_room(); }
+extern "C" uint32_t draw_count(void) { return draw_size(EERenderLists::sInstance.mRenderUnitCount); }
+extern "C" uint32_t draw_small_count(void) { return draw_size(EERenderLists::sInstance.mRenderShadowCount); }

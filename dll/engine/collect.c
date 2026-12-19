@@ -935,11 +935,16 @@ internal int uc_drawn_of(ee_ro_units *ro, uc_obj *o, const uc_ctile *v, void *me
 // update's (the unit under the mouse +0, the camera's yaw +4, the fighting units +8, the ambient sounds' turn +0x10).
 typedef struct { ee_unit *picked; float yaw, fighting; uint32_t frame; uint8_t ambient; } uc_info;
 internal void uc_bars(uint8_t *rec, const uc_copy *c, const uc_obj *o) {
+#ifdef EE_MOD_NATIVE
+    uint32_t n = o->bars_friend ? o->n_inside : 0;
+    native_draw_bars(rec, o->own_bar, n ? c->pool + o->inside_at : NULL, n);
+#else
     if (o->bars_friend) {
         vector_resize(draw_record_hp_bars_at(rec), o->n_inside + 1, 0);
         for (uint32_t i = 0; i < o->n_inside; i++) memcpy((float *)vector_first(draw_record_hp_bars_at(rec)) + i + 1, c->pool + o->inside_at + i, 4);
     }
     ((float *)vector_first(draw_record_hp_bars_at(rec)))[0] = o->own_bar;
+#endif
     draw_record_set_power_bar(rec, o->power_bar);
 }
 internal int uc_in_bar_ids(int32_t serial) {
@@ -1111,7 +1116,11 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
         if (!bars) bars = uc_in_bar_ids(o->serial);
         if (bars) {
             draw_record_set_power_bar(rec, fc.bar_full);
+#ifdef EE_MOD_NATIVE
+            native_clear_draw_bars(rec);
+#else
             vector_clear(draw_record_hp_bars_at(rec));
+#endif
             void *r = rec;
             vector_push(engine_display_bar_records_at(), &r);
         }
@@ -1165,10 +1174,10 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
     }
     if (o->cu_hp <= 0) rf_wreck_walked(u, o->serial, t);   // render_frame.c: the camera on its wreck
     uc_pick_add(u, rec, draw_record_get_opacity(rec));
-    void *pair[2] = { (void *)(uintptr_t)graphics_anim_key(draw_record_get_gfx(rec), draw_record_get_anim(rec)), rec };
+    void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_record_get_gfx(rec), draw_record_get_anim(rec)), rec };
     uc_map_insert(sort_map, pair);
     if (second && !second_foundation) {
-        pair[0] = (void *)(uintptr_t)dmg_model_get_shadow_key(draw_record_get_gfx(rec));
+        pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_record_get_gfx(rec));
         pair[1] = rec;
         uc_map_insert(engine_display_sort_maps_at() + 0x18, pair);
     }
@@ -1256,10 +1265,10 @@ internal void uc_fill_tree(uc_obj *o, uint8_t *rec, void *sort_map, uc_info *inf
     } else draw_small_record_set_sway(rec, 0.0f);
     if (dry == 1) return;
     if (dry == 2) { uc_pick_add(o->u, t, draw_small_record_get_opacity(rec)); return; }
-    void *pair[2] = { (void *)(uintptr_t)graphics_anim_key(draw_small_record_get_gfx(rec), draw_small_record_get_anim(rec)), rec };
+    void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_small_record_get_gfx(rec), draw_small_record_get_anim(rec)), rec };
     uc_map_insert(sort_map, pair);
     uc_pick_add(o->u, t, draw_small_record_get_opacity(rec));
-    pair[0] = (void *)(uintptr_t)dmg_model_get_shadow_key(draw_small_record_get_gfx(rec));
+    pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_small_record_get_gfx(rec));
     pair[1] = rec;
     uc_map_insert(engine_display_sort_maps_at() + 0x3C, pair);
 }
@@ -1372,9 +1381,9 @@ internal int uc_fill_dopp(const uc_dopp *p, uint8_t *rec, uint32_t *count, void 
         draw_record_set_state(rec, 0);
         if (!dry) {
             uc_pick_add(p->u, rec, draw_record_get_opacity(rec));
-            void *pair[2] = { (void *)(uintptr_t)graphics_anim_key(draw_record_get_gfx(rec), 0), rec };
+            void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_record_get_gfx(rec), 0), rec };
             uc_map_insert(sort_map, pair);
-            pair[0] = (void *)(uintptr_t)dmg_model_get_shadow_key(draw_record_get_gfx(rec));
+            pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_record_get_gfx(rec));
             pair[1] = rec;
             uc_map_insert(engine_display_sort_maps_at() + 0x18, pair);
             ++*count;
@@ -1434,10 +1443,10 @@ internal int uc_fill_dopp_tree(const uc_dopp *p, uint8_t *rec, uint32_t *count, 
             ++*count;
         } else if (!dry) {
             if (info->ambient && tree_has_ambient(ty)) ambient_add_tree(engine_display_ambient_sounds_at(), p->u);
-            void *pair[2] = { (void *)(uintptr_t)graphics_anim_key(draw_small_record_get_gfx(rec), 0), rec };
+            void *pair[2] = { (void *)(uintptr_t)draw_anim_key(draw_small_record_get_gfx(rec), 0), rec };
             uc_map_insert(sort_map, pair);
             uc_pick_add(p->u, t, draw_small_record_get_opacity(rec));
-            pair[0] = (void *)(uintptr_t)dmg_model_get_shadow_key(draw_small_record_get_gfx(rec));
+            pair[0] = (void *)(uintptr_t)draw_shadow_key(draw_small_record_get_gfx(rec));
             pair[1] = rec;
             uc_map_insert(engine_display_sort_maps_at() + 0x3C, pair);
             ++*count;
@@ -1659,7 +1668,7 @@ internal int tl_tree(uc_obj *o, const uc_ctile *ct, uc_info *info, int during) {
     draw_small_record_set_opacity(rec, op);
     uc_fill_tree(o, rec, NULL, info, 2);
     g_tl.swq[g_tl.n] = tl_sway_place(rec, o->serial);
-    g_tl.key[g_tl.n++] = graphics_anim_key(o->gfx, 0);
+    g_tl.key[g_tl.n++] = draw_anim_key(o->gfx, 0);
     g_tl.listed++;
     return 1;
 }
@@ -1680,7 +1689,7 @@ internal int tl_dopp(const uc_dopp *p, uint8_t *small, uint32_t *sn, uint32_t sm
     uint32_t n = g_tl.n;
     if (!uc_fill_dopp_tree(p, rec, &n, NULL, g_tl.cap, x, y, info, 2)) return 1;
     g_tl.swq[g_tl.n] = tl_sway_place(rec, p->serial);
-    g_tl.key[g_tl.n] = graphics_anim_key(p->gfx, 0);
+    g_tl.key[g_tl.n] = draw_anim_key(p->gfx, 0);
     g_tl.n = n;
     g_tl.listed++, g_tl.fogged++;
     return 1;
