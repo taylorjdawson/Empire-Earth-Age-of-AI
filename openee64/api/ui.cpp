@@ -1,6 +1,7 @@
 // Age of AI on OpenEE64: the names of his game/api/ui.c (and gen/ui.c) that are written by hand - those
 // scripts/build/gen_openee64.py cannot make from the spec and a table (docs/openee64.md).
 #include <windows.h>
+#include <cmath>
 #include "lle/LowLevelEngine.h"
 #include "lle/GE2DPoint.h"
 #include "lle/GE3DPoint.h"
@@ -729,4 +730,58 @@ extern "C" int effect_mgr_add_on_unit(ee_effect_mgr *effect_mgr, ee_unit *unit, 
     return static_cast<int>(theManager->EEEffectManager::CreateUnitEffect(
         layer::obj<EEUnit>(unit), static_cast<EEGraphicEffect*>(effect), reinterpret_cast<EEEffectHandle*>(handle),
         keeps_unit != 0, tag_point, goal));
+}
+
+// Diplomacy uses a code-built form. Set its fractional edges once and its
+// design dimensions on resize. UIForm keeps a copy of the layout.
+extern "C" void ui_form_place(ee_ui_form *f, float left, float right, float top, float bottom)
+{
+    UILayoutUtility theLayout;
+    theLayout.SetLeft(kLayoutProportional, left);
+    theLayout.SetRight(kLayoutProportional, right);
+    theLayout.SetTop(kLayoutProportional, top);
+    theLayout.SetBottom(kLayoutProportional, bottom);
+    layer::obj<UIForm>(f)->SetLayout(theLayout);
+}
+
+extern "C" void ui_form_set_design_size(ee_ui_form *f, int w, int h)
+{
+    layer::obj<UIForm>(f)->SetDesignedSize(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+}
+
+extern "C" void ui_form_show(ee_ui_form *f)
+{
+    // SwitchToForm posts the push (0x414) to the UI thread for both the
+    // custom screen and the game's own diplomacy form.
+    gUserInterface->SwitchToForm(layer::obj<UIForm>(f));
+}
+
+extern "C" float ui_label_measure(ee_ui_control *label, const char *s)
+{
+    // ds_width reserves a label for measuring. GEText::SetText updates the
+    // extent using its current font without changing the label's line layout.
+    GEText* theText = label ? static_cast<UITextLabel*>(layer::obj<UIControl>(label))->GetGEText() : nullptr;
+    if (!theText)
+        return 0;
+    theText->SetText(UWideString(s));
+    const GERectangle& theExtent = theText->GetTextExtent();
+    return theExtent.GetRight() - theExtent.GetLeft();
+}
+
+extern "C" void edit_box_center_text(ee_ui_control *box)
+{
+    // ds_put_edit has already set the rectangle and font. Adjust only the
+    // first line's origin, keeping the right and bottom clipping edges.
+    UIEditBox* theBox = static_cast<UIEditBox*>(layer::obj<UIControl>(box));
+    GEText* theText = theBox->GetGEText();
+    GEFont* theFont = theText ? theText->GetFont() : nullptr;
+    if (!theFont || theFont->GetHeight() <= 0)
+        return;
+    const GERectangle& theRect = theBox->GetRectangle();
+    float theInset = std::floor((theRect.GetHeight() - static_cast<float>(theFont->GetHeight())) / 2);
+    float theBorder = theBox->GetLayoutBorder();
+    if (theInset < theBorder)
+        theInset = theBorder;
+    theBox->mTextRectangle.SetTop(theRect.GetTop() + theInset);
+    theBox->mTextRectangle.SetLeft(theRect.GetLeft() + theInset);
 }
