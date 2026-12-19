@@ -41,7 +41,7 @@ static void check_options()
     assert(options_received());
 }
 
-struct FSFileSpec { int result = 0; std::vector<std::string> names; };
+struct FSFileSpec { long result = 0; std::vector<std::string> names; };
 struct UWideString {
     const char* mString;
     operator const char*() const { return mString; }
@@ -87,7 +87,7 @@ static long create(EEGameOptions*, std::vector<EEPlayer*>&, unsigned long, const
 decltype(sNext_random_map_types_load) sNext_random_map_types_load = load;
 decltype(sNext_random_map_create) sNext_random_map_create = create;
 
-static void initialize(int count, int result = 0)
+static void initialize(int count, long result = 0)
 {
     folder.result = result;
     int before = loads;
@@ -140,6 +140,10 @@ int main(int argc, char**)
         std::reverse(folder.names.begin(), folder.names.end());
     }
     initialize(2, -9);
+    if constexpr (sizeof(long) > 4) {
+        initialize(2, 1LL << 32);
+        initialize(2, -(1LL << 33) + 5);
+    }
     choose("Age of AI", false);
     folder.names = {};
     initialize(0);

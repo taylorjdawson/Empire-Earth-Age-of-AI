@@ -252,16 +252,27 @@ extern "C" int patch_random_map_types_load(random_map_types_load_hook hook)
 
 extern "C" long (*sNext_random_map_types_load)(const FSFileSpec&) __asm__(EE_MOD_DECORATED("?Initialize@EERandomMap@@SAJAEBVFSFileSpec@@@Z$next", AGE_NEXT_random_map_types_load));
 
+// The C hook only forwards its opaque path and branches on success.
+// Preserve the complete native status even when its low 32 bits are zero.
+struct MapListCall {
+    const FSFileSpec& directory;
+    long status = 0;
+};
+
 long EERandomMap::Initialize(const FSFileSpec& inDirectory)
 {
     if (!sHook_random_map_types_load)
         return sNext_random_map_types_load(inDirectory);
-    return sHook_random_map_types_load(layer::give<void *>(inDirectory));
+    MapListCall call{inDirectory};
+    int result = sHook_random_map_types_load(&call);
+    return call.status ? call.status : result;
 }
 
 extern "C" int random_map_types_load(void *path)
 {
-    return static_cast<int>(sNext_random_map_types_load(*layer::obj<const FSFileSpec>(path)));
+    auto& call = *static_cast<MapListCall*>(path);
+    call.status = sNext_random_map_types_load(call.directory);
+    return call.status != 0;
 }
 
 // over: EERandomMap::Generate

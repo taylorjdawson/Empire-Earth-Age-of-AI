@@ -54,8 +54,10 @@ The AI fixture uses a synthetic script list, message registry and lobby
 with the real C callbacks and C++ adapters. It verifies the stock prefix,
 index stability, cold and late installation, repeated initialization,
 conflicting names, load errors, creation dispatch and host option handling.
-The marked engine returns zero. The installed C hook follows its existing
-32-bit status contract, so wider third-party error codes remain untested.
+The marked engine returns zero. The integration fixture caught truncation
+of a wider error returned by a chained handler. The C callback passes an
+opaque, stack-local request and checks success. The native entry returns
+the full status. The fixture covers errors with and without low bits set.
 
 Combined strict inventory, linking, real script discovery, setup and
 editor selection, generation from a shared seed and two-peer map parity
