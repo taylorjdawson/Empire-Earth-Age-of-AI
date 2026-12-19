@@ -397,3 +397,27 @@ extern "C" ee_tech *tech_tree_lookup(ee_tech_tree *tech_tree, int id)
 {
     return layer::as<ee_tech *>(layer::obj<EETechTree>(tech_tree)->Get(layer::as<long>(id)));
 }
+
+// The caller checks for AoC. Its button objects are shared by the players.
+// Wait for all four, and never move a slot customized by another data mod.
+extern "C" int space_buttons_apart(ee_tech_tree *tt)
+{
+    if (!tt)
+        return 0;
+    EETechTree* tree = layer::obj<EETechTree>(tt);
+    constexpr long row = 16;
+    const struct { long tech, slot, rows; } moves[] = {
+        {kTechSpaceDock, 6, 2}, {kTechSpaceTurret, 22, 2},
+        {kTechOrbitalSpaceStation, 28, 2}, {kTechMeteorStorm, 10, 1},
+    };
+    bool ready = true;
+    for (const auto& move : moves) {
+        EETechTreeNode* node = tree->Get(move.tech);
+        EEButtonObject* button = node ? node->mButton : nullptr;
+        if (!button)
+            ready = false;
+        else if (button->mPosition == move.slot)
+            button->mPosition += row * move.rows;
+    }
+    return ready;
+}

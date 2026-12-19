@@ -128,6 +128,8 @@ internal void __thiscall hook_sg_combine(ee_graph *g, const ee_graph *other, ee_
 
 #endif
 
+// Native Mac builds use the host's PGSEpochSpan. Its limit includes any added epochs.
+#if !defined(EE_MOD_NATIVE) || !defined(__APPLE__)
 // THE SCREEN'S EPOCH ROWS (always): the screen shows a row per epoch from the lowest to the highest its players'
 // statistics hold, each row the layout's controls for that epoch, unchecked - one past the layout's last row read the
 // controls after them as its status bars and crashed copying a picture's "text" (the player's game of 2026-11-14 at 153
@@ -149,6 +151,8 @@ __attribute__((naked, used)) void stats_epoch_thunk(void) {
         "popal\n\t" "movl %ecx, 0x344(%eax)\n\t" "ret\n\t");
 }
 
+#endif
+
 internal void stat_graphs_install(void) {
 #if defined(EE_MOD_NATIVE) && defined(__APPLE__)
     native_summary_install();
@@ -156,6 +160,6 @@ internal void stat_graphs_install(void) {
     int a = patch_graph_add_point(hook_sg_add_point, &g_sg_add_point), p = patch_graph_prune(hook_sg_prune, &g_sg_prune),
         c = patch_graph_combine(hook_sg_combine, &g_sg_combine);
     if (g_log && a + p + c != 3) fprintf(g_log, "# stat graphs: only %d of 3 imports hooked\n", a + p + c);
-#endif
     if (!patch_stats_epoch_end(stats_epoch_thunk) && g_log) fprintf(g_log, "# engine guard: the statistics screen's epoch rows FAILED\n");
+#endif
 }

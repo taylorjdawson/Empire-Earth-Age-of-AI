@@ -85,6 +85,8 @@
 #include "lle/NESynchronousServer.h"
 #include "lle/FSRestorable.h"
 #include "ee/EEAction.h"
+#include "ee/EESEACreateRandomMap.h"
+#include <new>
 #include "ee/EEARemovePlayer.h"
 #include "ee/EEServer.h"
 #include "ee/EEGamePreferences.h"
@@ -252,4 +254,11 @@ extern "C" uint32_t eeuiele_game_map_type_execute(eeuiele_game_map_type *o, ee_u
 {
     (void)arg;   // the entity is the one of the call his hook runs in (none outside a hook)
     return static_cast<uint32_t>(sNext_le_map_type(layer::obj<EEUIELEGameMapType>(o), layer::as<UIForm *>(form), sEntity_le_map_type));
+}
+
+// Construction posts the action to the editor. Never run it inline or
+// release the queued object from the command handler.
+extern "C" ee_se_random_map *se_random_map_new(uint32_t size, uint32_t type)
+{
+    return layer::as<ee_se_random_map *>(new (std::nothrow) EESEACreateRandomMap(size, type));
 }
