@@ -103,3 +103,38 @@ Check tick progress, map-size labels, AI orders and a fresh save/reload.
 The marker check does not establish binary compatibility, signing,
 successful startup or actual override dispatch. This branch ran no host
 build, link, signing, live trial or multiplayer test.
+
+## Read a completed private trial
+
+From the AI checkout, with the same `GAME`, `DATA` and `OUT` as above,
+run the offline checker after the process exits and before rebuilding.
+
+```sh
+"$PY" -IB scripts/test/openee64_trial.py --game "$GAME" --data "$DATA" --out "$OUT"
+```
+
+Exit zero requires the documented AoC-first macOS configuration and
+20 PT/s (pass `--pt-rate N` here if staged at another rate). Both
+activation and native start records must appear in order. Every logged
+override must match the build's `native/Mod` and `native/openee64`
+`EEModOverrides.cpp` tables exactly once, with the expected overlap.
+Keep those build records locally. A later NOT RUNNING entry fails the
+check. Only aggregate counts and a fixed failure category are printed.
+
+The test expects the documented `ai-game` lobby, one local human and two
+computer players. It checks `summary.json` and `samples.json` for a pass,
+nondecreasing ticks and game time with a positive net advance. It requires
+one fresh AI session within the harness's default startup window and
+one game. For each computer it checks the `cp_update_own` takeover line
+and a complete `rm_tick` heartbeat during the sampled game-time interval.
+The heartbeat is written every ten **game** seconds. Give the trial
+enough time to observe both after the first sample. A short trial,
+rotated log or reused profile can give insufficient evidence. A pass
+does not prove individual orders, strategy quality, binary identity,
+multiplayer parity or clean shutdown.
+
+`"$PY" -IB tests/module_trial.py` passed 29 synthetic cases using the host
+override-table writer. Cases include an omitted or duplicate override,
+a contradictory chain, reversed load order, stale sessions, missing or
+partial heartbeats, wrong slots and nonadvancing ticks. No private trial
+was read for this check.
