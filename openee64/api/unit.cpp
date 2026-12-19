@@ -471,6 +471,73 @@ extern "C" int ai_state_ask(ee_ai_state *ai_state, ee_unit *u, int *out)
     return layer::as<int>(theResult);
 }
 
+// over: EEComplexUnit::FleeAfterCalamity
+// Both ActionChanged implementations call this with 0 after casting. Preserve
+// other long arguments verbatim, including any future expansion-specific flags.
+extern "C" { typedef void (*cast_done_hook)(ee_unit*, char); }
+static cast_done_hook sCastDone;
+extern "C" int patch_cast_done(cast_done_hook hook)
+{
+    if (!hook || (sCastDone && sCastDone != hook))
+        return 0;
+    sCastDone = hook;
+    return 1;
+}
+
+extern "C" void (*sNext_cast_done)(EEComplexUnit*, long)
+    __asm__(EE_MOD_DECORATED("?FleeAfterCalamity@EEComplexUnit@@QEAAXJ@Z$next", AGE_NEXT_cast_done));
+
+extern "C" int unit_after_cast(const ee_unit *u)
+{
+    return u && layer::obj<EEComplexUnit>(u)->GetCommandType() == kActionPostCalamityFlee;
+}
+
+extern "C" void unit_rest(ee_unit *u)
+{
+    EEComplexUnit* unit = layer::obj<EEComplexUnit>(u);
+    unit->StartAction(kActionIdle);
+    if (EEUnitClass* type = unit->GetUnitClass())
+        type->ActionChanged(unit);
+}
+
+extern "C" void unit_cast_done(ee_unit *unit, char p)
+{
+    sNext_cast_done(layer::obj<EEComplexUnit>(unit), p);
+}
+
+void EEComplexUnit::FleeAfterCalamity(long inArg)
+{
+    if (!sCastDone || inArg != 0 || GetCommandType() != kActionPostCalamityFlee)
+        return sNext_cast_done(this, inArg);
+    sCastDone(layer::as<ee_unit*>(this), 0);
+}
+
+// over: EEUnitClass::ActionChanged
+// The retail thunk identifies the installer only. Both editions dereference
+// mGoalState before PathToGoal. Follow their exhausted-path branch on null.
+static void (*sMoveGoal)(void);
+extern "C" int patch_move_goal(void (*thunk)(void))
+{
+    if (!thunk || (sMoveGoal && sMoveGoal != thunk))
+        return 0;
+    sMoveGoal = thunk;
+    return 1;
+}
+
+extern "C" void (*sNext_move_goal)(EEUnitClass*, EEComplexUnit*)
+    __asm__(EE_MOD_DECORATED("?ActionChanged@EEUnitClass@@UEAAXPEAVEEComplexUnit@@@Z$next", AGE_NEXT_move_goal));
+
+void EEUnitClass::ActionChanged(EEComplexUnit* inUnit)
+{
+    if (!sMoveGoal || inUnit->GetCommandType() != kActionPrepareToMove || inUnit->mGoalState)
+        return sNext_move_goal(this, inUnit);
+    inUnit->ReleaseHealEffect();
+    inUnit->StartAction(kActionIdle);
+    inUnit->GetUnitClass()->ActionChanged(inUnit);
+    if (inUnit->mGoalState && !gWorldClearing)
+        inUnit->mGoalState->SetStartTime(gPhysics->mGameTime);
+}
+
 // over: EEComplexUnit::GetInverseMaxVelocity
 // EEComplexUnit::GetInverseMaxVelocity: his patch_ripple_speed (hook_ripple_speed; his one call site is its one caller, EEUnitClass::UpdateRipples)
 extern "C" { typedef float (*ripple_speed_hook)(ee_unit *); }

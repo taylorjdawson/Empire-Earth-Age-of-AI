@@ -2116,7 +2116,8 @@ __attribute__((naked, used)) void move_goal_thunk(void) {
 internal void attack_install(void) {
     BOOL cast_guard = patch_goal_fits(hook_goal_cast);
     if (g_log) fprintf(g_log, "# engine guard: goal 0xFBA without its object %s\n", cast_guard ? "ok" : "FAILED");
-    if (g_log) fprintf(g_log, "# engine guard: a moving unit without a goal %s\n", patch_move_goal(move_goal_thunk) ? "ok" : "FAILED");
+    BOOL move_guard = patch_move_goal(move_goal_thunk);
+    if (g_log) fprintf(g_log, "# engine guard: a moving unit without a goal %s\n", move_guard ? "ok" : "FAILED");
 #ifndef EE_MOD_NATIVE
     g_op_delete = game_op_delete();
 #endif

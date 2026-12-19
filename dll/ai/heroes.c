@@ -472,7 +472,7 @@ internal void heroes_tick(ee_player *pl, uint32_t now) {
         // cast and its state the flee after it): the game hands that flee to the game's own computer player's attack
         // group unit (spec unit.state_post_cast), which orders nothing when its 12 random places away all miss the
         // caster's region - the game's AI orders its units on later, this file never ordered over a cast. holy.c's
-        // AFTER A CAST, NOT THE GAME'S AI now ends the cast at rest instead; where that hook isn't (OpenEE64), a look
+        // AFTER A CAST, NOT THE GAME'S AI now ends the cast at rest instead; if the unit stays in that state, a look
         // HR_CAST_STUCK after it is found so, the order it would get now replaces the cast, wherever it stands
         int over = 0;
         if (g && goal_is_cast(g) && unit_after_cast(u)) {

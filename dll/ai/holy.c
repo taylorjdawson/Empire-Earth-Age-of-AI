@@ -115,8 +115,8 @@ internal void holy_new_game(void) { memset(g_hl, 0, sizeof g_hl); memset(g_hl_ca
 // cast then stays its goal, the unit in its state after the cast). For the players this file and heroes.c play (the
 // game's computer player off) the game's other way instead: the unit at rest and its next behaviour - a prophet's
 // walk away is AWAY AT ONCE's, a strategist's next place heroes.c's. Humans and the game's own AI as before. Measured on
-// his save (134-164 min, 3 games each): 50 battle cries against 29 without it, none stuck. On OpenEE64 there is no
-// hook (its patch a stub): heroes.c's NO WALK AFTER THE CRY catches a strategist left so there.
+// his save (134-164 min, 3 games each): 50 battle cries against 29 without it, none stuck. On OpenEE64 the hook runs
+// at FleeAfterCalamity for the post-cast action, passing other calls to the next layer.
 internal void __thiscall hook_cast_done(ee_unit *u, char p) {
     ee_player *o = u ? unit_get_owner(u) : NULL;
     int idx = o ? player_get_index(o) : -1;
