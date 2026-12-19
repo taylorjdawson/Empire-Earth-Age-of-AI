@@ -533,6 +533,34 @@ extern "C" void ee_complex_unit_release(ee_unit *o)
     sNext_unit_release(layer::obj<EEComplexUnit>(o));
 }
 
+// over: EECPPersonnel::UnloadTransport
+// Retail declines the continent lookup inside this method. Leave the host's air, sea and space
+// destination searches and random draws together, and skip all of them for a reserved ship.
+extern "C" { typedef int (*idle_unload_filter)(ee_unit *); }
+static idle_unload_filter sBlockIdleUnload;
+extern "C" int patch_idle_unload(idle_unload_filter block) { sBlockIdleUnload = block; return block != NULL; }
+extern "C" void (*sNext_idle_unload)(EECPPersonnel*, EEComplexUnit*) __asm__(EE_MOD_DECORATED("?UnloadTransport@EECPPersonnel@@QEAAXPEAVEEComplexUnit@@@Z$next", AGE_NEXT_idle_unload));
+void EECPPersonnel::UnloadTransport(EEComplexUnit* inUnit)
+{
+    if (sBlockIdleUnload && sBlockIdleUnload(layer::as<ee_unit *>(inUnit)))
+        return;
+    sNext_idle_unload(this, inUnit);
+}
+
+// over: EECPResourceManager::FerryGatherers
+// Only this caller of the unload constructor can be refused there. RequestFerry has already
+// detached the ship. A refused allocation still returns true and advances the expansion timer.
+extern "C" { typedef int (*ferry_gatherers_filter)(ee_unit *, int, int); }
+static ferry_gatherers_filter sBlockFerry;
+extern "C" int patch_ferry_gatherers(ferry_gatherers_filter block) { sBlockFerry = block; return block != NULL; }
+extern "C" bool (*sNext_ferry_gatherers)(EECPResourceManager*, std::vector<EEComplexUnit*>&, EEComplexUnit*, EEUnit*) __asm__(EE_MOD_DECORATED("?FerryGatherers@EECPResourceManager@@QEAA_NAEAV?$vector@PEAVEEComplexUnit@@V?$allocator@PEAVEEComplexUnit@@@std@@@std@@PEAVEEComplexUnit@@PEAVEEUnit@@@Z$next", AGE_NEXT_ferry_gatherers));
+bool EECPResourceManager::FerryGatherers(std::vector<EEComplexUnit*>& inUnits, EEComplexUnit* inTransport, EEUnit* inResource)
+{
+    if (sBlockFerry && sBlockFerry(layer::as<ee_unit *>(inTransport), layer::as<int>(inResource->GetTileX()), layer::as<int>(inResource->GetTileY())))
+        return true;
+    return sNext_ferry_gatherers(this, inUnits, inTransport, inResource);
+}
+
 // over: EECPResourceManager::TransportIdle
 // EECPResourceManager::TransportIdle: his patch_unload_retry_give (his one call site of the unit's give_goal is this
 // function's queueing of the repeated unload)

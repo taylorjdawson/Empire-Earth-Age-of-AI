@@ -1,6 +1,6 @@
 # installer	OpenEE64's function opened for override	its definition's first line	its unit (gen_openee64.py overrides)
 patch_route_cost	EEAIGPGModifierLandAttackSubGroupRoutePlanner::GetCost	long EEAIGPGModifierLandAttackSubGroupRoutePlanner::GetCost(EEAIAStarGraphNode* inFrom, EEAIPathSubSector* inTo)	src/Empire Earth/AI Thread/EEAIAStarBoundedPathGoalModifiers.cpp
-patch_shore_to_unload	EECPPersonnel::UnloadTransport	void EECPPersonnel::UnloadTransport(EEComplexUnit* inUnit)	src/Empire Earth/AI Thread/EECPPersonnel.cpp
+patch_idle_unload	EECPPersonnel::UnloadTransport	void EECPPersonnel::UnloadTransport(EEComplexUnit* inUnit)	src/Empire Earth/AI Thread/EECPPersonnel.cpp
 patch_asg_air_update	EECPASGAir::Update	void EECPASGAir::Update(long inTime)	src/Empire Earth/AI Thread/EECPASGAir.cpp
 patch_asg_give_goal	EECPASGAir::GiveGoal	bool EECPASGAir::GiveGoal(EEComplexUnit* inUnit, EEUnitGoal* inGoal, bool inKeepCurrent, long inAction)	src/Empire Earth/AI Thread/EECPASGAir.cpp
 patch_asg_route	EECPASGLand::RequestPath	void EECPASGLand::RequestPath(void* inFrom, void* inTo)	src/Empire Earth/AI Thread/EECPASGLand.cpp
@@ -75,7 +75,7 @@ patch_group_sector_route	EEGroup::RequestPath	void EEGroup::RequestPath(const EE
 patch_citizen_next_resource	EEUCBasicCitizen::FindNextResource	EEUnit* EEUCBasicCitizen::FindNextResource(EEComplexUnit* inUnit, EEUnit* inResource, unsigned long inKind,	src/Empire Earth/Units/EEUCBasicCitizen.cpp
 patch_build_replaced	EEUGBuildRepair::ReplaceUnit	void EEUGBuildRepair::ReplaceUnit(EEComplexUnit* inOld, EEComplexUnit* inNew, EEComplexUnit*)	src/Empire Earth/Units/EEUGBuildRepair.cpp
 patch_goal_fits	EEComplexUnit::StepAside	bool EEComplexUnit::StepAside(EEPlayer* inPlayer, EEUnitClass* inClass, long inX, long inY, bool inForce)	src/Empire Earth/Units/EEComplexUnit.cpp
-patch_unload_ctor	EECPResourceManager::FerryGatherers	bool EECPResourceManager::FerryGatherers(std::vector<EEComplexUnit*>& inUnits, EEComplexUnit* inTransport, EEUnit* inResource)	src/Empire Earth/AI Thread/EECPResourceManager.cpp
+patch_ferry_gatherers	EECPResourceManager::FerryGatherers	bool EECPResourceManager::FerryGatherers(std::vector<EEComplexUnit*>& inUnits, EEComplexUnit* inTransport, EEUnit* inResource)	src/Empire Earth/AI Thread/EECPResourceManager.cpp
 patch_set_tile	EEUnit::MoveTo	void EEUnit::MoveTo(long inX, long inY, bool inUpdateTiles)	src/Empire Earth/Units/EEUnit.cpp
 patch_goalset_ask	EEUnitAction::Evaluate	long EEUnitAction::Evaluate(EEComplexUnit* inUnit, EEUnitAction*& outAction)	src/Empire Earth/Units/EEUnitAction.cpp
 patch_ripple_speed	EEComplexUnit::GetInverseMaxVelocity	float EEComplexUnit::GetInverseMaxVelocity()	src/Empire Earth/Units/EEUnitClass.cpp
