@@ -201,6 +201,19 @@ internal void tf_list(float left, float top, ee_ui_form *form, int *index, void 
     combo_box_style(box);
     editor_terrain_add_control(form, g_tf_combo);
 }
+#ifdef EE_MOD_NATIVE
+internal ee_ui_control *g_tf_rgb, *g_tf_rgb_label;
+internal void tf_rgb(float left, float top, ee_ui_form *form, int *index, void *font) {
+    unsigned id = TF_ID + 2 * (TF_FIELDS + 1);
+    float rect[4] = { top + TF_HEIGHT, left + TF_LABEL, left + TF_LABEL + 64.0f, top };
+    g_tf_rgb = native_editor_rgb(id + 1, rect, form, index, td_add_rgb);
+    if (!g_tf_rgb) return;
+    ui_control_set_bg_opacity(g_tf_rgb, 0.4f);
+    editor_terrain_add_control(form, g_tf_rgb);
+    g_tf_rgb_label = tf_label(id, "+ RGB", left, top, form, index, font);
+}
+#endif
+
 internal void tf_panel_init(ee_se_terrain *p, ee_ui_form *form, int *index, void *font) {
     const ee_ui_control *title = se_terrain_get_color_label(p), *picture = se_terrain_get_preview(p);
     if (!title || !picture) return;
@@ -212,6 +225,9 @@ internal void tf_panel_init(ee_se_terrain *p, ee_ui_form *form, int *index, void
     tf_field(TF_SLOPE_MIN, right, top, form, index, font);
     tf_field(TF_SLOPE_MAX, right, top + TF_LINE, form, index, font);
     tf_list(right, top + 2 * TF_LINE, form, index, font);
+#ifdef EE_MOD_NATIVE
+    if (p == g_tp_panel) tf_rgb(left, top + 3 * TF_LINE, form, index, font);
+#endif
     g_tf_panel = p;
     if (g_log) log_locked("# editor: terrain panel's limits at %.0f,%.0f\n", left, top);
 }
@@ -236,6 +252,11 @@ internal void tf_panel_delete(ee_se_terrain *p) {
 #endif
         g_tf_box[i] = NULL;
     }
+#ifdef EE_MOD_NATIVE
+    native_editor_delete(g_tf_rgb);
+    native_editor_delete(g_tf_rgb_label);
+    g_tf_rgb = g_tf_rgb_label = NULL;
+#endif
     g_tf_panel = NULL;
 }
 

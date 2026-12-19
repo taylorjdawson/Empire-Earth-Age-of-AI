@@ -41,8 +41,10 @@ assert 'terrain_cliffs_install' in calls['terrain_palette_install']
 assert {'native_editor_shift', 'native_editor_control', 'eo_order'} <= calls['hook_eo_up']
 assert {'native_editor_order', 'msg_as_select', 'msg_as_begin', 'msg_as_end'} <= calls['eo_send']
 assert 'native_editor_brush' in calls['hook_eu_se_paint_terrain'] & calls['hook_eu_se_paint_elevation']
+assert {'native_editor_rgb', 'editor_terrain_add_control'} <= calls['tf_rgb']
+assert {'tp_type_put', 'se_color_list_select'} <= calls['td_add_rgb']
 pending = [f for f in calls if f.startswith(('hook_ec_', 'ec_', 'hook_eo_', 'eo_', 'hook_ef_', 'ef_',
-                                            'hook_tc_', 'tc_', 'cards_'))]
+                                            'hook_tc_', 'tc_', 'cards_', 'td_add_rgb', 'tf_rgb'))]
 seen = set()
 while pending:
     name = pending.pop()
@@ -88,6 +90,9 @@ bodies.extend(body(messages, fn) for fn in ['extern "C" void native_editor_order
 bodies += [mesh[mesh.index('using EditorPass ='):mesh.index('extern "C" int patch_map_set_texture_load(')],
            body(mesh, 'void EEMap::UpdateCliffs('), body(mesh, 'extern "C" void map_cliff_pass('),
            body(mesh, 'void EERemoveCliffTile('), body(mesh, 'void RTSMap::Raise(')]
+dialog = (root / 'dll/engine/terrain_dialog.c').read_text(encoding='latin1')
+bodies += [body(dialog, 'internal int td_add_rgb('),
+           'namespace {\n' + ui[ui.index('class RGBEnter final'):ui.index('extern "C" ee_ui_control *native_editor_rgb(')]]
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
     (folder / 'controls.inc').write_text('\n'.join(bodies))
@@ -95,4 +100,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['clang++', '-std=c++20', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                     '-I', folder, Path(__file__).with_suffix('.cpp'), '-o', exe], check=True)
     subprocess.run([exe], check=True)
-print(f'PASS {len(tags)} editor and card entries, direct callers, brush nesting, turn rollback, orders and clipping')
+print(f'PASS {len(tags)} editor and card entries, direct callers, brush nesting, turn rollback, orders, RGB lifetime and clipping')

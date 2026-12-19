@@ -6,7 +6,7 @@
 // nearer the click, the slots between follow) -, the slots free for it. The picker (ui/color_picker.c) is part of the dialog, not a
 // window of its own (the theme has one background at a time), and the strip follows it as the mouse moves; OK makes the type (terrain_palette.c
 // tp_type_put), Delete takes it out. A modal dialog over the game's window in the game's look (game_dialog.c).
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(EE_MOD_NATIVE)
 #define TD_FLAT 101
 #define TD_RAMP 102
 #define TD_EACH 103
@@ -333,7 +333,27 @@ internal int terrain_dialog_install(void) {
     return patch_terrain_color_change(hook_td_change) + patch_se_color_list_double_click(hook_td_double);
 }
 
-#else   // Linux, macOS: no Win32 dialog over the game's window - the colour list's own item opens nothing
+#elif defined(EE_MOD_NATIVE)
+// Add one flat color from the terrain tab. Never overwrite a selected map color or collapse its ramp.
+internal int td_add_rgb(const char *text) {
+    ee_se_color_list *list = g_tp_panel ? se_terrain_get_color_list(g_tp_panel) : NULL;
+    if (!list || !text) return 0;
+    if (*text == '#') text++;
+    if (strlen(text) != 6) return 0;
+    uint8_t rgb[1][3] = { { 0 } };
+    for (int i = 0; i < 6; i++) {
+        unsigned char c = (unsigned char)text[i];
+        int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 :
+                    c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (digit < 0) return 0;
+        rgb[0][i / 2] = (uint8_t)(rgb[0][i / 2] * 16 + digit);
+    }
+    unsigned i = g_tp_types;
+    if (!tp_type_put(i, TP_FLAT, TP_SRGB, 1, (const uint8_t (*)[3])rgb)) return 0;
+    se_color_list_select(list, g_tp_list_base + i, 1, 1);
+    return 1;
+}
+#else
 
 internal void td_open(int i, int sel) { (void)i; (void)sel; }
 internal int terrain_dialog_install(void) { return 0; }
