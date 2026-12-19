@@ -871,3 +871,36 @@ void EEAScroll::Virtual4()
         return sNext_edge_action(this);
     edgeMove(float(mElapsed) * 10.0f, edgeMask(*this));
 }
+
+// Wall geometry requires standard CPU vertices and triangle indices.
+// Validate the arrays and all material ranges before allocating replacements.
+extern "C" int native_wall_buffers(ee_model *model)
+{
+    auto *m = layer::obj<GEModel>(model);
+    if (!m || !m->mFrameCount || m->mFrameCount > 256 || !m->mLODCount || m->mLODCount > 16 ||
+        !m->mMaterialCount || m->mMaterialCount > 256 || !m->mVertexCount || m->mVertexCount > UINT32_MAX ||
+        !m->mVertexArrays || !m->mPolygonArrays || !m->mPolygonArrays[0] || !m->mMaterials)
+        return 0;
+    for (unsigned long i = 0; i < m->mFrameCount; ++i) {
+        auto *v = dynamic_cast<DX7StandardVertexArray*>(m->mVertexArrays[i]);
+        if (!v || !v->mVertices || v->GetType() != 0 || v->GetSize() < m->mVertexCount)
+            return 0;
+    }
+    for (unsigned long i = 0; i < m->mLODCount; ++i) {
+        auto *p = dynamic_cast<DX7PolygonArray*>(m->mPolygonArrays[i]);
+        if (m->mPolygonArrays[i] && (!p || !p->mIndices || p->GetSize() > UINT32_MAX / 3 ||
+                                     p->mIndexCount / 3 < p->GetSize()))
+            return 0;
+        for (unsigned long k = 0; k < m->mMaterialCount; ++k) {
+            auto *mat = m->mMaterials[k];
+            if (!mat || i >= mat->mLODCount || !mat->mPolygonStartingIndices || !mat->mPolygonRangeLengths ||
+                mat->mVertexStartingIndex > m->mVertexCount ||
+                mat->mVertexRangeLength > m->mVertexCount - mat->mVertexStartingIndex)
+                return 0;
+            auto first = mat->mPolygonStartingIndices[i], count = mat->mPolygonRangeLengths[i];
+            if (p ? first > p->GetSize() || count > p->GetSize() - first : count != 0)
+                return 0;
+        }
+    }
+    return 1;
+}

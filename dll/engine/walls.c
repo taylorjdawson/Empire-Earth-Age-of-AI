@@ -213,6 +213,9 @@ internal int ws_cmp_first(const void *a, const void *b) {
 
 // a model's arrays as the skirt reads them: standard vertices in every frame, a triangle array for lod 0
 internal int ws_model_ok(ee_model *m) {
+#ifdef EE_MOD_NATIVE
+    return native_wall_buffers(m);
+#else
     uint32_t nf = model_get_frames(m), nl = model_get_lods(m), nm = model_get_material_count(m), nv = model_get_vertex_count(m);
     ee_vertices **va = model_get_vertices(m);
     ee_polygons **pa = model_get_polygons(m);
@@ -220,6 +223,7 @@ internal int ws_model_ok(ee_model *m) {
     for (uint32_t f = 0; f < nf; f++)
         if (!va[f] || vertices_get_type(va[f]) != 0 || vertices_get_count(va[f]) < nv) return 0;
     return 1;
+#endif
 }
 internal float ws_lowest(ee_model *m) {
     ee_vertex *v0 = vertices_get_data(model_get_vertices(m)[0]);
@@ -258,6 +262,7 @@ internal int ws_found_of(ee_model *t, struct ws_found *f) {
     ee_vertex *v0 = vertices_get_data(model_get_vertices(t)[0]);
     ee_material **mat = model_get_materials(t);
     const uint16_t *ix = polygons_get_indices(model_get_polygons(t)[0]);
+    if (!ix) return 0;
     float zmin = ws_lowest(t), best = 0;
     for (uint32_t k = 0; k < model_get_material_count(t); k++) {
         if (!mat[k]) continue;
@@ -481,6 +486,7 @@ internal int ws_skirt_make(ee_rasterizer *ras, ee_model *m, ee_model *tower, uns
             if (!(npa[l] = rasterizer_create_polygon_array(ras, n2))) { r = -1; break; }
             const uint16_t *src = polygons_get_indices(pa[l]);
             uint16_t *dst = polygons_get_indices(npa[l]);
+            if (!src || !dst) { r = -1; break; }
             uint32_t to = 0, own = 0;
             for (uint32_t k = 0; k < nm; k++) {
                 uint32_t pf = material_lod_first(ord[k], l), pc = material_lod_count(ord[k], l);
@@ -941,6 +947,7 @@ internal int wx_make(ee_rasterizer *ras, ee_model *m, uint32_t *made) {
         if (!(npa[l] = rasterizer_create_polygon_array(ras, polygons_get_count(pa[l]) + add))) { r = -1; break; }
         const uint16_t *src = polygons_get_indices(pa[l]);
         uint16_t *dst = polygons_get_indices(npa[l]);
+        if (!src || !dst) { r = -1; break; }
         uint32_t to = 0, own = 0;
         for (uint32_t k = 0; k < nm; k++) {
             uint32_t pf = material_lod_first(ord[k], l), pc = material_lod_count(ord[k], l);

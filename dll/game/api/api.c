@@ -131,6 +131,7 @@ ee_ui_control *native_diplomacy_edit(unsigned id, unsigned long chars, const flo
 ee_town *native_training_town(void);
 int native_economy_aoc(void);
 void native_summary_install(void);
+int native_wall_buffers(ee_model *model);
 #if defined(__APPLE__)
 void native_startup_install(void (*observe)(int loading, int finished, long result));
 void native_player_leaving(void (*forget)(ee_player *));
