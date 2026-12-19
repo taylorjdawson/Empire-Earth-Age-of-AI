@@ -1761,6 +1761,7 @@ function	RTSMouse.update	RTSMouse::Update	src/RTS Engine/Graphics/RTSMouse.cpp
 function	UIBMap.button_up	UIBMap::ButtonUp	src/Empire Earth/Scenario Editor/EEUIFSEMap.cpp
 function	ai_managers_functions.build_gate	EEBuildGate	src/Empire Earth/Units/EEUCGate.cpp
 function	attack_functions.group_stat	EECPASGStats::Add	src/Empire Earth/AI Thread/EECPASGSpaceTransport.cpp
+function	attack_functions.range_sort	EESortEscapeAttackers	src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp
 function	editor_functions.ambient_can_place	EECanPlaceOnTile	src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp
 function	editor_functions.ground_changed	EEEffectManager::ElevationChanged	src/Empire Earth/Graphics Thread/EEEffectManager.cpp
 function	editor_functions.scenario_read	LoadSavedGameFile	src/Empire Earth/Persistent/EESaveLoad.cpp
@@ -2381,7 +2382,6 @@ unmapped:fn-unnamed	EEUnit.count_inside src/Empire Earth/AI Thread/EECPASGUSpace
 unmapped:fn-unnamed	EEWorldTable.value src/Empire Earth/Communications/EEServer.cpp		
 unmapped:fn-unnamed	ai_managers_functions.bq_add src/Empire Earth/AI Thread/EECPBuildManager.cpp		
 unmapped:fn-unnamed	attack_functions.point_set src/Empire Earth/AI Thread/EECPASGLand.cpp		
-unmapped:fn-unnamed	attack_functions.range_sort src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp		
 unmapped:fn-unnamed	editor_functions.ptr_vector_push src/Empire Earth/Scenario Editor/EEUIFSETerrain.cpp		
 unmapped:fn-unnamed	ee_draw_record.destroy src/Empire Earth/Graphics Thread/EERenderObject.cpp		
 unmapped:fn-unnamed	ee_draw_record.init src/Empire Earth/Graphics Thread/EERenderObject.cpp		

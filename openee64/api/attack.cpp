@@ -136,7 +136,6 @@
 #include "ee/EEModManager.h"
 #include "ee/EEModOverride.h"
 #include <iterator>
-#include "lle/USort.h"
 #include "ee/EEUnitUtilities.h"
 #include <set>
 #include "ee/EEAIChokePoint.h"
@@ -570,19 +569,44 @@ bool EECPAttackCommander::TakeUnit(EEComplexUnit* inUnit)
 // the original his hook calls
 extern "C" char attack_cmd_unit_to_group(ee_attack_cmd *o, ee_unit *u) { return sNext_unit_to_group(layer::obj<EECPAttackCommander>(o), layer::as<EEComplexUnit*>(u)) ? 1 : 0; }
 
-struct LayerAngleLess {
-    EEUnit* mUnit;
-    bool operator()(EEUnit* inFirst, EEUnit* inSecond) const
-    {
-        // as EEUUAngleLess: the first angle rounded to a float, the second not
-        return (float)EEGetUnitAngle(this->mUnit, inFirst) < EEGetUnitAngle(this->mUnit, inSecond);
+// over: EESortEscapeAttackers
+// The hook sorts a C array of pointers. Give it actual void* elements, without aliasing
+// the host's vector storage or exposing its iterators across the C boundary.
+extern "C" { typedef void (*range_sort_hook)(void **, void **, ee_unit *); }
+static range_sort_hook sHook_range_sort;
+extern "C" int patch_range_sort(range_sort_hook hook)
+{
+    sHook_range_sort = hook;
+    return hook != NULL;
+}
+extern "C" void (*sNext_range_sort)(EEComplexUnit*, std::vector<EEUnit*>&) __asm__(EE_MOD_DECORATED("?EESortEscapeAttackers@@YAXPEAVEEComplexUnit@@AEAV?$vector@PEAVEEUnit@@V?$allocator@PEAVEEUnit@@@std@@@std@@@Z$next", AGE_NEXT_range_sort));
+void EESortEscapeAttackers(EEComplexUnit* inUnit, std::vector<EEUnit*>& ioAttackers)
+{
+    if (!sHook_range_sort) {
+        sNext_range_sort(inUnit, ioAttackers);
+        return;
     }
-};
+    if (ioAttackers.size() < 2)
+        return;
+    std::vector<void*> theOrder(ioAttackers.begin(), ioAttackers.end());
+    sHook_range_sort(theOrder.data(), theOrder.data() + theOrder.size(), layer::as<ee_unit*>(static_cast<EEUnit*>(inUnit)));
+    for (size_t i = 0; i < theOrder.size(); ++i)
+        ioAttackers[i] = static_cast<EEUnit*>(theOrder[i]);
+}
 
+// Beyond the C hook's fixed scratch space, keep its stable order and one float
+// heading per unit. Going back through the original mixed-precision predicate
+// could make even the pivot compare less than itself.
 extern "C" void range_sort(void **b, void **e, ee_unit *unit)
 {
-    LayerAngleLess theLess = { layer::as<EEUnit*>(unit) };
-    USort(reinterpret_cast<EEUnit**>(b), reinterpret_cast<EEUnit**>(e), theLess);
+    struct Entry { float angle; void* attacker; };
+    std::vector<Entry> entries;
+    entries.reserve(e - b);
+    for (void** p = b; p != e; ++p)
+        entries.push_back({static_cast<float>(EEGetUnitAngle(layer::obj<EEUnit>(unit), static_cast<EEUnit*>(*p))), *p});
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.angle < b.angle; });
+    for (const Entry& entry : entries)
+        *b++ = entry.attacker;
 }
 
 extern "C" void strategy_set_unknown_3c(ee_strategy *s, int v)
