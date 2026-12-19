@@ -630,9 +630,74 @@ extern "C" void ui_control_set_display_mode(ee_ui_control *ui_control, uint32_t 
     layer::obj<UIControl>(ui_control)->SetDisplayMode(static_cast<unsigned long>(mode));
 }
 
+// The C callers pass four floats in bottom, left, right, top order. Build
+// the native rectangle by value instead of treating the array as a C++ object.
+static GERectangle controlRectangle(const float rect[4])
+{
+    return GERectangle(rect[1], rect[3], rect[2], rect[0]);
+}
+
 extern "C" void ui_control_set_rectangle(ee_ui_control *ui_control, void *rect)
 {
-    layer::obj<UIControl>(ui_control)->SetRectangle(*static_cast<const GERectangle*>(rect));
+    layer::obj<UIControl>(ui_control)->SetRectangle(controlRectangle(static_cast<const float*>(rect)));
+}
+
+// UI database row numbers from spec/game/ui.cs. The engine owns the shared fonts.
+extern "C" ee_font *ui_font_numbers(unsigned long height)
+{
+    return layer::as<ee_font *>(UIFontTable::CreateClosestFont(28, height));
+}
+
+extern "C" ee_font *ui_font_title(unsigned long height)
+{
+    return layer::as<ee_font *>(UIFontTable::CreateClosestFont(18, height));
+}
+
+extern "C" void ui_control_change_font(ee_ui_control *ui_control, void *font)
+{
+    // A missing font table entry cannot be passed to GEText::SetFont.
+    if (font)
+        layer::obj<UIControl>(ui_control)->ChangeFont(static_cast<GEFont*>(font));
+}
+
+static UIEditBox* editBox(void* box)
+{
+    return static_cast<UIEditBox*>(layer::obj<UIControl>(box));
+}
+
+extern "C" void edit_box_set_rectangle(ee_ui_control *box, const float rect[4])
+{
+    UIEditBox* theBox = editBox(box);
+    const GERectangle theRect = controlRectangle(rect);
+    theBox->SetRectangle(theRect);
+    // ChangeWidth refreshes the inner text area. Pixel endpoints are inclusive.
+    const float theWidth = theRect.GetWidth() + 1.0f;
+    theBox->ChangeWidth(theWidth > 0 ? static_cast<unsigned long>(theWidth) : 0);
+}
+
+extern "C" void edit_box_set_text(ee_ui_control *box, const void *wstr)
+{
+    editBox(box)->SetText(*static_cast<const UWideString*>(wstr));
+}
+
+extern "C" const char *edit_text(void *edit)
+{
+    return editBox(edit)->GetText(0);
+}
+
+extern "C" void edit_box_set_caret(ee_ui_control *box, unsigned long col)
+{
+    editBox(box)->SetCaretLocation(col, 0);
+}
+
+extern "C" void edit_box_tabbed_to(ee_ui_control *box)
+{
+    editBox(box)->TabbedTo();
+}
+
+extern "C" void edit_box_select_text(ee_ui_control *box)
+{
+    editBox(box)->SelectText();
 }
 
 extern "C" ee_ui_form *ui_current_form(void *uim)
@@ -772,7 +837,7 @@ extern "C" void edit_box_center_text(ee_ui_control *box)
 {
     // ds_put_edit has already set the rectangle and font. Adjust only the
     // first line's origin, keeping the right and bottom clipping edges.
-    UIEditBox* theBox = static_cast<UIEditBox*>(layer::obj<UIControl>(box));
+    UIEditBox* theBox = editBox(box);
     GEText* theText = theBox->GetGEText();
     GEFont* theFont = theText ? theText->GetFont() : nullptr;
     if (!theFont || theFont->GetHeight() <= 0)

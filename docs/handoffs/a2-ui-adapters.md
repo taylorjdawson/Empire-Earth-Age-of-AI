@@ -14,7 +14,7 @@ done
 python -IB scripts/build/openee64_posix.py "$OPENEE64" "$OPENEE64_TARGET" 2 --check
 ```
 
-The five operations serve `dll/screens/diplomacy.c`. The form stores proportional
+The first five operations serve `dll/screens/diplomacy.c`. The form stores proportional
 edges in `ds_make` and receives new design dimensions on window changes in
 `ds_place`. Both `ds_open` and the stock form comparison need the UI thread's
 push operation. `EEUserInterface::SwitchToForm` queues that push. The similarly
@@ -29,6 +29,21 @@ conflicts, six missing targets, one unbound adapter, 578 called zero bodies,
 186 called failed installers and two manual fallbacks. No link or live UI
 test was attempted.
 
+## Font and edit controls
+
+With the same engine and commands, the follow-up to AI `0cb668a3` removed
+nine called zero bodies. These were `ui_font_numbers`, `ui_font_title`,
+`ui_control_change_font`, `edit_box_set_rectangle`, `edit_box_set_text`,
+`edit_text`, `edit_box_set_caret`, `edit_box_tabbed_to` and `edit_box_select_text`.
+The existing control rectangle setter now converts the four C coordinates
+by value. The real `ds_put_edit` path exercises placement, inclusive width,
+virtual font change and centering in the fixture. The font table, controls
+and input state are synthetic. Live font selection, keyboard capture and
+editor callbacks are unverified.
+
+ASan/UBSan and all four repository checks passed. The strict audit exited
+1 with 569 called zero bodies, down from 578. All other counts above held.
+
 ## Blocking work
 
 Keep `ui_control_vtable_copy` unbound. Its only caller, `ds_cut_in`, copies a
@@ -41,7 +56,8 @@ typed drawing path that clips polygons and text per pane, suppresses content
 under the amount editor and restores the previous clip after drawing.
 Test it with scrolled rows, chat and items before removing the gate.
 
-The custom screen also needs real construction and update paths, including
-`ui_form_new`, `text_label_new`, `edit_box_set_rectangle` and
-`ui_control_change_font`. These still have generated missing bodies.
-An offline adapter pass cannot establish that the screen opens or renders.
+The custom screen still needs native construction for `ui_form_new`,
+`text_label_new` and `edit_box_line_new`. Editor mouse handling also
+uses `edit_box_vtable_copy` and `edit_box_vtable_mouse_up`, which remain
+missing. An offline adapter pass cannot establish that a screen opens
+or renders.
