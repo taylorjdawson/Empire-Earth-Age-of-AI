@@ -2117,7 +2117,9 @@ internal void attack_install(void) {
     BOOL cast_guard = patch_goal_fits(hook_goal_cast);
     if (g_log) fprintf(g_log, "# engine guard: goal 0xFBA without its object %s\n", cast_guard ? "ok" : "FAILED");
     if (g_log) fprintf(g_log, "# engine guard: a moving unit without a goal %s\n", patch_move_goal(move_goal_thunk) ? "ok" : "FAILED");
+#ifndef EE_MOD_NATIVE
     g_op_delete = game_op_delete();
+#endif
     BOOL sort_guard = patch_range_sort(hook_range_sort);
     if (g_log) fprintf(g_log, "# engine guard: the range sort %s\n", sort_guard ? "ok" : "FAILED");
     int list_guard = patch_unit_node_free(unit_node_free_thunk, NULL) + patch_unit_release(hook_unit_release);

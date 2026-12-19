@@ -738,3 +738,42 @@ extern "C" void build_gate(int *tile, int pi, int tech, int dir)
     EEBuildGate(theTile, pi, tech, dir);
     tile[0] = static_cast<int>(theTile.mX), tile[1] = static_cast<int>(theTile.mY);
 }
+
+// over: EECPUnitManager::Update
+// over: EECPUnitManager::GetWantedCitizens
+// cz_install replaces only the request in the unit manager's update. The civilization
+// manager's opening AddCosts asks the same question before that update starts.
+extern "C" { typedef int (*citizens_wanted_hook)(ee_unit_mgr *); }
+static citizens_wanted_hook sHook_citizens_wanted;
+static thread_local EECPUnitManager* tCitizenRequest;
+extern "C" int patch_citizens_wanted(citizens_wanted_hook h)
+{
+    if (!h || (sHook_citizens_wanted && sHook_citizens_wanted != h))
+        return 0;
+    sHook_citizens_wanted = h;
+    return 1;
+}
+
+extern "C" void (*sNext_citizen_update)(EECPUnitManager*, unsigned long) __asm__(EE_MOD_DECORATED("?Update@EECPUnitManager@@QEAAXK@Z$next", AGE_NEXT_citizen_update));
+extern "C" long (*sNext_citizens_wanted)(EECPUnitManager*) __asm__(EE_MOD_DECORATED("?GetWantedCitizens@EECPUnitManager@@QEAAJXZ$next", AGE_NEXT_citizens_wanted));
+void EECPUnitManager::Update(unsigned long inTime)
+{
+    struct Restore {
+        EECPUnitManager* previous;
+        ~Restore() { tCitizenRequest = previous; }
+    } scope{tCitizenRequest};
+    tCitizenRequest = this;
+    sNext_citizen_update(this, inTime);
+}
+
+long EECPUnitManager::GetWantedCitizens()
+{
+    if (!sHook_citizens_wanted || tCitizenRequest != this)
+        return sNext_citizens_wanted(this);
+    return sHook_citizens_wanted(layer::as<ee_unit_mgr *>(this));
+}
+
+extern "C" int unit_mgr_citizens_wanted(ee_unit_mgr *o)
+{
+    return layer::as<int>(sNext_citizens_wanted(layer::obj<EECPUnitManager>(o)));
+}

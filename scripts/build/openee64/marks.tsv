@@ -84,6 +84,7 @@ patch_wall_piece	EEShapeWall	void EEShapeWall(EEComplexUnit* inUnit, long inCorn
 patch_wall_joints	EEMakeWallJunctions	void EEMakeWallJunctions(std::vector<EEComplexUnit*>& inUnits, std::vector<EETileCoordinate>& inTiles, EEPlayer* inPlayer,	src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp
 patch_place_building	EEMakeBuilding	EEUnit* EEMakeBuilding(EEPlayer* inPlayer, long inUnitType, long inX, long inY)	src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp
 patch_cp_explore_all	RTSMap::ExploreUnseen	void RTSMap::ExploreUnseen(EEPlayer* inPlayer)	src/RTS Engine/Map/RTSMap.cpp
+patch_attack_alert	EEUnit::TakeHit	void EEUnit::TakeHit(EEUnit* inAttacker, long inDamage, unsigned long inPlayerNumber, long inMode)	src/Empire Earth/Units/EEUnit.cpp
 patch_attack_alert	RTSMiniMap::Ping	void RTSMiniMap::Ping(const GE2DPoint& inPoint)	src/RTS Engine/Map/RTSMiniMap.cpp
 patch_tile_sight	RTSTile::AddSight	void RTSTile::AddSight(EEPlayer* inPlayer)	src/RTS Engine/Map/RTSTile.cpp
 patch_tile_sight	RTSTile::RemoveSight	void RTSTile::RemoveSight(EEPlayer* inPlayer)	src/RTS Engine/Map/RTSTile.cpp
