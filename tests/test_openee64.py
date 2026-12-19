@@ -28,6 +28,36 @@ def table(symbols):
                              {s + suffix for s in symbols for suffix in ('', '$base')})
 
 
+def caller_groups(blockers):
+    """Count distinct bindings by direct C caller, preserving shared names in each area."""
+    groups = {}
+    for name, sites in blockers.items():
+        for site in sites:
+            source, _ = site.split(':', 1)
+            area = source.partition('/')[0]
+            groups.setdefault(area, {}).setdefault(name, set()).add(site)
+    return groups
+
+
+def report_callers(gaps):
+    for key in ('missing_calls', 'left_out_calls'):
+        groups = caller_groups(gaps[key])
+        print(key, 'by caller (overlap allowed)', {k: len(groups[k]) for k in sorted(groups)})
+        for name, sites in sorted(groups.get('ai', {}).items()):
+            print('  AI', name, '<-', ', '.join(sorted(sites)))
+
+
+class CallerReport(unittest.TestCase):
+    def test_shared_and_duplicate_calls(self):
+        blockers = {'a': ['ai/x.c:first', 'ai/x.c:first', 'ai/y.c:second', 'test/z.c:check'],
+                    'b': ['test/z.c:check'], 'c': ['eeaimod.c:install']}
+        groups = caller_groups(blockers)
+        self.assertEqual(groups['ai'], {'a': {'ai/x.c:first', 'ai/y.c:second'}})
+        self.assertEqual(set(groups['test']), {'a', 'b'})
+        self.assertEqual(groups['eeaimod.c'], {'c': {'eeaimod.c:install'}})
+        self.assertEqual(caller_groups({}), {})
+
+
 class NativePaths(unittest.TestCase):
     def test_missing_bridge_or_guard(self):
         targets = {'EEFormation::Arrange', 'EEActiveGroup::MakeSlotGoal'}
@@ -160,6 +190,7 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(len(texts), 55)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
+        report_callers(gaps)
         self.assertFalse(gaps['c_abi'] or gaps['missing_next'] or gaps['external_cpp'] or gaps['external_c'])
         self.assertFalse(gaps['bad_next'] or gaps['unmarked'] or gaps['ambiguous_marks'] or gaps['missing_exports'])
         gathered = result['targets']['EEPlayer::AddGatheredResource']
