@@ -64,6 +64,7 @@ patch_exit_confirm	EEExitAfterConfirmation	void EEExitAfterConfirmation()	src/Em
 patch_gathered_resource	EEPlayer::AddGatheredResource	void EEPlayer::AddGatheredResource(long inIndex, long inAmount)	src/Empire Earth/Player/EEPlayer.cpp
 patch_view_sight_copy	EEPlayer::RefreshTerrainVisibility	void EEPlayer::RefreshTerrainVisibility()	src/Empire Earth/Player/EEPlayer.cpp
 patch_random_map_create	EERandomMap::CreateRandomMap	long EERandomMap::CreateRandomMap(EEGameOptions* inOptions, std::vector<EEPlayer*>& inPlayers, unsigned long inPlayer,	src/Empire Earth/Random Map/EERandomMap.cpp
+patch_random_map_types_load	EERandomMap::Initialize	long EERandomMap::Initialize(const FSFileSpec& inDirectory)	src/Empire Earth/Random Map/EERandomMap.cpp
 patch_diplomacy_open	EEUIEDSOpen::ProcessEvent	long EEUIEDSOpen::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEDiplomacyEvents.cpp
 patch_lobby_check	LobbyCheckStart	bool LobbyCheckStart()	src/Empire Earth/UI Events/EEUIELobbyEvents.cpp
 patch_le_activate_host	EEUIELEActivateMultiPlayerServer::ProcessEvent	long EEUIELEActivateMultiPlayerServer::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIELobbyEvents.cpp

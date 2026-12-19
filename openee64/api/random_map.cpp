@@ -237,6 +237,33 @@ long EERandomMap::CreateRandomMap(EEGameOptions* inOptions, std::vector<EEPlayer
 }
 extern "C" int random_map_create(ee_setup *setup, void *players, int human, void *name, uint32_t seed, ee_map *map, float *start) { return static_cast<int>(sNext_random_map_create(layer::obj<EEGameOptions>(setup), *layer::obj<std::vector<EEPlayer*> >(players), static_cast<unsigned long>(human), *layer::obj<const UWideString>(name), static_cast<unsigned long>(seed), layer::obj<EEMap>(map), *layer::obj<GE3DPoint>(start))); }
 
+// over: EERandomMap::Initialize
+// The C hook loads through the next handler before appending to the sorted list.
+// The FSFileSpec stays borrowed and const across the round trip.
+extern "C" { typedef int (*random_map_types_load_hook)(void *); }
+static random_map_types_load_hook sHook_random_map_types_load;
+extern "C" int patch_random_map_types_load(random_map_types_load_hook hook)
+{
+    if (!hook || (sHook_random_map_types_load && sHook_random_map_types_load != hook))
+        return 0;
+    sHook_random_map_types_load = hook;
+    return 1;
+}
+
+extern "C" long (*sNext_random_map_types_load)(const FSFileSpec&) __asm__(EE_MOD_DECORATED("?Initialize@EERandomMap@@SAJAEBVFSFileSpec@@@Z$next", AGE_NEXT_random_map_types_load));
+
+long EERandomMap::Initialize(const FSFileSpec& inDirectory)
+{
+    if (!sHook_random_map_types_load)
+        return sNext_random_map_types_load(inDirectory);
+    return sHook_random_map_types_load(layer::give<void *>(inDirectory));
+}
+
+extern "C" int random_map_types_load(void *path)
+{
+    return static_cast<int>(sNext_random_map_types_load(*layer::obj<const FSFileSpec>(path)));
+}
+
 // over: EERandomMap::Generate
 // EERandomMap::Generate: his patch_random_map_generate
 extern "C" { typedef int (*random_map_generate_hook)(ee_random_map *); }
