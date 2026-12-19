@@ -535,11 +535,20 @@ internal void uc_corpses_walk(const uc_copy *c, uint8_t *recs, uint32_t *n, uint
 // the corpses go down by their floats
 internal int us_effects_on(void) { return g_uc_own && g_uc_fill == 2 && g_set.remains_sink && g_set.remains_physics; }
 // the crash steps' death effect and splash: let out while the wrecks are the mod's (it makes its own)
+// Native callbacks decide suppression only. Each site has its own next handler with a native long result.
 internal int __thiscall us_hook_crash_effect(ee_effect_mgr *m, ee_unit *unit, void *effect, int *handle, int keeps, int tag, int goal) {
+#ifdef EE_MOD_NATIVE
+    return us_effects_on();
+#else
     return us_effects_on() ? 0 : effect_mgr_add_on_unit(m, unit, effect, handle, keeps, tag, goal);
+#endif
 }
 internal int __thiscall us_hook_crash_splash(ee_effect_mgr *m, float *pos, void *effect, int *handle) {
+#ifdef EE_MOD_NATIVE
+    return us_effects_on();
+#else
     return us_effects_on() ? 0 : effect_mgr_add_at(m, pos, effect, handle);
+#endif
 }
 // the same death effect as the game takes a unit off the map (the player, the same day: "helicopters now have 2
 // explosions on impact, on where they landed, and one on the ground over hwere they originaly died"): a helicopter's
