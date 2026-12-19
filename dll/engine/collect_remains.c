@@ -346,7 +346,7 @@ internal int uc_corpse_on_map(const uc_corpse *k, const float *pose) {
            (double)pose[3], (double)pose[7], (double)pose[11]);
     return 0;
 }
-internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, uint8_t *maps, double d, int fogged) {
+internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, double d, int fogged) {
     __attribute__((aligned(8))) float pose[16];   // where it lies: its last pose, a ship's by its floats on
     memcpy(pose, k->t, sizeof pose);
     if (k->ship) us_run(k), us_pose(k, pose);
@@ -423,7 +423,7 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, uint8_t *maps, double d,
     draw_record_set_fraction(rec, fraction);
     draw_record_set_state(rec, 0);
     draw_record_set_anim(rec, anim);
-    transform_assign(rec, pose);
+    transform_assign(draw_record_transform_at(rec), pose);
     float *t = draw_record_transform_at(rec);
     if (map_tile_lit(map, (int)floorf(t[3]), (int)floorf(t[7])) && t[11] >= oc.zero) draw_record_set_ground_z(rec, 0.0f);
     else {
@@ -433,10 +433,10 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, uint8_t *maps, double d,
     }
     if (!k->ship) uc_sink_at(t, k->gfx, k->anim, k->frame, k->scale, d);
     void *pair[2] = { (void *)(uintptr_t)draw_anim_key(k->gfx, anim), rec };
-    uc_map_insert(maps + (op < 1.0f ? 0xC : 0), pair);
+    uc_map_insert(um_map(op < 1.0f ? 1 : 0), pair, 0);
     pair[0] = (void *)(uintptr_t)draw_shadow_key(k->gfx);
     pair[1] = rec;
-    uc_map_insert(engine_display_sort_maps_at() + 0x18, pair);
+    uc_map_insert(um_map(2), pair, 0);
     return 1;
 }
 // A WRECK OUT OF THE VIEW BY THE GAME'S COPY (the player, the same day: "the crashing planes sometime vanish, when zooming
@@ -459,7 +459,7 @@ internal int us_alive_known(void) { return g_us_alive_known && us_effects_on(); 
 // out of the player's sight; met again it is the game's again. A wreck the game still has that the walk didn't meet
 // (out of the view by the game's copy) is drawn the same way; the game's own corpses stay as they were.
 // The walk's end: those not met kept, those whose time is up let go, the kept ones drawn - a wreck's by its floats' middle
-internal void uc_corpses_walk(const uc_copy *c, uint8_t *recs, uint32_t *n, uint32_t room, uint8_t *maps, int free_cam) {
+internal void uc_corpses_walk(const uc_copy *c, uint8_t *recs, uint32_t *n, uint32_t room, int free_cam) {
     if (!g_kc_cs_ok || g_uc_now < 0.0) return;
     os_lock_enter(&g_kc_cs);
     double end = uc_end_ms();
@@ -480,7 +480,7 @@ internal void uc_corpses_walk(const uc_copy *c, uint8_t *recs, uint32_t *n, uint
                          at[1] = 0.25f * (k->sp[0][1] + k->sp[1][1] + k->sp[2][1] + k->sp[3][1]);
             int x = (int)floorf(at[0]) - c->x0, y = (int)floorf(at[1]) - c->y0;
             const uc_ctile *ct = x >= 0 && y >= 0 && x < c->w && y < c->h ? &c->tiles[y * c->w + x] : NULL;
-            if (ct && ct->t && (ct->explored || free_cam) && uc_fill_corpse(k, recs + (size_t)*n * DRAW_REC, maps, d, !free_cam && !ct->seen))
+            if (ct && ct->t && (ct->explored || free_cam) && uc_fill_corpse(k, recs + (size_t)*n * DRAW_REC, d, !free_cam && !ct->seen))
                 ++*n, g_kc_drawn++;
         }
         if (j != i) g_kc[j] = *k;

@@ -31,6 +31,11 @@
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
+void *native_render_map(int index);
+void native_insert_unit(void *map, void *texture, void *record);
+void native_insert_tree(void *map, void *texture, void *record);
+size_t native_render_size(int index);
+int native_render_matches(int index, size_t at, uintptr_t key, const void *record);
 void native_select_unit_record(void *rec);
 void native_select_tree_record(void *rec);
 uint8_t *native_tree_list(uint32_t count);
