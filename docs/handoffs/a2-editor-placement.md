@@ -96,8 +96,8 @@ The fixtures use instrumented objects and synthetic data.
 * The Win32 color dialog, elevation panel controls and cliff/water
   interception remain unavailable. The palette reports each group
   separately. Test real scenario persistence after save integration.
-  This base still leaves patch_save_write, patch_load_file and
-  patch_memfile_load unbound. An in-memory TPAL round trip does not
+  The standalone branch lacks the save and load adapters. The
+  [integrated map work](a2-map-persistence.md) supplies them. An in-memory TPAL round trip does not
   establish persistence across save/reload.
 * Separate editor command drag/order hooks, editor camera patching,
   random-map creation helpers and custom renderer ghost records remain

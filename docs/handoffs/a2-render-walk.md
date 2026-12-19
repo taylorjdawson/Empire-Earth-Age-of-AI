@@ -126,8 +126,10 @@ vector_resize
   `FillDoppelgangerObject`. It writes `mLocation` before checking
   `ioCount < inMaximum`. The live mod checks capacity first. The stock
   extraction intentionally preserves default behavior. The full-pool
-  fixture checks the outer loop with guarded synthetic fills. Review
-  moving the host check ahead of any write in a separate change.
+  fixture checks the outer loop with guarded synthetic fills. Integrated
+  host [31e2e53](https://github.com/taylorjdawson/OpenEE64/commit/31e2e5335192d37a7c8eb4b7253018d4d0cf4d8f)
+  now checks capacity before any write. Run `"$PY" -IB tests/mods/shadow_capacity.py`
+  in the host checkout to compare with the preceding implementation.
 * Resolve `gate_class_of`, `group_contains`, `marker_place`, `map_tile_lit`,
   `fill_consts_now`, picker insertion and selection/hover ownership before
   connecting the copied walk. Verify its wall post-fill, media release,

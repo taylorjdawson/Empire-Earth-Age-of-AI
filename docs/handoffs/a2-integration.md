@@ -2,8 +2,8 @@
 
 [OpenEE64 #7](https://github.com/taylorjdawson/OpenEE64/issues/7) · [Exact pair and host setup](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
 
-This checkpoint combines four branches and the graph work from AI `7242c578` with
-engine `7ee717cf400790379cf1dce95612cdbe3c537742`. The module cannot link
+This checkpoint combines four branches and startup work from AI `93115941` with
+engine `31e2e5335192d37a7c8eb4b7253018d4d0cf4d8f`. The module cannot link
 yet. The pinned classic build remains separate.
 
 ## Reproduce
@@ -14,17 +14,18 @@ object directory with its entry IR. From this AI checkout run the following.
 
 ```sh
 export OPENEE64_TARGET=macos-arm64
-for t in gather_credit exit_credit escape_sort map_list diplomacy_button
+for t in gather_credit exit_credit escape_sort map_list diplomacy_button startup map_persistence
 do
     "$PY" -IB "$OPENEE64/tests/mods/$t.py" --check-target || exit 1
 done
-for t in ai_entries pane_clip subgroup camera_range
+for t in ai_entries pane_clip subgroup camera_range mixer editor_placement aoc_data_order shadow_capacity
 do
     "$PY" -IB "$OPENEE64/tests/mods/$t.py" || exit 1
 done
+"$PY" -IB "$OPENEE64/tests/mods/render_walk.py" 7ee717cf
 "$PY" -IB scripts/build/gen_openee64.py
 A2_ENGINE_CALLS=1 "$PY" -IB tests/test_openee64.py -v
-for t in visibility range_sort damage_display map_list
+for t in visibility range_sort damage_display map_list map_persistence
 do
     "$PY" -IB "tests/$t.py" --check-target || exit 1
 done
@@ -33,7 +34,8 @@ for t in clipping diplomacy_edit simulation camera_audio draw_records editor_inp
          carriers combat diplomacy economy target_search \
          population_timer hero_goals override_callers attack_group formation_slots \
          override_audit transport ui_adapters space_terrain treaty_income \
-         summary_graphs render_maps diplomacy_button diplomacy_callers diplomacy_ui camera_range
+         summary_graphs render_maps diplomacy_button diplomacy_callers diplomacy_ui camera_range \
+         startup editor_placement mixer render_walk
 do
     "$PY" -IB "tests/$t.py" || exit 1
 done
@@ -45,17 +47,17 @@ done
 ```
 
 The host accounting and export checks, thirteen binding tests without skips,
-32 offline fixtures and four repository checks passed. The last command
+37 offline fixtures and four repository checks passed. The last command
 exited 1 before link. A compiler error or a missing control is a different failure.
 
 | arm64 check | Previous | Combined |
 | --- | ---: | ---: |
-| Matching override references | 127/127 | 139/139 |
+| Matching override references | 139/139 | 176/176 |
 | ABI conflicts | 0 | 0 |
 | Marked targets without a definition | 0 | 0 |
 | Unbound UI adapters | 0 | 0 |
-| Called functions with generated placeholder bodies | 460 | 374 |
-| Called installers that report failure | 168 | 155 |
+| Called functions with generated placeholder bodies | 374 | 278 |
+| Called installers that report failure | 155 | 114 |
 
 The historical reader groups both ResearchNode overloads together and flags
 the name as ambiguous. The control checks the exact symbols, requires the
@@ -66,12 +68,39 @@ The historical reader identifies two manual fallbacks by name even after
 implementation. The production check now inspects the actual call paths
 for attack task validation and creation, both formation guards, registration
 and goal tracking. A negative test removes each connection in turn.
-The compiled source spans 57 translation units. Direct calls include test
+The compiled source spans 59 translation units. Direct calls include test
 and optional code and do not measure what runs during a match.
 
-## New engine calls
+## Editor, persistence, audio and rendering
 
-The engine has 534 marked functions, 39,074 exported symbols and the
+The host now has 568 marked functions and 39,153 exports. It preserves
+all prior entries and exports and the same 410 AoC chains. There are 25
+new simulation and nine presentation entries. Three existing entries
+(place unit, delete unit and minimap redraw) account for the rest of
+the 37 additional AI overrides.
+
+- [Editor placement](a2-editor-placement.md) adds search, previews, palette
+  operations and undo. Test panel lifetime and undo in real scenarios.
+  Undo can lose state such as unit orders and cargo. New custom color
+  creation still requires the Windows dialog.
+- [Map persistence](a2-map-persistence.md) connects the editor palette to
+  save and both load paths. The integrated fixture checks free, occupied
+  and shared color slots. It also checks native-width statuses. The host
+  supports opt-in AoC archive priority when preparing two installations.
+  Test real saves, data order and synchronized selection on matched peers.
+- [Sound and capture](a2-mixer.md) uses native mixer state and scopes
+  camera changes to the capture. The device controls the sample rate.
+  Check real audio, extended zoom and orthographic capture later.
+- [Render walk](a2-render-walk.md) keeps the live walk under the host
+  picker lock. The host checks capacity before writing a remembered
+  object's position. A stock comparison covers in-range writes and the
+  guarded boundary. Keep asynchronous collection off.
+- [Startup](a2-startup.md) binds native argument handling and scopes the
+  test clock to the process. The Windows external monitor cannot observe it.
+
+## Previous engine calls at AI `93115941`
+
+The engine then had 534 marked functions, 39,074 exported symbols and the
 same 410 AoC chains. All 522 previous entries and 39,044 exports remain.
 The twelve new entries include one simulation call and eleven presentation
 calls. The combined check rejects missing registration paths and compares
@@ -174,17 +203,17 @@ directory totals can overlap. The control rejects an unassigned source.
 
 | Area | Placeholders before → now | Failed installers before → now | Next work |
 | --- | ---: | ---: | --- |
-| clipping | 94 → 71 | 56 → 53 | Start with editor placement, terrain palette and undo. Check the event and control lifetimes. |
-| simulation | 43 → 43 | 29 → 28 | Check map file load and save handlers, data ordering and synchronized selection. |
-| camera-audio | 19 → 7 | 30 → 24 | Bind sound mixer events and check screenshot ownership before enabling the relevant hooks. |
-| draw-records | 104 → 69 | 28 → 26 | Expose a typed host walk under the picker lock. Replace remaining part storage and frame copies. |
-| Total | 260 → 190 | 143 → 131 | 321 distinct engine targets remain. |
+| clipping | 71 → 29 | 53 → 26 | Editor cards, cliff and brush controls, camera and native color dialog. |
+| simulation | 43 → 29 | 28 → 21 | God mode, walls, energy walls, herd and game state. |
+| camera-audio | 7 → 1 | 24 → 19 | Display, camera input, quake and `tnl_vb_sysmem`. |
+| draw-records | 69 → 39 | 26 → 26 | Fill and draw records, world lock and copy ownership. |
+| Total | 190 → 98 | 131 → 92 | 190 distinct engine targets remain. |
 
-Outside the engine, account for startup clock and load calls, game and
-voice adapters, and 175 placeholder targets and 11 failed installers
-called from tests. Retain optional and test callers in the check. AI and
-screen directories have zero direct targets in both categories. The
-combined counts deduplicate shared calls.
+Outside the engine, game calls 3 placeholders and 9 failed installers,
+voice calls 9 and 4, and tests call 172 and 11. Of the placeholders,
+170 are test-only. Retain optional and test callers in the check. AI,
+startup and screen files have no direct targets in either category.
+Combined counts deduplicate shared calls.
 
 The strict check still blocks linking. No game, module load, live
 save/reload, rendering, sound or LAN trial ran. Keep the installed classic

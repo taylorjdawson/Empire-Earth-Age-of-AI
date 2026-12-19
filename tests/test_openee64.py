@@ -223,6 +223,24 @@ class Lowering(unittest.TestCase):
             check.inspect_ir({'a.cpp': ir.replace('__Z', '_Z')}, plat)
 
 
+# Compare the event groups separately so a new overloaded function cannot
+# displace one of the existing entries in the manifest.
+PRESENTATION = {
+    'SEConductor::SetMusicFolder', 'SEMixer::PlayChannel', 'SEMixer::SetChannelSample', 'SEMixer::SetSampleVolume',
+    'SESoundManager::Play', 'SESoundManager::PlayAndReturnReferencedNode', 'SESoundManager::SetMaxChannels',
+    'EEGraphics::RenderTo', 'EERenderObject::WalkVisibleTiles',
+}
+SIMULATION = {
+    'EEParseCommandLine', 'EELoadGameFromCommandLine', 'WriteSaveGame', 'EEGameStateLoader::Load',
+    'EELoadGameStateMemory', 'EEPlayer::ExecuteLocalSelection', 'EEMSelectUnits::PackUnits',
+    'EEMap::PaintTerrainRect', 'EEMap::PaintEditorColors', 'EEInstallTerrainPalette', 'EEEditorCanPlant',
+    'EEPreviewEditorPlacement', 'LoadSavedGameFile', 'EEAUndo::Virtual4', 'EEARedo::Virtual4',
+    *('EESEA' + action + '::Virtual4' for action in (
+        'CreateBlankMap', 'CreateRandomMap', 'MoveUnit', 'PaintArea', 'PaintElevation',
+        'PaintMoutains', 'PaintTerrain', 'PlaceGate', 'PlaceWall', 'RotateUnits')),
+}
+
+
 @unittest.skipUnless(ENGINE and os.environ.get('OPENEE64_TARGET') == 'macos-arm64',
                      'set OPENEE64_TARGET=macos-arm64 for the A2 control')
 class Arm64Control(unittest.TestCase):
@@ -284,7 +302,17 @@ class Arm64Control(unittest.TestCase):
             '_ZN11EERandomMap10InitializeERK10FSFileSpec':
                 ('simulation', 'i64 (ptr)', 'Random Map/EERandomMap.cpp'),
         }
-        added = set(extra) | {symbol}
+        override_texts.use_itanium()
+        events = {e['name']: override_texts.demangled(e['name']) for e in marks
+                  if override_texts.demangled(e['name']) in PRESENTATION | SIMULATION}
+        self.assertEqual(len(events), 34)
+        self.assertEqual(len(marks), 568)
+        for kind, names in [('presentation', PRESENTATION), ('simulation', SIMULATION)]:
+            self.assertEqual({events[e['name']] for e in marks if e['name'] in events and e['kind'] == kind}, names)
+        previous = [e for e in marks if e['name'] not in events]
+        self.assertEqual(sha256((json.dumps(previous, indent=1) + '\n').encode()).hexdigest(),
+                         'dc88d43c606ad4ba71aa3c0e604c21a7adf3a2498a21f9b268a6e8328fdb3b1f')
+        added = set(extra) | {symbol} | set(events)
         self.assertEqual([e for e in marks if e['name'] not in added], control['marks'])
         for name, (kind, signature, unit) in extra.items():
             self.assertEqual([e for e in marks if e['name'] == name], [
@@ -310,17 +338,19 @@ class Arm64Control(unittest.TestCase):
         new_exports.update({check.SUBGROUP_POP, check.PANE_SETTER, '_Z13UIGetPaneClipv'})
         self.assertEqual(set(plat.exported), set(control['exports']) | new_exports)
         self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(),
-                         'dc88d43c606ad4ba71aa3c0e604c21a7adf3a2498a21f9b268a6e8328fdb3b1f')
+                         'de42c7c66e288f3c7edd064a1a22b0731651a03884f95c9dfd6b63469ddf6b92')
         symbols = ''.join('_' + n + '\n' for n in sorted(plat.exported))
         self.assertEqual(sha256(symbols.encode()).hexdigest(),
-                         '2ffd199a7a635b598a0703736b5c66534f86e5f54f18d18067d5e2edb11c8092')
+                         'a0a01f79b2096ab2b944efbac6123e9260b758f907aa7f23b457d0c20fa54fc0')
         texts = check.compile_ir(plat, gen.MOD, 2)
-        self.assertEqual(len(texts), 57)
+        self.assertEqual(len(texts), 59)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         report_callers(gaps)
         for key in ('missing_calls', 'left_out_calls'):
-            self.assertFalse(caller_groups(gaps[key]).get('ai'), key)
+            groups = caller_groups(gaps[key])
+            for area in ('ai', 'screens', 'eeaimod.c'):
+                self.assertFalse(groups.get(area), (area, key))
         self.assertFalse(gaps['c_abi'] or gaps['missing_next'] or gaps['external_cpp'] or gaps['external_c'])
         self.assertFalse(gaps['bad_next'] or gaps['unmarked'] or gaps['missing_exports'])
         # The historical reader groups overloads by qualified name. Check both
@@ -343,6 +373,43 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(gathered['next'], {symbol: 'api/player.cpp'})
         self.assertFalse(gaps['no_override'])
         additions = {
+            'EEARedo::Virtual4': 'api/gen/editor.cpp',
+            'EEAUndo::Virtual4': 'api/gen/editor.cpp',
+            'EEEditorCanPlant': 'api/gen/editor.cpp',
+            'EEGameStateLoader::Load': 'api/game.cpp',
+            'EEGraphics::RenderTo': 'api/engine_display.cpp',
+            'EEInstallTerrainPalette': 'api/map.cpp',
+            'EELoadGameFromCommandLine': 'api/game.cpp',
+            'EELoadGameStateMemory': 'api/game.cpp',
+            'EEMSelectUnits::PackUnits': 'api/game.cpp',
+            'EEMap::PaintEditorColors': 'api/gen/map.cpp',
+            'EEMap::PaintTerrainRect': 'api/gen/map.cpp',
+            'EEMiniMap::RedrawRect': 'api/gen/map.cpp',
+            'EEParseCommandLine': 'api/game.cpp',
+            'EEPlayer::ExecuteLocalSelection': 'api/game.cpp',
+            'EEPreviewEditorPlacement': 'api/unit.cpp',
+            'EERenderObject::WalkVisibleTiles': 'api/render_walk.cpp',
+            'EESEACreateBlankMap::Virtual4': 'api/gen/editor.cpp',
+            'EESEACreateRandomMap::Virtual4': 'api/gen/editor.cpp',
+            'EESEADeleteUnit::Virtual4': 'api/gen/editor.cpp',
+            'EESEAMoveUnit::Virtual4': 'api/gen/editor.cpp',
+            'EESEAPaintArea::Virtual4': 'api/gen/editor.cpp',
+            'EESEAPaintElevation::Virtual4': 'api/gen/editor.cpp',
+            'EESEAPaintMoutains::Virtual4': 'api/gen/editor.cpp',
+            'EESEAPaintTerrain::Virtual4': 'api/gen/editor.cpp',
+            'EESEAPlaceGate::Virtual4': 'api/gen/editor.cpp',
+            'EESEAPlaceUnit::Virtual4': 'api/gen/editor.cpp',
+            'EESEAPlaceWall::Virtual4': 'api/gen/editor.cpp',
+            'EESEARotateUnits::Virtual4': 'api/gen/editor.cpp',
+            'LoadSavedGameFile': 'api/ui.cpp',
+            'SEConductor::SetMusicFolder': 'api/engine_sound.cpp',
+            'SEMixer::PlayChannel': 'api/engine_sound.cpp',
+            'SEMixer::SetChannelSample': 'api/engine_sound.cpp',
+            'SEMixer::SetSampleVolume': 'api/engine_sound.cpp',
+            'SESoundManager::Play': 'api/engine_sound.cpp',
+            'SESoundManager::PlayAndReturnReferencedNode': 'api/engine_sound.cpp',
+            'SESoundManager::SetMaxChannels': 'api/engine_sound.cpp',
+            'WriteSaveGame': 'api/game.cpp',
             'EEAppendSummaryPoint': 'api/summary.cpp',
             'EECombineSummary': 'api/summary.cpp',
             'EECreateEditorForm': 'api/ui.cpp',
@@ -395,8 +462,8 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 139)
-        self.assertLessEqual(set(extra), overrides)
+        self.assertEqual(len(overrides), 176)
+        self.assertLessEqual(set(extra) | set(events), overrides)
         self.assertEqual(overrides, labels)
         targets = {override_texts.demangled(n) for n in overrides}
         self.assertFalse(check.manual_fallbacks(edges, targets, override_texts.demangled))
@@ -404,13 +471,21 @@ class Arm64Control(unittest.TestCase):
             self.assertLessEqual(set(result['stubs'][kind]), set(control['stubs'][kind]))
             key = kind + '_calls'
             self.assertLessEqual(gaps[key].keys(), control['problems'][key].keys())
+        # Mac startup must not consume retail clock offsets or re-enter
+        # the first parser through the 32-bit callbacks.
+        self.assertFalse({'game_clock_ptr_at', 'game_clock_offset', 'patch_parse_cmdline',
+                          'patch_load_saved', 'parse_cmdline', 'load_saved'} & edges.keys())
         pending = {n for n, reason, *_ in gen.tsv('dropped.tsv') if reason.startswith('unbound:')}
         bound = {'ui_control_vtable_copy', 'stock_add_gathered', 'ui_form_place', 'ui_form_set_design_size', 'ui_form_show',
                  'ui_label_measure', 'edit_box_center_text'}
-        # The native town is a function-local static. These three libc++abi calls
-        # guard its initialization. The native research log no longer reads a stack frame.
+        # The native town and editor palette are function-local statics. These calls
+        # guard their initialization. The native research log no longer reads a stack frame.
         guards = {'__cxa_guard_acquire', '__cxa_guard_release', '__cxa_guard_abort'}
         expected_externals = set(control['other_externals']) - bound - {'llvm.frameaddress.p0'}
+        # Archive ordering now happens before packaging. Its old runtime
+        # path was the last user of the C locale uppercase helper.
+        self.assertNotIn('__toupper', result['other_externals'])
+        expected_externals.discard('__toupper')
         # Test allocation operators with a standalone arm64 SDK link probe.
         # No module objects or game code enter the probe.
         allocation = {'_ZnamRKSt9nothrow_t': 'native_tree_list', '_ZdaPvm': 'native_tree_delete',
@@ -420,9 +495,12 @@ class Arm64Control(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             probe = Path(folder) / 'allocation-probe'
             subprocess.run(['clang++', '-arch', 'arm64', '-mmacosx-version-min=11.0',
-                            *['-Wl,-u,_' + name for name in sorted(set(allocation) | sort_allocation)], '-x', 'c++', '-', '-o', probe],
+                            *['-Wl,-u,_' + name for name in sorted(set(allocation) | sort_allocation | {'snprintf'})], '-x', 'c++', '-', '-o', probe],
                            input='int main() {}', text=True, check=True)
             imports = subprocess.check_output(['nm', '-uj', probe], text=True).splitlines()
+            self.assertIn('_snprintf', imports)
+            caller, = result['direct_calls']['snprintf']
+            self.assertTrue(caller.startswith('api/ui.cpp:') and 'addEditorControl' in caller, caller)
             for name, site in allocation.items():
                 self.assertIn('_' + name, imports)
                 self.assertEqual(set(result['direct_calls'][name]), {'api/hooks_render.cpp:' + site})
@@ -438,7 +516,7 @@ class Arm64Control(unittest.TestCase):
                       'llvm.umul.with.overflow.i64': 'api/hooks_render.cpp',
                       'llvm.uadd.with.overflow.i64': 'api/hooks_render.cpp'}
         self.assertEqual(set(result['other_externals']), expected_externals | guards | set(intrinsics) |
-                         set(allocation) | sort_allocation)
+                         set(allocation) | sort_allocation | {'snprintf'})
         for unit in sorted(set(intrinsics.values())):
             assembly = subprocess.check_output(['clang', '-arch', 'arm64', '-S', '-x', 'ir', '-', '-o', '-'],
                                                input=texts[unit], text=True)
@@ -449,7 +527,8 @@ class Arm64Control(unittest.TestCase):
         host_imports = set(subprocess.check_output(['nm', '-uj', out / 'empire-earth'], text=True).splitlines())
         for guard in guards:
             self.assertIn('_' + guard, host_imports)
-            self.assertEqual(set(result['direct_calls'][guard]), {'api/ai_managers.cpp:native_training_town'})
+            self.assertEqual(set(result['direct_calls'][guard]), {
+                'api/ai_managers.cpp:native_training_town', 'api/map.cpp:native_editor_color_type'})
         self.assertFalse(pending)
         self.assertFalse(check.pane_gaps(edges, plat.exported))
         self.assertFalse(check.binding_gaps(edges, set(result['other_externals'])))
@@ -511,7 +590,46 @@ class Arm64Control(unittest.TestCase):
             'unit_graphics', 'unit_holds_food', 'unit_moved', 'unit_rotting', 'units_view_call', 'viewport_far',
             'viewport_near',
         })
+        # Native editor, map, startup, rendering and mixer paths since
+        # 93115941. Keep the lists exact, including retired retail calls.
+        removed.update({
+            'check_box_new', 'color_set_slots', 'color_type_size', 'combo_box_append', 'combo_box_new',
+            'combo_box_select', 'combo_box_style', 'doppelganger_set_find', 'doppelganger_set_insert',
+            'draw_count_at', 'draw_record_list_a_4_at', 'draw_record_list_a_c_at', 'draw_record_list_b_4_at',
+            'draw_record_list_b_c_at', 'draw_record_part_models_at', 'draw_record_part_values_at',
+            'draw_records', 'draw_small_count_at', 'draw_small_records', 'edit_box_line_new', 'edit_box_new',
+            'edit_box_vtable_copy', 'edit_box_vtable_mouse_up', 'editor_get_world_player_count',
+            'editor_ground_listeners_at', 'editor_terrain_add_control', 'editor_units_add_control',
+            'ee_graphics_screenshot', 'eese_unit_destroy', 'eeuifse_terrain_destroy',
+            'engine_display_picker_lock_at', 'engine_display_units_walk_at',
+            'engine_display_units_walk_end_at', 'fs_archive_count', 'fs_dir_count', 'fs_main_path',
+            'fs_path_add', 'fs_path_of', 'game_clock_offset', 'game_clock_ptr_at', 'game_cos_fpu',
+            'ghost_unit_add', 'ghost_units_drop_last', 'ghost_units_set_end', 'ghosts_changed',
+            'ghosts_enter', 'ghosts_leave', 'ground_tell', 'load_saved', 'mesh_color', 'mesh_color_sets',
+            'mesh_register_color_set', 'mesh_set_color_index', 'mix_channels', 'mix_max_channels', 'mix_rate',
+            'mix_set_rate', 'mixer_fn_at', 'original_directory', 'original_volume', 'parse_cmdline',
+            'pick_list_grow', 'ro_units_drawn', 'ro_units_fill_doppelganger',
+            'ro_units_fill_doppelganger_object', 'ro_units_fill_object', 'scenario_read',
+            'se_color_list_add_colors', 'se_color_list_count', 'se_color_list_remove', 'se_color_list_select',
+            'se_terrain_color_type_count', 'se_terrain_color_type_pop', 'se_terrain_color_type_push',
+            'se_terrain_init', 'se_undo_queue', 'se_unit_delete_by_id', 'se_unit_init', 'se_unit_list_add',
+            'sel_pack', 'select_msg_get_ids_begin', 'select_msg_get_ids_end', 'select_msg_init',
+            'select_msg_new', 'select_rect', 'terrain_is_cliff', 'terrain_refresh', 'tile_get_doppelgangers',
+            'tile_get_doppelgangers_end', 'tile_has_tree', 'tree_consts_now', 'ui_check_box_check',
+            'unit_get_goals_end', 'unit_get_goals_first', 'units_walk_of', 'vector_resize',
+        })
         native_installers = {
+            'patch_ambient_can_place', 'patch_fs_find', 'patch_graphics_screenshot', 'patch_lasso_send',
+            'patch_load_file', 'patch_load_saved', 'patch_map_paint_colors', 'patch_map_paint_terrain',
+            'patch_memfile_load', 'patch_mesh_color_table', 'patch_minimap_redraw', 'patch_parse_cmdline',
+            'patch_save_write', 'patch_se_blank_map', 'patch_se_delete', 'patch_se_ghost_preview',
+            'patch_se_move', 'patch_se_paint_area', 'patch_se_paint_elevation', 'patch_se_paint_mountains',
+            'patch_se_paint_terrain', 'patch_se_place_gate', 'patch_se_place_unit', 'patch_se_place_wall',
+            'patch_se_quick_read', 'patch_se_random_map', 'patch_se_redo', 'patch_se_rotate',
+            'patch_se_terrain_delete', 'patch_se_terrain_init', 'patch_se_undo', 'patch_se_unit_delete',
+            'patch_se_unit_init', 'patch_se_unit_list_add', 'patch_se_unit_update', 'patch_sel_pack',
+            'patch_selection_sound', 'patch_set_music_folder', 'patch_snd_play', 'patch_snd_playref',
+            'patch_snd_set_max_channels',
             'patch_diplomacy_button', 'patch_editor_form', 'patch_editor_resolution',
             'patch_grab_scroll_execute', 'patch_graph_add_point', 'patch_graph_combine', 'patch_graph_prune',
             'patch_hot_key_zoom_execute', 'patch_key_scroll_execute', 'patch_random_map_types_load',
