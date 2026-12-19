@@ -229,6 +229,7 @@ field	EEComputerPlayer.guard_continent_pct	EEComputerPlayer::mGuardContinentPerc
 field	EEComputerPlayer.guard_high_ground_pct	EEComputerPlayer::mGuardHighGroundPercentage	
 field	EEComputerPlayer.guard_town_land_pct	EEComputerPlayer::mGuardTownLandPercentage	
 field	EEComputerPlayer.guard_town_pct	EEComputerPlayer::mGuardTownPercentage	
+field	EEComputerPlayer.next_pop_cap	EEComputerPlayer::mNextPopulationTime	include/ee/EEComputerPlayer.h
 field	EEComputerPlayer.research_interval	EEComputerPlayer::mResearchFrequency	
 field	EEComputerPlayer.strength_weight_citizen	EEComputerPlayer::mWorkerCountWeight	
 field	EEComputerPlayer.strength_weight_military	EEComputerPlayer::mMilitaryCountWeight	
@@ -2040,7 +2041,6 @@ unmapped:field-inside	EEComputerPlayer.naval_yards_units_each +0xeb0
 unmapped:field-inside	EEComputerPlayer.next_attention +0xf2c		
 unmapped:field-inside	EEComputerPlayer.next_expansion +0xf38		
 unmapped:field-inside	EEComputerPlayer.next_island_expansion +0xf40		
-unmapped:field-inside	EEComputerPlayer.next_pop_cap +0xf34		
 unmapped:field-inside	EEComputerPlayer.pop_pct_easy +0xe2c		
 unmapped:field-inside	EEComputerPlayer.pop_pct_hard +0xe34		
 unmapped:field-inside	EEComputerPlayer.pop_pct_medium +0xe30		
