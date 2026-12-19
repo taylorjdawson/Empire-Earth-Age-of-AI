@@ -225,6 +225,29 @@ class Lowering(unittest.TestCase):
 
 # Compare the event groups separately so a new overloaded function cannot
 # displace one of the existing entries in the manifest.
+CONTROL_UI = {
+    'EEReleaseSceneEffects',
+    'EEAllowCameraRotation', 'EEApplyQuakeCamera', 'EECameraEyeHeight', 'EECameraGroundZ',
+    'EECanShowCommands', 'EECursorGroundZ', 'EEEditorOpeningMode', 'EEFreeCameraTurn',
+    'EERenderObject::FillGhostRecord', 'EERenderObject::PrepareRecordPools', 'EEUICUnitIconBar::DrawTextA',
+    'EEUICUnitIconBar::Update', 'EEUIEDisableMouseMove::ProcessEvent', 'EEUIEMSEMultiPlayer::ProcessEvent',
+    'EEUIEReturnToHomeRotation::ProcessEvent', 'EEUIERotateCamera::ProcessEvent',
+    'EEUIESPELearningScenarios::ProcessEvent', 'EEUIESPELoadGame::ProcessEvent',
+    'EEUIESPERandomMap::ProcessEvent', 'EEUIFMGStatusButton::DrawTextA',
+    'EEUIFScenarioEditor::DrawBackground', 'EEUseFreeCameraFloor', 'EEUseFreeCameraRange',
+    'EEUserInterface::ResizeGameScreen', 'RTSFrameIdleDelay', 'UIEditBox::UpdateKeyboard', 'UIManager::Pop',
+    'UIManager::PopTo', 'UIManager::Push', 'UIManager::SwapForm',
+}
+CONTROL_SIM = {
+    'EEClient::ProcessLocalUserInput', 'EECliffTileTexture', 'EEComputerPlayerLeaving', 'EEComputerSlotColor',
+    'EEDiscardOrderSelection', 'EEEditorColorSet', 'EEEditorWaterColorSet', 'EEHerd::Update', 'EELoadCliffs',
+    'EELoadTileTexture', 'EEMAddAndRemoveUnitsFromSelectedGroup::Execute',
+    'EEMAddUnitsToSelectedGroup::Execute', 'EEMSelectUnits::Execute', 'EEMUnselectAllUnits::Execute',
+    'EEMap::UpdateCliffs', 'EEPlaceWallLink', 'EERemoveCliffTile', 'EESEUICCommandUnits::MouseMove',
+    'EESEUICCommandUnits::MouseRButtonUp', 'EESelectClickedUnit', 'EEServer::ProcessLocalUserInput',
+    'EEUICUnitIconBar::MouseLButtonUp', 'EEUICUnitIconBar::MouseRButtonUp', 'EEUIFScenarioEditor::Open',
+    'RTSMap::Raise',
+}
 PRESENTATION = {
     'SEConductor::SetMusicFolder', 'SEMixer::PlayChannel', 'SEMixer::SetChannelSample', 'SEMixer::SetSampleVolume',
     'SESoundManager::Play', 'SESoundManager::PlayAndReturnReferencedNode', 'SESoundManager::SetMaxChannels',
@@ -303,16 +326,25 @@ class Arm64Control(unittest.TestCase):
                 ('simulation', 'i64 (ptr)', 'Random Map/EERandomMap.cpp'),
         }
         override_texts.use_itanium()
+        controls = {e['name']: override_texts.demangled(e['name']) for e in marks
+                    if override_texts.demangled(e['name']) in CONTROL_UI | CONTROL_SIM}
+        self.assertEqual(len(controls), 56)
+        self.assertEqual(len(marks), 624)
+        for kind, names in [('presentation', CONTROL_UI), ('simulation', CONTROL_SIM)]:
+            self.assertEqual({controls[e['name']] for e in marks if e['name'] in controls and e['kind'] == kind}, names)
+        before = [e for e in marks if e['name'] not in controls]
+        self.assertEqual(sha256((json.dumps(before, indent=1) + '\n').encode()).hexdigest(),
+                         'de42c7c66e288f3c7edd064a1a22b0731651a03884f95c9dfd6b63469ddf6b92')
         events = {e['name']: override_texts.demangled(e['name']) for e in marks
                   if override_texts.demangled(e['name']) in PRESENTATION | SIMULATION}
         self.assertEqual(len(events), 34)
-        self.assertEqual(len(marks), 568)
+        self.assertEqual(len(before), 568)
         for kind, names in [('presentation', PRESENTATION), ('simulation', SIMULATION)]:
             self.assertEqual({events[e['name']] for e in marks if e['name'] in events and e['kind'] == kind}, names)
-        previous = [e for e in marks if e['name'] not in events]
+        previous = [e for e in before if e['name'] not in events]
         self.assertEqual(sha256((json.dumps(previous, indent=1) + '\n').encode()).hexdigest(),
                          'dc88d43c606ad4ba71aa3c0e604c21a7adf3a2498a21f9b268a6e8328fdb3b1f')
-        added = set(extra) | {symbol} | set(events)
+        added = set(extra) | {symbol} | set(events) | set(controls)
         self.assertEqual([e for e in marks if e['name'] not in added], control['marks'])
         for name, (kind, signature, unit) in extra.items():
             self.assertEqual([e for e in marks if e['name'] == name], [
@@ -338,12 +370,12 @@ class Arm64Control(unittest.TestCase):
         new_exports.update({check.SUBGROUP_POP, check.PANE_SETTER, '_Z13UIGetPaneClipv'})
         self.assertEqual(set(plat.exported), set(control['exports']) | new_exports)
         self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(),
-                         'de42c7c66e288f3c7edd064a1a22b0731651a03884f95c9dfd6b63469ddf6b92')
+                         '80c6b9aa6c3c14ef5d249fae409e6f4665f88b135aec7fcddbc15d3cf16ae7b1')
         symbols = ''.join('_' + n + '\n' for n in sorted(plat.exported))
         self.assertEqual(sha256(symbols.encode()).hexdigest(),
-                         'a0a01f79b2096ab2b944efbac6123e9260b758f907aa7f23b457d0c20fa54fc0')
+                         '965eb3d3b16d847c6c36f467343e46df61cd0d9f0925c3166690fd2abbe6ad70')
         texts = check.compile_ir(plat, gen.MOD, 2)
-        self.assertEqual(len(texts), 59)
+        self.assertEqual(len(texts), 61)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         report_callers(gaps)
@@ -373,6 +405,68 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(gathered['next'], {symbol: 'api/player.cpp'})
         self.assertFalse(gaps['no_override'])
         additions = {
+            'EEAScroll::Update': 'api/engine_display.cpp',
+            'EEAScroll::Virtual4': 'api/engine_display.cpp',
+            'EEAllowCameraRotation': 'api/ui.cpp',
+            'EEApplyQuakeCamera': 'api/engine_display.cpp',
+            'EECameraEyeHeight': 'api/ui.cpp',
+            'EECameraGroundZ': 'api/engine_display.cpp',
+            'EECanShowCommands': 'api/player.cpp',
+            'EEClient::ProcessLocalUserInput': 'api/messages.cpp',
+            'EECliffTileTexture': 'api/map.cpp',
+            'EEComputerPlayerLeaving': 'api/world.cpp',
+            'EEComputerSlotColor': 'api/world.cpp',
+            'EECursorGroundZ': 'api/engine_display.cpp',
+            'EEDiscardOrderSelection': 'api/player.cpp',
+            'EEEditorColorSet': 'api/map.cpp',
+            'EEEditorOpeningMode': 'api/ui.cpp',
+            'EEEditorWaterColorSet': 'api/map.cpp',
+            'EEFreeCameraTurn': 'api/ui.cpp',
+            'EEHerd::Update': 'api/unit.cpp',
+            'EELoadCliffs': 'api/map.cpp',
+            'EELoadTileTexture': 'api/map.cpp',
+            'EEMAddAndRemoveUnitsFromSelectedGroup::Execute': 'api/gen/messages.cpp',
+            'EEMAddUnitsToSelectedGroup::Execute': 'api/gen/messages.cpp',
+            'EEMSelectUnits::Execute': 'api/gen/messages.cpp',
+            'EEMUnselectAllUnits::Execute': 'api/gen/messages.cpp',
+            'EEMap::UpdateCliffs': 'api/map.cpp',
+            'EEPlaceWallLink': 'api/unit.cpp',
+            'EEReleaseSceneEffects': 'api/render_effect_queues.cpp',
+            'EERemoveCliffTile': 'api/map.cpp',
+            'EERenderObject::FillGhostRecord': 'api/render_fill.cpp',
+            'EERenderObject::PrepareRecordPools': 'api/render_fill.cpp',
+            'EESEUICCommandUnits::MouseMove': 'api/ui.cpp',
+            'EESEUICCommandUnits::MouseRButtonUp': 'api/gen/editor.cpp',
+            'EEScrollEdges': 'api/engine_display.cpp',
+            'EESelectClickedUnit': 'api/player.cpp',
+            'EEServer::ProcessLocalUserInput': 'api/messages.cpp',
+            'EEUICUnitIconBar::DrawTextA': 'api/ui.cpp',
+            'EEUICUnitIconBar::MouseLButtonUp': 'api/gen/ui_forms.cpp',
+            'EEUICUnitIconBar::MouseRButtonUp': 'api/gen/ui_forms.cpp',
+            'EEUICUnitIconBar::Update': 'api/ui.cpp',
+            'EEUIEDisableMouseMove::ProcessEvent': 'api/ui.cpp',
+            'EEUIEMSEMultiPlayer::ProcessEvent': 'api/ui.cpp',
+            'EEUIEReturnToHomeRotation::ProcessEvent': 'api/ui.cpp',
+            'EEUIERotateCamera::ProcessEvent': 'api/ui.cpp',
+            'EEUIESPECampaign::ProcessEvent': 'api/ui.cpp',
+            'EEUIESPECivCampaign::ProcessEvent': 'api/ui.cpp',
+            'EEUIESPELearningScenarios::ProcessEvent': 'api/ui.cpp',
+            'EEUIESPELoadGame::ProcessEvent': 'api/ui.cpp',
+            'EEUIESPEMainMenu::ProcessEvent': 'api/ui.cpp',
+            'EEUIESPERandomMap::ProcessEvent': 'api/ui.cpp',
+            'EEUIFMGStatusButton::DrawTextA': 'api/gen/ui_forms.cpp',
+            'EEUIFScenarioEditor::DrawBackground': 'api/ui.cpp',
+            'EEUIFScenarioEditor::Open': 'api/gen/editor.cpp',
+            'EEUseFreeCameraFloor': 'api/ui.cpp',
+            'EEUseFreeCameraRange': 'api/ui.cpp',
+            'EEUserInterface::ResizeGameScreen': 'api/ui.cpp',
+            'RTSFrameIdleDelay': 'api/engine_display.cpp',
+            'RTSMap::Raise': 'api/map.cpp',
+            'UIEditBox::UpdateKeyboard': 'api/ui.cpp',
+            'UIManager::Pop': 'api/ui.cpp',
+            'UIManager::PopTo': 'api/ui.cpp',
+            'UIManager::Push': 'api/ui.cpp',
+            'UIManager::SwapForm': 'api/ui.cpp',
             'EEARedo::Virtual4': 'api/gen/editor.cpp',
             'EEAUndo::Virtual4': 'api/gen/editor.cpp',
             'EEEditorCanPlant': 'api/gen/editor.cpp',
@@ -462,9 +556,18 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 176)
-        self.assertLessEqual(set(extra) | set(events), overrides)
+        self.assertEqual(len(overrides), 238)
+        self.assertLessEqual(set(extra) | set(events) | set(controls), overrides)
         self.assertEqual(overrides, labels)
+        inherited = {'EEAScroll::Update', 'EEAScroll::Virtual4', 'EEScrollEdges',
+                     'EEUIESPEMainMenu::ProcessEvent', 'EEUIESPECampaign::ProcessEvent',
+                     'EEUIESPECivCampaign::ProcessEvent'}
+        reused = {name for name in overrides if override_texts.demangled(name) in inherited}
+        self.assertEqual(len(reused), 6)
+        # Require every override from 432c2a15 as well as the 62 additions.
+        prior = ''.join(n + '\n' for n in sorted(overrides - set(controls) - reused))
+        self.assertEqual(sha256(prior.encode()).hexdigest(),
+                         'eda6d0c2d223f47201bca12913c21d92f880cd485dc85a1dc5f2c978445af849')
         targets = {override_texts.demangled(n) for n in overrides}
         self.assertFalse(check.manual_fallbacks(edges, targets, override_texts.demangled))
         for kind in ('missing', 'left_out', 'manual'):
@@ -492,31 +595,48 @@ class Arm64Control(unittest.TestCase):
                       '_ZdaPvRKSt9nothrow_t': 'native_tree_list'}
         # The host render list uses libc++ stable sort for both record types.
         sort_allocation = {'_ZdlPvSt11align_val_t', '_ZnwmRKSt9nothrow_t'}
+        action_allocation = {'_ZdlPvRKSt9nothrow_t', '_ZnwmRKSt9nothrow_t'}
         with tempfile.TemporaryDirectory() as folder:
             probe = Path(folder) / 'allocation-probe'
             subprocess.run(['clang++', '-arch', 'arm64', '-mmacosx-version-min=11.0',
-                            *['-Wl,-u,_' + name for name in sorted(set(allocation) | sort_allocation | {'snprintf'})], '-x', 'c++', '-', '-o', probe],
+                            *['-Wl,-u,_' + name for name in sorted(set(allocation) | sort_allocation | action_allocation | {'snprintf'})], '-x', 'c++', '-', '-o', probe],
                            input='int main() {}', text=True, check=True)
             imports = subprocess.check_output(['nm', '-uj', probe], text=True).splitlines()
             self.assertIn('_snprintf', imports)
-            caller, = result['direct_calls']['snprintf']
+            callers = set(result['direct_calls']['snprintf'])
+            callers.remove('api/ui.cpp:text_set_number')
+            callers.remove('api/ui.cpp:_ZL14keepPlayerNameP6UIForm')
+            caller, = callers
             self.assertTrue(caller.startswith('api/ui.cpp:') and 'addEditorControl' in caller, caller)
             for name, site in allocation.items():
                 self.assertIn('_' + name, imports)
-                self.assertEqual(set(result['direct_calls'][name]), {'api/hooks_render.cpp:' + site})
-            for name in sort_allocation:
+                expected = {'api/hooks_render.cpp:' + site}
+                if name == '_ZnamRKSt9nothrow_t':
+                    expected.add('api/render_effect_queues.cpp:native_create_queues')
+                if name == '_ZdaPvm':
+                    expected.add('api/render_effect_queues.cpp:native_destroy_queues')
+                self.assertEqual(set(result['direct_calls'][name]), expected)
+            for name in sort_allocation | action_allocation:
                 self.assertIn('_' + name, imports)
-                sites = result['direct_calls'][name]
+                sites = list(result['direct_calls'][name])
+                if name in action_allocation:
+                    sites.remove('api/ui_events.cpp:se_random_map_new')
+                if name not in sort_allocation:
+                    self.assertFalse(sites)
+                    continue
                 self.assertEqual(len(sites), 2)
                 for record in ('EERenderUnit', 'EERenderShadow'):
                     self.assertTrue(any(site.startswith('api/render_maps.cpp:') and record in site for site in sites))
         # Require each LLVM intrinsic to lower locally without a runtime import.
         intrinsics = {'llvm.cttz.i64': 'api/attack.cpp', 'llvm.ceil.f32': 'api/ui.cpp',
                       'llvm.is.fpclass.f32': 'api/engine_display.cpp',
+                      'llvm.floor.f32': 'api/engine_display.cpp',
+                      'llvm.cttz.i8': 'api/render_fill.cpp',
+                      'llvm.vector.reduce.or.v2i1': 'api/render_fill.cpp',
                       'llvm.umul.with.overflow.i64': 'api/hooks_render.cpp',
                       'llvm.uadd.with.overflow.i64': 'api/hooks_render.cpp'}
         self.assertEqual(set(result['other_externals']), expected_externals | guards | set(intrinsics) |
-                         set(allocation) | sort_allocation | {'snprintf'})
+                         set(allocation) | sort_allocation | action_allocation | {'snprintf'})
         for unit in sorted(set(intrinsics.values())):
             assembly = subprocess.check_output(['clang', '-arch', 'arm64', '-S', '-x', 'ir', '-', '-o', '-'],
                                                input=texts[unit], text=True)
@@ -618,7 +738,53 @@ class Arm64Control(unittest.TestCase):
             'tile_get_doppelgangers_end', 'tile_has_tree', 'tree_consts_now', 'ui_check_box_check',
             'unit_get_goals_end', 'unit_get_goals_first', 'units_walk_of', 'vector_resize',
         })
+        removed.update({
+            'arc_cos', 'draw_record_destroy', 'draw_record_init', 'dropoff_check', 'editor_camera_patches',
+            'editor_elevation_add_control', 'ee_computer_player_destroy',
+            'eeuie_disable_mouse_move_execute', 'eeuie_return_to_home_rotation_execute',
+            'eeuie_rotate_camera_execute', 'eeuifse_elevation_destroy', 'effect_queue_clear',
+            'effect_queues_each', 'energy_wall_at_at', 'energy_wall_gate_end_at', 'energy_wall_get_links',
+            'energy_wall_points_at', 'energy_wall_set_links', 'engine_display_bar_ids_at',
+            'engine_display_circle_mode_at', 'engine_display_hover_name_at',
+            'engine_display_hover_record_at', 'engine_display_music_counts_at',
+            'engine_display_pick_list_at', 'engine_display_show_labels_at', 'engine_display_ui_record_at',
+            'fill_consts_now', 'fs_spec_free', 'fs_spec_init', 'game_free_camera_at', 'gate_class_of',
+            'gather_msg_make', 'ghost_lift', 'ghost_lock', 'ghost_record_cells', 'ghost_record_heights',
+            'ghost_record_push', 'ghost_record_size', 'ghost_record_tile', 'ghost_records', 'ground_point',
+            'group_contains', 'herd_get_area', 'herd_set_area', 'herd_update', 'icon_bar_get_drawn_begin',
+            'icon_bar_get_drawn_end', 'icon_bar_get_health_begin', 'icon_bar_get_health_end',
+            'icon_bar_get_icons_begin', 'icon_bar_get_icons_end', 'icon_bar_set_health_end',
+            'icon_bar_set_icons_end', 'load_msg_set_vtable', 'map_tile_lit', 'marker_place',
+            'msg_changes_nothing', 'object_release', 'patch_server_send', 'patch_stats_epoch_end',
+            'pick_entry_get_unit', 'pick_list_entry', 'player_civ_attributes', 'player_name_wstring',
+            'player_panel_is_human_ret_at', 'player_unselect_all', 'polygons_get_count',
+            'rasterizer_create_polygon_array', 'rasterizer_create_vertex_array', 'repair_msg_make',
+            'se_elevation_init', 'se_random_map_new', 'select_these_send', 'select_unit_msg_send',
+            'server_order_seq_add', 'settings_save', 'space_buttons_apart', 'stats_epoch_last', 'text_new',
+            'text_set_number', 'tile_make_cliff', 'tnl_vb_sysmem', 'ui_action_queue_own',
+            'ui_form_draw_clipped_text', 'ui_panel_again', 'unit_area', 'unit_type_get_has_power',
+            'vector_free', 'wall_extend', 'wall_layout', 'wall_line', 'wall_preview', 'world_unit',
+        })
         native_installers = {
+            'patch_add_selected_execute', 'patch_camera_eye_z', 'patch_camera_lift_z', 'patch_camera_sight',
+            'patch_camera_tilt', 'patch_click_unfollow', 'patch_click_unlock', 'patch_cp_delete',
+            'patch_cp_is_human', 'patch_cursor_ground_z', 'patch_disable_mouse_move_execute',
+            'patch_draw_list', 'patch_draw_small', 'patch_dropoff_check', 'patch_edit_box_keyboard',
+            'patch_editor_camera', 'patch_editor_frame', 'patch_editor_open', 'patch_energy_wall_link',
+            'patch_fill_ghosts', 'patch_frame_mouse', 'patch_frame_sleep', 'patch_free_turn',
+            'patch_herd_update', 'patch_home_rotation_execute', 'patch_icon_bar_draw_text',
+            'patch_icon_bar_left_up', 'patch_icon_bar_refresh', 'patch_icon_bar_right_up',
+            'patch_main_multiplayer', 'patch_map_cliff_pass_elevation', 'patch_map_cliff_pass_load',
+            'patch_map_cliff_pass_paint', 'patch_map_cliff_remove', 'patch_map_elevation_change',
+            'patch_map_set_texture_cliff', 'patch_map_set_texture_load', 'patch_mesh_set_color_set',
+            'patch_mesh_set_water_color_set', 'patch_minimap_copy_data', 'patch_minimap_queue',
+            'patch_minimap_scale', 'patch_order_discard', 'patch_other_resolution', 'patch_player_color',
+            'patch_quake_center', 'patch_quake_look_at', 'patch_rotate_camera_execute', 'patch_rotate_free',
+            'patch_scene_release', 'patch_scroll_execute', 'patch_scroll_timer', 'patch_se_command_move',
+            'patch_se_command_up', 'patch_se_elevation_delete', 'patch_se_elevation_init',
+            'patch_select_unit', 'patch_select_units_execute', 'patch_sp_buttons',
+            'patch_status_button_draw_text', 'patch_step_end', 'patch_toggle_selected_execute',
+            'patch_ui_form_ops', 'patch_unselect_all_execute', 'patch_view_pitch',
             'patch_ambient_can_place', 'patch_fs_find', 'patch_graphics_screenshot', 'patch_lasso_send',
             'patch_load_file', 'patch_load_saved', 'patch_map_paint_colors', 'patch_map_paint_terrain',
             'patch_memfile_load', 'patch_mesh_color_table', 'patch_minimap_redraw', 'patch_parse_cmdline',
