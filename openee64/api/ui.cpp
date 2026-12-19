@@ -690,6 +690,38 @@ extern "C" void ui_control_change_font(ee_ui_control *ui_control, void *font)
         layer::obj<UIControl>(ui_control)->ChangeFont(static_cast<GEFont*>(font));
 }
 
+extern EE_DATA GEFont* gU531930; // the engine's shared edit font
+
+namespace {
+using DiplomacyKeyboard = long (*)(ee_ui_control*, int, long);
+
+// As in ds_edit_keyboard, sample Enter before stock editing and submit afterwards.
+class DiplomacyEdit final : public UIEditBox {
+    DiplomacyKeyboard mKeyboard;
+public:
+    DiplomacyEdit(unsigned id, unsigned long chars, const GERectangle& rect, UIForm* form,
+                  unsigned long index, DiplomacyKeyboard keyboard)
+        : UIEditBox(id, gU531930, chars, false, rect, form, index, 2, false, false), mKeyboard(keyboard) {}
+
+    long UpdateKeyboard() override
+    {
+        int enter = UIControl::EnterKeyPressed();
+        long status = UIEditBox::UpdateKeyboard();
+        return mKeyboard(layer::as<ee_ui_control*>(static_cast<UIControl*>(this)), enter, status);
+    }
+};
+}
+
+extern "C" ee_ui_control *native_diplomacy_edit(unsigned id, unsigned long chars, const float rect[4],
+                                                ee_ui_form *form, int *index, DiplomacyKeyboard keyboard)
+{
+    if (!gU531930 || !form || !index || *index < 0 || !keyboard)
+        return nullptr;
+    UIControl* box = new DiplomacyEdit(id, chars, controlRectangle(rect), layer::obj<UIForm>(form), *index, keyboard);
+    ++*index;
+    return layer::as<ee_ui_control*>(box);
+}
+
 static UIEditBox* editBox(void* box)
 {
     return static_cast<UIEditBox*>(layer::obj<UIControl>(box));

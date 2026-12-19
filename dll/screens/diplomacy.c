@@ -190,8 +190,10 @@ internal struct {
 internal struct treaty g_ds_draft[16];   // the treaty written with each player (the UI's thread alone)
 internal void *g_ds_close_vt[UI_EVENT_SLOTS], *g_ds_escape_vt[UI_EVENT_SLOTS], *g_ds_row_vt[UI_EVENT_SLOTS], *g_ds_update_vt[UI_EVENT_SLOTS];
 internal void *g_ds_send_vt[UI_EVENT_SLOTS], *g_ds_btn_vt[UI_EVENT_SLOTS];
+#ifndef EE_MOD_NATIVE
 internal void *g_ds_edit_vt[48];   // the input line's vtable (+1): UIEditBox's, its UpdateKeyboard the mod's
 internal ui_control_update_keyboard_fn g_ds_edit_keyboard;
+#endif
 
 // THE SCALE, as the game's own screens have theirs: designed for 1024 x 768 (dbuiforms' size of the diplomacy screen
 // and the menus), everything - texts, margins, the buttons' bevels, the gold panel's frame - grown with the window's
@@ -1261,14 +1263,18 @@ internal void ds_amt_ok(void) {
     ds_tr_fill(j);
 }
 // the line's keyboard (while it has it): Enter sends; the amount's boxes': Enter is OK
-internal int __thiscall ds_edit_keyboard(ee_ui_control *box) {
-    int enter = ui_enter_key_pressed();
-    int r = g_ds_edit_keyboard(box);
+internal long ds_edit_submit(ee_ui_control *box, int enter, long r) {
     if (box == g_ds.input && enter && !g_ds.enter_was && !g_ds.amt.open) ds_send();
     else if ((box == g_ds.amt.box[0] || box == g_ds.amt.box[1]) && enter && !g_ds.enter_was && g_ds.amt.open) { ds_amt_ok(); return r; }
     g_ds.enter_was = enter;
     return r;
 }
+#ifndef EE_MOD_NATIVE
+internal int __thiscall ds_edit_keyboard(ee_ui_control *box) {
+    int enter = ui_enter_key_pressed();
+    return (int)ds_edit_submit(box, enter, g_ds_edit_keyboard(box));
+}
+#endif
 
 // YOUR OFFER. An item added to the treaty with player j: a tribute given before by the same one grows, the rest is
 // there once (peace and an alliance whoever gives them); a word's key when it can't be
@@ -2059,7 +2065,11 @@ internal ee_ui_control *ds_frame(ee_ui_form *f, int *index, unsigned group) {
 }
 // an edit box of one line, the dialogs' look
 internal ee_ui_control *ds_edit(ee_ui_form *f, int *index, unsigned long chars, unsigned group) {
+#ifdef EE_MOD_NATIVE
+    ee_ui_control *box = native_diplomacy_edit((unsigned)*index + 100, chars, k_ds_none, f, index, ds_edit_submit);
+#else
     ee_ui_control *box = edit_box_line_new((unsigned)*index + 100, chars, k_ds_none, f, index);
+#endif
     if (!box) return NULL;
     ui_control_set_bg_opacity(box, 0.4f);
     ui_form_put_in(f, box, group);
@@ -2103,12 +2113,17 @@ internal int ds_make_conversation(ee_ui_form *f, int *index) {
     }
     if (!(g_ds.measure = ds_label(f, index, "", ds_body_font(), DS_G_ALWAYS))) return 0;
     // the line to write in: an edit box of the mod's own kind (its keyboard: Enter sends)
+#ifdef EE_MOD_NATIVE
+    ee_ui_control *box = ds_edit(f, index, TALK_LEN - 1, DS_G_OTHER);
+    if (!box) return 0;
+#else
     void **kb = edit_box_vtable_copy(g_ds_edit_vt, (int)(sizeof g_ds_edit_vt / sizeof *g_ds_edit_vt));
     ee_ui_control *box = kb ? ds_edit(f, index, TALK_LEN - 1, DS_G_OTHER) : NULL;
     if (!box) return 0;
     g_ds_edit_keyboard = (ui_control_update_keyboard_fn)*kb;
     *kb = (void *)ds_edit_keyboard;
     *(void ***)box = g_ds_edit_vt + 1;
+#endif
     g_ds.input = box;
     ee_ui_control *send = button_new((unsigned long)*index + 100, NULL, NULL, NULL, k_ds_none, f, (unsigned long)*index, 1);
     void *ev = send ? ui_event_own(g_ds_send_vt, (void *)ds_on_send) : NULL;
@@ -2170,7 +2185,9 @@ internal int ds_make_amt(ee_ui_form *f, int *index) {
     for (int k = 0; k < 2; k++) {
         if (!(g_ds.amt.label[k] = ds_label(f, index, "", ds_body_font(), DS_G_POPUP))) return 0;
         if (!(g_ds.amt.box[k] = ds_edit(f, index, k ? 8 : 7, DS_G_POPUP))) return 0;
+#ifndef EE_MOD_NATIVE
         *(void ***)g_ds.amt.box[k] = g_ds_edit_vt + 1;   // (the line's keyboard: Enter)
+#endif
     }
     if (!(g_ds.amt.fee = ds_label(f, index, "", ds_small_font(), DS_G_POPUP))) return 0;
     ds_label_rgb(g_ds.amt.fee, DS_GREY, DS_GREY, DS_GREY);

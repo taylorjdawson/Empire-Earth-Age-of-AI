@@ -31,6 +31,8 @@
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
+ee_ui_control *native_diplomacy_edit(unsigned id, unsigned long chars, const float rect[4], ee_ui_form *form,
+                                     int *index, long (*keyboard)(ee_ui_control *, int, long));
 // Native training uses an actual EETown. The expansion is a mod of the same game.
 ee_town *native_training_town(void);
 int native_economy_aoc(void);
