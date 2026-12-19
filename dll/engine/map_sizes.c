@@ -24,6 +24,11 @@ internal const struct { int side; const char *word; } k_ms[] = {
 };
 #define MS_N (int)(sizeof k_ms / sizeof *k_ms)
 
+#ifdef EE_MOD_NATIVE
+extern int native_map_size(const char *name, const char *key, int side);
+extern int native_map_tiles(int scale);
+internal int map_scale_tiles(int scale) { return native_map_tiles(scale); }
+#else
 internal void __thiscall hook_map_dims(ee_setup *setup, int *w, int *h) {
     unsigned i = (unsigned)setup_get_map_scale(setup) - setup_map_scales();
     if (i < (unsigned)MS_N) {
@@ -42,6 +47,8 @@ internal int map_scale_tiles(int scale) {
     hook_map_dims((ee_setup *)setup, &w, &h);
     return w + h;
 }
+
+#endif
 
 // the script's numbers of a map wider than Gigantic scaled to its side before the map is made from them (each try
 // of random_map_create reads the script anew)
@@ -76,6 +83,18 @@ internal void map_sizes_install(void) {
         if (g_log) fprintf(g_log, "# map sizes: map_sizes=0 - the game's six\n");
         return;
     }
+#ifdef EE_MOD_NATIVE
+    // The host assigns the actual indices after earlier mods and shares them with options, saves and the editor.
+    static const char *const names[MS_N] = { "Enormous", "Colossal", "Titanic" };
+    game_strings_install();
+    int count = 0;
+    for (int i = 0; i < MS_N; i++) {
+        if (!native_map_size(names[i], k_ms[i].word, k_ms[i].side)) break;
+        count++;
+    }
+    int scaled = count && patch_random_map_generate(hook_random_map_generate);
+    if (g_log) fprintf(g_log, "# map sizes: registered %d/%d, script scaling %s\n", count, MS_N, scaled ? "on" : "off");
+#else
     if (setup_map_scales() != MS_FIRST) {
         if (g_log) fprintf(g_log, "# map sizes: the game has %u sizes, not %d - left alone\n", setup_map_scales(), MS_FIRST);
         return;
@@ -86,4 +105,5 @@ internal void map_sizes_install(void) {
     if (g_log) fprintf(g_log, "# map sizes: %d more (to %d) - map_dims's calls %d/%d, %d/%d patches, %d/%d names, the scripts' scaling %s%s\n", MS_N,
                        k_ms[MS_N - 1].side, d, of, p, MAP_SCALES_PATCHES, t, MS_N, g ? "in" : "NOT in",
                        d == of && of && p == MAP_SCALES_PATCHES && t == MS_N && g ? "" : " (FAILED)");
+#endif
 }

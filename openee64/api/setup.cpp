@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "lle/LowLevelEngine.h"
 #include "lle/UWideString.h"
+#include "ee/EEModMapSizes.h"
 #include "ee/EESMDialogMessage.h"
 #include "lle/FSFile.h"
 #include <vector>
@@ -180,8 +181,7 @@ extern "C" int setup_map_scale_text(void)
 
 extern "C" unsigned setup_map_scales(void)
 {
-    // Tiny .. Gigantic: the count our options copy and lobby list are written for
-    return IDS_GIGANTIC - IDS_MAP_SIZE_FIRST + 1;
+    return static_cast<unsigned>(kGameMapSizeCount + EEModGetMapSizeCount());
 }
 
 extern "C" int setup_reveal_map(const ee_setup *setup)
