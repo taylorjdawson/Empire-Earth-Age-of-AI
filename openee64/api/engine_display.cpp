@@ -617,3 +617,39 @@ extern "C" uint8_t *engine_display_ambient_sounds_at(void) {
 extern "C" int tree_has_ambient(const ee_unit_type *t) {
     return layer::obj<EEUnitClass>(t)->mResourceType == kResourceWood || gModManager.FindActive("unearthed.aoc") != nullptr;
 }
+
+// Physical placements. A copied pose is just sixteen floats. The model
+// pointer is usable under the read lock, or for matching a slot at capture.
+extern "C" ee_dmg_model *unit_graphics(ee_unit *unit) {
+    return layer::as<ee_dmg_model *>(layer::obj<EEUnit>(unit)->GetModel());
+}
+extern "C" ee_model *native_copy_pose(const ee_unit *cu, float *pose) {
+    const auto& physical = layer::obj<EEComplexUnit>(cu)->mPhysicalModel;
+    write_matrix(pose, physical.GetLocation());
+    return layer::as<ee_model *>(physical.GetModel());
+}
+extern "C" uint32_t native_turret_count(const ee_unit *cu, const ee_dmg_model *graphics) {
+    const auto *unit = layer::obj<EEComplexUnit>(cu);
+    if (!graphics || !unit->mTurretAngles || unit->mNumTurretAngles <= 0) return 0;
+    auto n = layer::obj<EEGraphicObject>(graphics)->GetNumParts();
+    return static_cast<uint32_t>(std::min(n, static_cast<unsigned long>(unit->mNumTurretAngles)));
+}
+
+// Model references are not atomic. The supplying table (or locked world)
+// owns this borrow throughout Intersects. Detach it before the base destructor.
+class RenderBorrow final : public GEPhysicalModel {
+public:
+    explicit RenderBorrow(GEModel *model) { mModel = model; }
+    RenderBorrow(const RenderBorrow&) = delete;
+    RenderBorrow& operator=(const RenderBorrow&) = delete;
+    ~RenderBorrow() { mModel = nullptr; }
+};
+extern "C" int native_model_visible(const float *pose, ee_model *model, uint32_t frame, float scale) {
+    auto *source = layer::obj<GEModel>(model);
+    if (!source || frame >= source->GetFrameCount()) return 0;
+    RenderBorrow physical(source);
+    read_matrix(physical.mLocation, pose);
+    physical.SetScale(scale);
+    physical.SetFrame(frame);
+    return physical.Intersects(gViewport, gOrthographicView);
+}

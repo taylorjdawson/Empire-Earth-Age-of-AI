@@ -357,8 +357,11 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, double d, int fogged) {
     us_shatter(k, pose, &anim, &frame, &next, &fraction);
     if (!uc_corpse_on_map(k, pose)) return 0;
     if (!k->twin) rf_wreck_walked(k->u, k->serial, pose);   // render_frame.c: the camera on its wreck
-    ee_model *m = ((ee_model **)dmg_model_anim_model_at(k->gfx))[anim];
+    ee_model *m = graphics_anim_model(k->gfx, anim);
     if (!m) return 0;
+#ifdef EE_MOD_NATIVE
+    int in = native_model_visible(pose, m, frame, k->scale);
+#else
     __attribute__((aligned(8))) uint8_t pm[0x60];
     physical_model_new(pm);
     physical_model_lend_model(pm, m);
@@ -366,6 +369,7 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, double d, int fogged) {
     transform_assign(pm, pose);
     physical_model_set_scale(pm, k->scale);
     int in = units_view_call(4)(pm, opacity_viewport(), *game_camera_fixed_at()) != 0;
+#endif
     if (!in) return 0;
     opacity_consts oc = opacity_consts_now();
     ee_map *map = game_map();

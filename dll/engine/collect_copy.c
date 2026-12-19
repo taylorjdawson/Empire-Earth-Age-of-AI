@@ -43,7 +43,12 @@ typedef struct {
     uint32_t was_npv, was_pv_at, was2_npv, was2_pv_at;   // its parts' turns at was and was2 (the pool's, cp_pose_pv)
     ee_dmg_model *pm_gfx;       // its complex unit's graphics, and the slot of its anim_model that held pm's model at the
     int32_t pm_slot;            // copy (-1: none - the model no longer its graphics' table's): collect.c uc_view_cu
+#ifdef EE_MOD_NATIVE
+    float pm[16];
+    ee_model *locked_model;   // only usable on the ordinary walk under the world read lock
+#else
     __attribute__((aligned(8))) uint8_t pm[UC_PM];   // its complex unit's physical model (its pose, model, scale, frame)
+#endif
 } uc_obj;
 typedef struct {
     ee_doppelganger *d;   // as it was (the met set's)
@@ -291,9 +296,13 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
     o->cty = cty;
     o->cst = unit_get_stats(cu);
     o->cowner = unit_get_owner(cu);
+#ifdef EE_MOD_NATIVE
+    ee_model *pmm = o->locked_model = native_copy_pose(cu, o->pm);
+#else
     memcpy(o->pm, unit_matrix_at(cu), physical_model_size() < UC_PM ? physical_model_size() : UC_PM);
-    o->pm_gfx = unit_graphics(cu), o->pm_slot = -1;
     ee_model *pmm = physical_model_model(o->pm);
+#endif
+    o->pm_gfx = unit_graphics(cu), o->pm_slot = -1;
     for (int a = 0; o->pm_gfx && pmm && a < UC_ANIM_MODELS; a++)
         if (graphics_anim_model(o->pm_gfx, a) == pmm) { o->pm_slot = a; break; }
     o->cu_hp = unit_get_hp(cu);
@@ -330,8 +339,12 @@ internal void cp_obj(uc_copy *c, uc_obj *o, ee_unit *u, ee_player *me, ee_map *m
     o->sight = unit_stats_get_sight(st);
     if (build_is("aoc")) o->los = line_of_sight(cu);
     if (!o->foundation) {
+#ifdef EE_MOD_NATIVE
+        o->n_parts = native_turret_count(cu, o->pm_gfx);
+#else
         uint8_t *gc = (uint8_t *)unit_graphics(cu);
         o->n_parts = vector_size(gc + 4);
+#endif
         o->parts_at = cp_pool_add(c, unit_get_part_values(cu), o->n_parts);
         o->n_a = unit_get_list_a_n(cu);
         o->a_at = c->n_pool;

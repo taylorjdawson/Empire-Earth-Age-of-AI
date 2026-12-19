@@ -29,13 +29,20 @@ struct EEPlayer {
     bool mObserverMode = false;
     long GetEnemy(unsigned long i) const { return mEnemies[i]; }
 };
+class GE3DLine;
+#include "lle/GEPhysicalModel.h"
+class GEModel;
 struct ModelLocation {
+    GEModel *model = nullptr;
+    GEModel *GetModel() const { return model; }
     GETransformation matrix;
     float GetScale() const { return 1; }
     unsigned long GetFrame() const { return 0; }
     const GETransformation& GetLocation() const { return matrix; }
 };
 struct EEComplexUnit {
+    float *mTurretAngles = nullptr;
+    long mNumTurretAngles = 0;
     int command = 0, mRottingAwayTime = 1;
     bool mIsCloakable = false;
     float mOpacity = 1;
@@ -44,11 +51,32 @@ struct EEComplexUnit {
     int GetCommandType() const { return command; }
     int GetAnimation() const { return 0; }
 };
-struct GEModel {
+class GEModel {
+public:
+    int drops = 0;
+    GETransformation frame;
+    void Dereference() { drops++; }
+    unsigned long GetFrameCount() const { return 1; }
+    const GETransformation& GetInternalTransform(unsigned long i) const { assert(i == 0); return frame; }
     GE3DPoint GetCenterPoint() const { return GE3DPoint(0, 0, 0); }
     float GetBoundingRadius(unsigned long frame) const { assert(frame == 0); return .25f; }
 };
-struct Graphic { GEModel *mModels[1]; };
+struct Graphic {
+    GEModel *mModels[1];
+    unsigned long GetNumParts() const { return 2; }
+};
+using EEGraphicObject = Graphic;
+#include "physical.inc"
+// Observe the host sphere at the viewport boundary, with a synthetic clip rule.
+static bool orthographic;
+static float radius;
+bool GEPhysicalModel::Intersects(const GEViewport& vp, bool ortho) const {
+    assert(&vp == &gViewport);
+    orthographic = ortho;
+    GE3DPoint center;
+    GetViewSphere(center, radius);
+    return center.GetY() + radius >= vp.GetFrontClippingDistance();
+}
 struct Type {
     bool mIsObstacle = false, building = false;
     int mRottingTime = 4;
@@ -91,6 +119,65 @@ struct Mods {
     void *FindActive(const char *name) { assert(!strcmp(name, "unearthed.aoc")); return aoc ? this : nullptr; }
 } gModManager;
 #include "math.inc"
+
+#define internal static
+#define EE_MOD_NATIVE
+#define UC_ANIM_MODELS 14
+struct uc_obj {
+    float pm[16];
+    ee_model *locked_model;
+    int anim_frame, anim, pm_slot;
+    float cu_height;
+    ee_dmg_model *pm_gfx;
+    ee_unit_type *cty;
+    int x, y;
+};
+static int g_uc_during, g_uc_pm_gone, g_uc_pm_other;
+static ee_model *graphics_anim_model(ee_dmg_model *gfx, int i) {
+    assert(i == 0);
+    return layer::as<ee_model *>(layer::obj<Graphic>(gfx)->mModels[i]);
+}
+static unsigned model_get_frames(ee_model *m) { return layer::obj<GEModel>(m)->GetFrameCount(); }
+#define log_locked(...) ((void)0)
+#include "view.inc"
+
+static void placements(ee_unit *u, EEComplexUnit& complex, Graphic& graphic, GEModel& model) {
+    auto *cu = layer::as<ee_unit *>(&complex);
+    auto *gfx = unit_graphics(u);
+    assert(layer::obj<Graphic>(gfx) == &graphic);
+    float angles[3] = {};
+    complex.mTurretAngles = angles;
+    complex.mNumTurretAngles = 3;
+    assert(native_turret_count(cu, gfx) == 2);
+    complex.mNumTurretAngles = 1;
+    assert(native_turret_count(cu, gfx) == 1);
+    complex.mTurretAngles = nullptr;
+    assert(native_turret_count(cu, gfx) == 0);
+    uc_obj o{};
+    o.pm_gfx = gfx;
+    o.cu_height = 2;
+    complex.mPhysicalModel.model = &model;
+    complex.mPhysicalModel.matrix.SetY(.75f);
+    o.locked_model = native_copy_pose(cu, o.pm);
+    complex.mPhysicalModel.matrix.SetY(0);
+    assert(o.pm[7] == .75f && uc_view_cu(&o) && radius == .5f && !orthographic);
+    o.anim_frame = 4;
+    assert(!uc_view_cu(&o));
+    // A stale capture must never be consulted during a concurrent walk.
+    g_uc_during = 1;
+    o.locked_model = nullptr;
+    gOrthographicView = true;
+    assert(uc_view_cu(&o) && orthographic);
+    o.pm_slot = -1;
+    assert(uc_view_cu(&o) && g_uc_pm_other == 1);
+    graphic.mModels[0] = nullptr;
+    assert(!uc_view_cu(&o) && g_uc_pm_gone == 1);
+    graphic.mModels[0] = &model;
+    o.pm[7] = 0;
+    assert(!uc_view_cu(&o) && model.drops == 0);
+    g_uc_during = 0;
+    gOrthographicView = false;
+}
 
 static void matrices() {
     float a[16], b[16], dst[16];
@@ -148,6 +235,7 @@ int main() {
     assert(unit_holds_food(u));
     unit.resource = kResourceWood;
     assert(!unit_holds_food(u));
+    placements(u, complex, graphics, model);
     float opacity = -1;
     auto see = [&]() { return ro_units_opacity(ro, u, &opacity); };
     auto constants = opacity_consts_now();

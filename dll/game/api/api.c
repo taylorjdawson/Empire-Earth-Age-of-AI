@@ -31,6 +31,9 @@
 #ifdef EE_MOD_NATIVE
 #include "api/gen/game_api.h"
 void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom);
+ee_model *native_copy_pose(const ee_unit *cu, float *pose);
+uint32_t native_turret_count(const ee_unit *cu, const ee_dmg_model *graphics);
+int native_model_visible(const float *pose, ee_model *model, uint32_t frame, float scale);
 void *native_render_map(int index);
 void native_insert_unit(void *map, void *texture, void *record);
 void native_insert_tree(void *map, void *texture, void *record);
