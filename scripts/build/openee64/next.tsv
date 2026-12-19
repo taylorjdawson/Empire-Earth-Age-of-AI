@@ -1,4 +1,6 @@
 # Hand overrides requiring a specific target signature. Match the full parameter list before using a marked name.
+kill_credit	EEPlayer::CreditKill(EEUnit*, long)
+exit_confirm	EEExitAfterConfirmation()
 gathered_resource	EEPlayer::AddGatheredResource(long, long)
 wall_ghosts	EEBuildWallGhosts(std::vector<U2DPoint<long>, std::allocator<U2DPoint<long>>>&, std::vector<long, std::allocator<long>>&, long, EEPlayer*, float)
 place	EECPBuildManager::StartBuilding(std::pair<unsigned long, U2DPoint<long>>)

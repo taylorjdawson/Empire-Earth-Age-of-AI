@@ -308,6 +308,26 @@ extern "C" int is_airport_type(int type)
     return type == kUnitTypeAirport;
 }
 
+// over: EEPlayer::CreditKill
+extern "C" { typedef void (*kill_credit_hook)(ee_player *, ee_unit *, int, int); }
+static kill_credit_hook sKillCredit;
+extern "C" int patch_kill_stat(kill_credit_hook observe)
+{
+    if (!observe || (sKillCredit && sKillCredit != observe))
+        return 0;
+    sKillCredit = observe;
+    return 1;
+}
+
+extern "C" void (*sNext_kill_credit)(EEPlayer*, EEUnit*, long) __asm__(EE_MOD_DECORATED("?CreditKill@EEPlayer@@QEAAXPEAVEEUnit@@J@Z$next", AGE_NEXT_kill_credit));
+
+void EEPlayer::CreditKill(EEUnit* inVictim, long inSeries)
+{
+    if (sKillCredit && inVictim && (inSeries == 2 || inSeries == 3))
+        sKillCredit(layer::as<ee_player *>(this), layer::as<ee_unit *>(inVictim), static_cast<int>(inSeries), 1);
+    sNext_kill_credit(this, inVictim, inSeries);
+}
+
 // over: EEPlayer::AddGatheredResource
 // The host credits a load or mining yield through this entry before virtual AddResource.
 // A share is a transfer and uses AddResource directly, even when its recipient has a treaty.

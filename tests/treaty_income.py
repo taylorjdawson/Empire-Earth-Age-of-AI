@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as folder:
     (d / 'adapters.inc').write_text(section(ROOT / 'openee64/api/player.cpp', '// over: EEPlayer::AddGatheredResource',
                                            '// over: EEComputerPlayer::Pay'))
     (d / 'host.inc').write_text(section(ENGINE / 'src/Empire Earth/Player/EEPlayer.cpp',
-                                        'void EEPlayer::AddGatheredResource(', '// FUNCTION: EXE 0x56b08a'))
+                                        'void EEPlayer::AddGatheredResource(', '\n}') + '\n}')
     flags = ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I', d]
     subprocess.run(['clang', '-std=c11', *flags, '-c', HERE / 'treaty_income.c', '-o', d / 'share.o'], check=True)
     subprocess.run(['clang++', '-std=c++17', *flags, '-I', ENGINE / 'include', '-I', ROOT / 'openee64',

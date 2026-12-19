@@ -488,7 +488,6 @@ internal void kill_log_load(const uint8_t *b, uint32_t size) {   // (after kl_re
     }
     if (g_log) fprintf(g_log, "# persist: kill log restored, %u pairs, %u entries%s\n", pairs, entries, o < size ? " - cut short" : "");
 }
-__attribute__((used)) ee_unit *g_kill_unit;   // the dead unit: esi at the call site
 internal void eco_death(ee_unit *dead, int k, int v);   // ecolog.c: the citizen-loss log (autotest)
 internal void fleet_kill(int k, ee_unit *dead, int n);   // fleet.c: which task force had it as its target
 internal void fleet_lost(int v, ee_unit *dead);          // fleet.c: an own ship of a task force sunk
@@ -499,13 +498,15 @@ internal void rt_death(ee_unit *dead, int k);            // returns.c: what each
 internal void bd_fight_death(ee_unit *dead, int v);       // build.c: where a player loses its soldiers
 internal void sn_death(ee_unit *dead);                    // stations.c: a soldier of a push killed, by aircraft or not (WITH THE PUSH'S SKY)
 internal void fy_death(ee_unit *dead);                    // ferry.c: a transport lost - what it was doing, what sank it
-__attribute__((used)) void __thiscall hook_kill_stat(ee_player_stats *stats, int n, int d) {
-    ee_player *owner = g_kill_unit ? unit_get_owner(g_kill_unit) : NULL;
-    if (stats && owner && (n == 2 || n == 3)) {
-        int k = pidx(player_of_stats(stats)), v = pidx(owner);
+// Observe a credit before the game's own write. Keep the victim on the stack
+// so a nested death cannot replace it while notifying the other AI systems.
+internal void record_kill_stat(ee_player *killer, ee_unit *dead, int n, int d) {
+    ee_player *owner = dead ? unit_get_owner(dead) : NULL;
+    if (killer && owner && (n == 2 || n == 3)) {
+        int k = pidx(killer), v = pidx(owner);
         uint32_t m = game_time() / 60000u + 1, b = m % KILLS_RING;
         if (g_kills_min_t[b] != m) { memset(g_kills_min[b], 0, sizeof g_kills_min[b]); g_kills_min_t[b] = m; }
-        ee_unit_type *td = unit_get_type_data(g_kill_unit);
+        ee_unit_type *td = unit_get_type_data(dead);
         int c = n == 2 ? K_BUILDINGS : kill_kind(td);
         g_kills[k][v][c] += (uint32_t)d;
         if (n == 3 && td && unit_type_get_class_id(td) == CLS_NAVAL_CITIZEN) g_nv_boat_kills[k][v] += (uint32_t)d;
@@ -515,23 +516,29 @@ __attribute__((used)) void __thiscall hook_kill_stat(ee_player_stats *stats, int
         g_kills_min[b][k][v][c] += (uint16_t)d;
         if (td) kl_add(k, v, unit_type_get_id(td), d);
         contact_hit(k, v);   // (ai/contact.c FIRST CONTACT: a fight is a meeting)
-        fleet_kill(k, g_kill_unit, n);
-        if (n == 3) fleet_lost(v, g_kill_unit);
-        if (n == 3) mass_death(g_kill_unit);
-        if (n == 3) cover_death(g_kill_unit, k);
-        if (n == 3) bd_fight_death(g_kill_unit, v);
-        if (n == 3) sn_death(g_kill_unit);
-        if (n == 3) fy_death(g_kill_unit);
-        if (n == 3) eco_death(g_kill_unit, k, v);
-        if (n == 3) mt_death(g_kill_unit);
-        rt_death(g_kill_unit, k);
+        fleet_kill(k, dead, n);
+        if (n == 3) fleet_lost(v, dead);
+        if (n == 3) mass_death(dead);
+        if (n == 3) cover_death(dead, k);
+        if (n == 3) bd_fight_death(dead, v);
+        if (n == 3) sn_death(dead);
+        if (n == 3) fy_death(dead);
+        if (n == 3) eco_death(dead, k, v);
+        if (n == 3) mt_death(dead);
+        rt_death(dead, k);
     }
+}
+#ifndef EE_MOD_NATIVE
+__attribute__((used)) ee_unit *g_kill_unit;   // the dead unit: esi at the call site
+__attribute__((used)) void __thiscall hook_kill_stat(ee_player_stats *stats, int n, int d) {
+    record_kill_stat(stats ? player_of_stats(stats) : NULL, g_kill_unit, n, d);
     player_stats_add(stats, n, d);
 }
 __attribute__((naked, used)) void kill_stat_thunk(void) {
     X86_THUNK("movl %esi, _g_kill_unit\n\t"
             "jmp _hook_kill_stat");
 }
+#endif
 // the strongest player the AI is at war with (or 0)
 internal int strongest_enemy(ee_player *pl, int ai) {
     int best = 0;
@@ -2982,7 +2989,11 @@ internal void diplo_install(const char *test_ini) {
     if (g_texts_missing) g_ai_diplomacy = g_surrender = g_blocks = g_stance_lines = g_auto_victory = 0;   // they speak (texts.c)
     int ok = patch_msg_pay_tribute(hook_tribute);
     int chat = patch_msg_ingame_chat(hook_ingame_chat);
+#ifdef EE_MOD_NATIVE
+    BOOL kills = patch_kill_stat(record_kill_stat);
+#else
     BOOL kills = patch_kill_stat(kill_stat_thunk);
+#endif
     if (g_log) fprintf(g_log, "# diplomacy: kills by pair %s\n", kills ? "ok" : "FAILED");
     int leave = patch_msg_resign(hook_resign) + patch_exit_confirm(hook_exit_confirm);
     int screen = patch_diplomacy_open(hook_diplomacy_open);

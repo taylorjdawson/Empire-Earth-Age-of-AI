@@ -390,11 +390,33 @@ extern "C" void error_box(void *parent, void *text, int a, int b, void *on_ok, i
                                                     layer::as<EEUIFErrorCallback>(on_ok), c != 0);
 }
 
+// over: EEExitAfterConfirmation
+static void (*sExitConfirm)(void);
+extern "C" int patch_exit_confirm(void (*hook)(void))
+{
+    if (!hook || (sExitConfirm && sExitConfirm != hook))
+        return 0;
+    sExitConfirm = hook;
+    return 1;
+}
+
+extern "C" void (*sNext_exit_confirm)(void) __asm__(EE_MOD_DECORATED("?EEExitAfterConfirmation@@YAXXZ$next", AGE_NEXT_exit_confirm));
+
+void EEExitAfterConfirmation()
+{
+    if (sExitConfirm)
+        sExitConfirm();
+    else
+        sNext_exit_confirm();
+}
+
+// The diplo exit command can call the hook without first showing the question.
+// Keep the original session checks on that path as well.
 extern "C" void exit_confirm(void) {
     UWideString theMessage;
     if (!(gCommunications->IsServer() ? static_cast<NESynchronousServer*>(gCommunications)->IsMigrating()
                                       : static_cast<NESynchronousClient*>(gCommunications)->IsPlaybackRecordingSession()))
-        EEExitGame();
+        sNext_exit_confirm();
     else {
         gResource->GetString(IDS_YOU_CANNOT_EXIT_GAME_WHILE, theMessage);
         gUIManager->DisplayMessage(theMessage, true, NULL, 0, true);

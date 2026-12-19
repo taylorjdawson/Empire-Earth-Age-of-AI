@@ -171,9 +171,12 @@ internal inline int patch_human_stock_add(player_stock_add_fn h) {
 internal inline int stock_add_gathered(const void *ret) {
     return ret == (const void *)player_deposit_add_ret_at() || ret == (const void *)player_mining_add_ret_at();
 }
-// the maintenance's deletion of units for room (the navy keeps its ships: fleet.c)
-// a kill counted in the statistics (diplo.c - a thunk)
+// A credited kill. OpenEE64 passes the credited player and victim explicitly.
+#ifdef EE_MOD_NATIVE
+int patch_kill_stat(void (*observe)(ee_player *, ee_unit *, int, int));
+#else
 internal inline int patch_kill_stat(thunk_fn thunk) { return patch_call(data_player_call_kill_stat, (uintptr_t)fn_player_stats_add, (void *)thunk); }
+#endif
 // ART OF CONQUEST'S CIVILIZATION POWERS (engine/civ_powers.c): has_civ_power and apply_civ_attribute sent to the hooks
 // at their starts (push ebp; mov ebp, esp; push ecx; mov eax, [ebp + 8] - and sub esp, 0xC), the originals through
 // *has_orig / *apply_orig. 0: a build without them, or code not as expected
