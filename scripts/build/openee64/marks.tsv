@@ -113,3 +113,8 @@ patch_key_scroll_execute	EEUIEKeyboardScroll::ProcessEvent	long EEUIEKeyboardScr
 patch_hot_key_zoom_execute	EEUIEHotKeyZoom::ProcessEvent	long EEUIEHotKeyZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEScrollZoomEvents.cpp
 patch_grab_scroll_execute	EEUIEGrabScroll::ProcessEvent	long EEUIEGrabScroll::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEScrollZoomEvents.cpp
 patch_wheel_zoom_execute	EEUIEWheelZoom::ProcessEvent	long EEUIEWheelZoom::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEWheelZoom.cpp
+native_map_records	WriteSaveGame	long WriteSaveGame(const UString& inName, unsigned long inTime, FSFile& inFile, FSFile& inOther)	src/Empire Earth/Persistent/EESaveLoad.cpp
+patch_load_file	EEGameStateLoader::Load	bool EEGameStateLoader::Load(FSFile& inFile)	src/Empire Earth/Persistent/EEGameStateLoader.cpp
+native_map_records	EELoadGameStateMemory	long EELoadGameStateMemory(FSMemoryFile& ioMemory, FSFile& inFile)	src/Empire Earth/Persistent/EEGameStateLoader.cpp
+native_selection_install	EEMSelectUnits::PackUnits	void EEMSelectUnits::PackUnits(std::vector<unsigned long>& inUnits, unsigned long inOwner)	src/Empire Earth/Communications/EEMessage.cpp
+native_selection_install	EEPlayer::ExecuteLocalSelection	void EEPlayer::ExecuteLocalSelection(NEMessage* inMessage, bool inAudible)	src/Empire Earth/Player/EEPlayer.cpp

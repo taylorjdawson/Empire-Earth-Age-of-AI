@@ -211,7 +211,9 @@ internal void __thiscall hook_tp_color_table(void *mesh, void *colors) {
         memcpy(g_tp_base[s], mesh_color(mesh, s), sizeof g_tp_base[s]);
     }
     uint32_t len = 0;
-    unsigned skipped = tp_parse((g_tp_setup_in_load = map_file_loading()) ? mf_record("TPAL", &len) : NULL, len);
+    g_tp_setup_in_load = map_file_loading();
+    const uint8_t *record = g_tp_setup_in_load ? mf_record("TPAL", &len) : NULL;
+    unsigned skipped = tp_parse(record, len);
     tp_apply(mesh);
     tp_register(mesh);
     if (g_log) fprintf(g_log, "# terrain palette: %u of %u colour sets share an earlier one's slots, %u slots free; the map's own colours %u, colour types %u%s\n",

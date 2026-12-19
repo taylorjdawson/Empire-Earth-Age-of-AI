@@ -8,6 +8,16 @@
 // (2026-11-05: a howitzer fired every half second, the hunters never landed a blow). On: the main path's lookups go
 // through two paths of their own - AoC's directory and archive, then the 2017 update's - so AoC's files come first,
 // loose or packed, and the 2017 update's loose ones still beat its archive.
+#ifdef EE_MOD_NATIVE
+// Native AoC is a simulation mod. Its files were resolved by data_mod.py before the game's search path
+// was made. EEModAddDataDirectories puts these ahead of the game. Reordering the path here would also
+// reorder other simulation mods, and could never recover a shadowed file from the original installs.
+internal void data_order_install(void) {
+    if (!native_economy_aoc() || !g_set.aoc_data_order) return;
+    if (g_log) fprintf(g_log, "# data order: native AoC uses prepared mod data. For archive priority build "
+                              "from both installs with data_mod.py make --aoc-data-order on all peers.\n");
+}
+#else
 internal void *g_do_main, *g_do_paths[2];
 internal volatile LONG g_do_state;   // 0 not built, 1 building, 2 in use, -1 the main path isn't the two roots expected
 internal int g_do_found;             // the 2017 update's install found again and added to the path's end (original_find)
@@ -87,4 +97,4 @@ internal void data_order_install(void) {
     int ok = patch_fs_find(hook_fs_find);
     if (g_log) fprintf(g_log, "# data order: aoc_data_order=1 (%s)\n", ok ? "FindFile hooked" : "FAILED: FindFile not as expected");
 }
-
+#endif

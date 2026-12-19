@@ -14,15 +14,61 @@
 internal int g_big_selection = 1;
 internal unsigned g_sel_last_in, g_sel_last_out;   // tests: units found / packed by the last pack
 internal unsigned g_sel_last_msgs, g_sel_quieted;   // tests: messages the last big selection went as, sounds left out
+#ifndef EE_MOD_NATIVE
 internal uint32_t *g_sel_ids;                       // the last pack's ids, sorted; g_sel_at .. g_sel_n not packed yet
 internal unsigned g_sel_room, g_sel_n, g_sel_at;
 internal uint8_t *g_sel_rest_out;                   // the packed bytes of the message the rest belongs to
 internal int g_sel_more, g_sel_quiet;               // packing an add from the rest / sending the adds
+#endif
 
 internal int sel_cmp(const void *a, const void *b) {
     uint32_t x = (*(const uint32_t *)a >> 8) & 0xFFFF, y = (*(const uint32_t *)b >> 8) & 0xFFFF;
     return x < y ? -1 : x > y;
 }
+// Shared byte encoder. The caller owns the list and the message's remaining IDs.
+internal uint8_t sel_encode(const uint32_t *ids, unsigned n, unsigned *at, uint32_t player_byte, uint8_t *out) {
+    unsigned i = *at, pos = 0;
+    out[pos++] = (uint8_t)player_byte;
+    while (i < n) {
+        uint32_t pre = (ids[i] >> 8) & 0xFFFF;
+        unsigned run = 0;
+        while (i + run < n && run < 63 && ((ids[i + run] >> 8) & 0xFFFF) == pre) run++;
+        unsigned head = pre == 0 ? 1 : pre < 0x100 ? 2 : 3;
+        if (pos + head + 1 > 255) break;
+        if (pos + head + run > 255) run = 255 - pos - head;
+        if (pre == 0) out[pos++] = (uint8_t)run;
+        else if (pre < 0x100) { out[pos++] = (uint8_t)(0x40 | run); out[pos++] = (uint8_t)pre; }
+        else { out[pos++] = (uint8_t)(0x80 | run); out[pos++] = (uint8_t)(pre >> 8); out[pos++] = (uint8_t)pre; }
+        for (unsigned k = 0; k < run; k++) out[pos++] = (uint8_t)ids[i + k];
+        i += run;
+    }
+    if (pos == 1) out[pos++] = 0xFF;
+    *at = i;
+    return (uint8_t)pos;
+}
+
+#ifdef EE_MOD_NATIVE
+extern void native_selection_install(uint8_t (*pack)(uint32_t *, unsigned, uint32_t, uint8_t *, unsigned *, int),
+                                     void (*quiet)(void));
+extern int native_selection_test(ee_player *player, float *rect, int use_view, int type, unsigned *found,
+                                  unsigned *packed, unsigned *bytes);
+
+// A continuation receives this message's already sorted suffix. Never keep its address across messages.
+internal uint8_t sel_native_pack(uint32_t *ids, unsigned n, uint32_t owner, uint8_t *out, unsigned *packed, int more) {
+    if (!more) {
+        sim_sort(ids, n, sizeof *ids, sel_cmp);
+        g_sel_last_in = n;
+        g_sel_last_msgs = g_sel_last_out = g_sel_quieted = 0;
+    }
+    *packed = 0;
+    uint8_t bytes = sel_encode(ids, n, packed, owner, out);
+    g_sel_last_out += *packed;
+    ++g_sel_last_msgs;
+    return bytes;
+}
+
+internal void sel_native_quiet(void) { ++g_sel_quieted; }
+#else
 internal unsigned __cdecl hook_sel_pack(uint8_t *list, uint32_t player_byte, uint8_t *out) {
     if (!g_big_selection)
         return sel_pack(list, player_byte, out);
@@ -45,27 +91,10 @@ internal unsigned __cdecl hook_sel_pack(uint8_t *list, uint32_t player_byte, uin
         g_sel_last_in = n;
         g_sel_last_out = 0;
     }
-    uint32_t *ids = g_sel_ids;
-    unsigned n = g_sel_n, pos = 0, i = g_sel_at;
-    out[pos++] = (uint8_t)player_byte;
-    while (i < n) {
-        uint32_t pre = (ids[i] >> 8) & 0xFFFF;
-        unsigned run = 0;
-        while (i + run < n && run < 63 && ((ids[i + run] >> 8) & 0xFFFF) == pre) run++;
-        unsigned head = pre == 0 ? 1 : pre < 0x100 ? 2 : 3;
-        if (pos + head + 1 > 255) break;
-        if (pos + head + run > 255) run = 255 - pos - head;
-        if (pre == 0) out[pos++] = (uint8_t)run;
-        else if (pre < 0x100) { out[pos++] = (uint8_t)(0x40 | run); out[pos++] = (uint8_t)pre; }
-        else { out[pos++] = (uint8_t)(0x80 | run); out[pos++] = (uint8_t)(pre >> 8); out[pos++] = (uint8_t)pre; }
-        for (unsigned k = 0; k < run; k++) out[pos++] = (uint8_t)ids[i + k];
-        i += run;
-        g_sel_last_out += run;
-    }
-    if (pos == 1) out[pos++] = 0xFF;
-    g_sel_at = i;
-    g_sel_rest_out = i < n ? out : NULL;
-    return pos & 0xFF;
+    uint8_t bytes = sel_encode(g_sel_ids, g_sel_n, &g_sel_at, player_byte, out);
+    g_sel_last_out = g_sel_at;
+    g_sel_rest_out = g_sel_at < g_sel_n ? out : NULL;
+    return bytes;
 }
 
 // the lasso's send: its message, then the rest of a big selection as adds - made by the message's constructor as
@@ -106,6 +135,8 @@ internal uint32_t __cdecl hook_selection_sound(ee_player *pl, void *sound) {
     return play_local(pl, sound);
 }
 
+#endif
+
 // seltest T [x0 y0 x1 y1]: builds the double-click message for unit type T (the screen rectangle 0x8D2778, or the
 // given one) for the local player without sending it: units found, packed, unpacked. Tests.
 internal void cmd_seltest(char *out, const char *args) {
@@ -118,6 +149,19 @@ internal void cmd_seltest(char *out, const char *args) {
     }
     int type = 0;
     float r[4];
+#ifdef EE_MOD_NATIVE
+    ee_player *pl = local_player();
+    int *grp = pl ? player_get_selected_group(pl) : NULL;
+    if (!grp) { REPLY("no local selection\n"); return; }
+    unsigned found, packed, bytes;
+    int use_view = sscanf(args, "%d %f %f %f %f", &type, &r[0], &r[1], &r[2], &r[3]) < 5;
+    if (!native_selection_test(pl, r, use_view, type, &found, &packed, &bytes)) {
+        REPLY("seltest needs a single-player game\n");
+        return;
+    }
+    REPLY("rect %.0f %.0f %.0f %.0f: found %u, packed %u in %u bytes, unpacked %u (big_selection %d), selected %u\n",
+          r[0], r[1], r[2], r[3], found, packed, bytes, packed, g_big_selection, group_count(grp));
+#else
     if (sscanf(args, "%d %f %f %f %f", &type, &r[0], &r[1], &r[2], &r[3]) < 5) memcpy(r, select_rect(), sizeof r);
     static __attribute__((aligned(8))) uint8_t mem[0x140];
     memset(mem, 0, sizeof mem);
@@ -136,10 +180,15 @@ internal void cmd_seltest(char *out, const char *args) {
         REPLY(", selected %u", group_count(grp));
     }
     REPLY("\n");
+#endif
 }
 
 internal void select_install(void) {
     g_big_selection = g_set.big_selection;
+#ifdef EE_MOD_NATIVE
+    native_selection_install(g_big_selection ? sel_native_pack : NULL, g_big_selection ? sel_native_quiet : NULL);
+    if (g_log) fprintf(g_log, "# selection: big_selection=%d (native lasso continuations)\n", g_big_selection);
+#else
     int of = 0;
     BOOL ok = patch_sel_pack(hook_sel_pack);
     int more = 0;
@@ -149,4 +198,5 @@ internal void select_install(void) {
     }
     if (g_log) fprintf(g_log, "# selection: big_selection=%d (hook %s, the rest as adds %s)\n", g_big_selection,
                        ok ? "ok" : "FAILED", more ? "ok" : g_big_selection ? "FAILED" : "off");
+#endif
 }
