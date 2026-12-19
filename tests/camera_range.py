@@ -68,9 +68,13 @@ def adapter(src, start, last):
 
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
+    ui = (api / 'ui.cpp').read_text()
+    shared = 'extern "C" void ui_form_add_press_hotkey('
+    assert ui.count(shared) == 1
+    hotkey = ui[ui.index(shared):ui.index('\n}', ui.index(shared)) + 2]
     camera = (root / 'dll/engine/camera.c').read_text()
     display = (root / 'dll/engine/display.c').read_text()
-    (path / 'adapters.inc').write_text(adapter('engine_display.cpp', 'EEGetCameraRange', 'float EEGetCameraRange(')
+    (path / 'adapters.inc').write_text(hotkey + '\n' + adapter('engine_display.cpp', 'EEGetCameraRange', 'float EEGetCameraRange(')
                                        + '\n' + adapter('ui.cpp', 'EECreateEditorForm', 'uint32_t eeuie_grab_scroll_execute('))
     constants = re.findall(r'^#define CAM_(?:FAR_OLD|FAR_PER_TILE|FAR_PER_TILE_OWN|KEY_STEP) .*', camera, re.M)
     (path / 'constants.inc').write_text('\n'.join(constants))

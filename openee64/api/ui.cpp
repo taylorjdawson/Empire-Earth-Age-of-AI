@@ -1178,12 +1178,6 @@ extern "C" void ui_form_add_hotkey(void *form, unsigned long key, void *ev)
                                         nullptr, nullptr, 0, true);
 }
 
-extern "C" void ui_form_add_press_hotkey(void *form, unsigned long key, void *ev)
-{
-    layer::obj<UIForm>(form)->AddHotKey(key, kKeyNone, kKeyNone, kKeyNone, layer::obj<UIEvent>(ev), nullptr,
-                                        nullptr, nullptr, 0, false);
-}
-
 extern "C" void ui_form_add_ctrl_hotkey(void *form, unsigned long key, void *ev)
 {
     layer::obj<UIForm>(form)->AddHotKey(key, kKeyControl, kKeyNone, kKeyNone, layer::obj<UIEvent>(ev), nullptr,
