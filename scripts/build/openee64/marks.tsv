@@ -227,3 +227,4 @@ patch_missile_aim	EEFindMissileLocation	void EEFindMissileLocation(EEComplexUnit
 native_reload	EEComplexUnit::StartReloadTimer	void EEComplexUnit::StartReloadTimer(long inReloadTime)	src/Empire Earth/Units/EEComplexUnit.cpp
 patch_order_marks_all	EEGroupMarkerLimitReached	bool EEGroupMarkerLimitReached(long inCount)	src/Empire Earth/Communications/EEClient.cpp
 native_game_strings	EEModGetText	bool EEModGetText(long inID, UWideString& outString)	src/Empire Earth/Mods/EEModStrings.cpp
+native_map_size	EEUseGiganticPathSectors	bool EEUseGiganticPathSectors(long inSide)	src/Empire Earth/AI Thread/EEAIContinentManager.cpp
