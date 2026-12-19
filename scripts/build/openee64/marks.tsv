@@ -42,6 +42,7 @@ patch_msg_stop	EEMStopActiveGroup::Execute	void EEMStopActiveGroup::Execute()	sr
 patch_msg_halt	EEMHaltSelectedGroup::Execute	void EEMHaltSelectedGroup::Execute()	src/Empire Earth/Communications/EEMessage.cpp
 patch_damage_tables	EEToHitTable::GetAttackFactor	float EEToHitTable::GetAttackFactor(long inKind, EEUnitClass* inClass, unsigned long inPlayer, unsigned long inTargetPlayer)	src/Empire Earth/Database/EETerrainTypeTable.cpp
 patch_map_dims	EEGameOptions::GetMapDimensions	void EEGameOptions::GetMapDimensions(long& outWidth, long& outHeight)	src/Empire Earth/Empire Earth/EEGameOptions.cpp
+patch_formation_goals	EEActiveGroup::MakeSlotGoal	EEUnitGoal* EEActiveGroup::MakeSlotGoal(EEComplexUnit* inUnit, EEUGLocation* inOrder, const GE3DPoint& inLocation, float inHeading)	src/Empire Earth/Units/EEActiveGroup.cpp
 patch_formation_slots	EEFormation::Arrange	void EEFormation::Arrange(EEGroup* inGroup, std::vector<EEFormationSlot>& outSlots)	src/Empire Earth/Formations/EEFormation.cpp
 patch_click_mark	EEEffectManager::CreateEffect	long EEEffectManager::CreateEffect(EEUnit* inUnit, GE3DPoint& inLocation, EEGraphicEffect* inEffect,	src/Empire Earth/Graphics Thread/EEEffectManager.cpp
 patch_draw_record_fill	EERenderObject::FillUnit	void EERenderObject::FillUnit(EEUnit* inUnit, EERenderUnit* outUnit, EERenderUnitMap& ioMap, EERenderFrameInfo& ioInfo)	src/Empire Earth/Graphics Thread/EERenderObject.cpp

@@ -157,18 +157,61 @@ extern "C" void fslot_set_pos(void *s, vec3 p)
 // EEFormation::Arrange: his patch_formation_slots (hook_formation_slots, dll/engine/groupmove.c)
 extern "C" { typedef void (*formation_slots_hook)(void *formation, void *group, void *slots); }
 static formation_slots_hook sHook_formation_slots;
-// Refused while his patch_slot_goal has no place on OpenEE64 (the slot goal's own function in
-// EEActiveGroup::LayOutFormation): his slots without his slot goals send units to spots planned for other units,
-// and his install (groupmove.c) switches the whole feature off cleanly when this one does not take.
-extern "C" int patch_formation_slots(formation_slots_hook h) { (void)h; return 0; }
+#include "api/formation.h"
+static formation_target_hook sTarget;
+static formation_ready_hook sReady;
+
+extern "C" int patch_formation_slots(formation_slots_hook h)
+{
+    sHook_formation_slots = h;
+    sTarget = NULL;
+    sReady = NULL;
+    return h != NULL;
+}
+
+extern "C" int patch_formation_goals(formation_target_hook target, formation_ready_hook ready)
+{
+    sTarget = target;
+    sReady = ready;
+    return sHook_formation_slots && target && ready;
+}
+
+static bool formationInstalled()
+{
+    return sHook_formation_slots && sTarget && sReady;
+}
+
 extern "C" void (*sNext_formation_slots)(EEFormation*, EEGroup*, std::vector<EEFormationSlot>&) __asm__(EE_MOD_DECORATED("?Arrange@EEFormation@@UEAAXPEAVEEGroup@@AEAV?$vector@UEEFormationSlot@@V?$allocator@UEEFormationSlot@@@std@@@std@@@Z$next", AGE_NEXT_formation_slots));
 void EEFormation::Arrange(EEGroup* inGroup, std::vector<EEFormationSlot>& outSlots)
 {
-    if (sHook_formation_slots == NULL) { sNext_formation_slots(this, inGroup, outSlots); return; }
+    if (!formationInstalled()) { sNext_formation_slots(this, inGroup, outSlots); return; }
     sHook_formation_slots(this, inGroup, &outSlots);
 }
 // the game's slots, as his hook calls them first
 extern "C" void formation_slots(void *formation, void *group, void *slots)
 {
     sNext_formation_slots(layer::obj<EEFormation>(formation), layer::obj<EEGroup>(group), *layer::obj<std::vector<EEFormationSlot> >(slots));
+}
+
+// over: EEActiveGroup::MakeSlotGoal
+// Both editions can reassign mUnit after Arrange. Use the final unit directly,
+// preserving the paired slot's height and the engine's goal construction.
+extern "C" EEUnitGoal* (*sNext_formation_goals)(EEActiveGroup*, EEComplexUnit*, EEUGLocation*, const GE3DPoint&, float)
+    __asm__(EE_MOD_DECORATED("?MakeSlotGoal@EEActiveGroup@@QEAAPEAVEEUnitGoal@@PEAVEEComplexUnit@@PEAVEEUGLocation@@AEBVGE3DPoint@@M@Z$next", AGE_NEXT_formation_goals));
+
+EEUnitGoal* EEActiveGroup::MakeSlotGoal(EEComplexUnit* inUnit, EEUGLocation* inOrder, const GE3DPoint& inLocation,
+                                        float inHeading)
+{
+    ee_unit* unit = layer::as<ee_unit*>(inUnit);
+    vec2 point;
+    uint32_t facing;
+    if (!formationInstalled() || !sTarget(static_cast<EEGroup*>(this), unit, &point, &facing))
+        return sNext_formation_goals(this, inUnit, inOrder, inLocation, inHeading);
+    float heading;
+    memcpy(&heading, &facing, sizeof heading);
+    GE3DPoint location(point.x, point.y, inLocation.mZ);
+    EEUnitGoal* goal = sNext_formation_goals(this, inUnit, inOrder, location, heading);
+    if (goal)
+        sReady(unit, layer::as<ee_goal*>(goal), point, facing);
+    return goal;
 }
