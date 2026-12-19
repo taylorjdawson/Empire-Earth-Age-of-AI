@@ -85,6 +85,15 @@ def report_callers(gaps):
 
 
 class CallerReport(unittest.TestCase):
+    def test_required_native_calls(self):
+        calls = check.REQUIRED_CALLS
+        self.assertFalse(check.binding_gaps(calls, set()))
+        for name, sites in calls.items():
+            self.assertEqual(check.binding_gaps(calls, {name}), {name})
+            for site in sites:
+                broken = {**calls, name: sites - {site}}
+                self.assertEqual(check.binding_gaps(broken, set()), {name})
+
     def test_engine_ownership(self):
         shared = ['engine/editor_orders.c:go', 'engine/camera.c:move', 'test/screen.c:run']
         work = engine_work({'mouse': shared + shared, 'other': ['test/a.c:probe'],
@@ -239,7 +248,7 @@ class Arm64Control(unittest.TestCase):
         out = t.out / 'game'
         symbol = '_ZN8EEPlayer19AddGatheredResourceEll'
         marks = json.loads((out / 'overridable.json').read_text())
-        # Five new typed entries, plus the earlier gather hook. Preserve the
+        # Seventeen typed entries, plus the earlier gather hook. Preserve the
         # entire ordered baseline and require every added symbol exactly once.
         extra = {
             '_ZN26EECPIntelligencePlayerFile9CountUnitEP16EEComputerPlayerP6EEUnitb':
@@ -250,6 +259,30 @@ class Arm64Control(unittest.TestCase):
                 ('ai', 'void (ptr, ptr)', 'User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp'),
             '_Z20EEGetDamageTagPointsP15EEGraphicObjectml':
                 ('presentation', 'ptr (ptr, i64, i64)', 'Data Pre-Loading Thread/EEGraphicObject.cpp'),
+            '_Z16EEGetCameraRangel':
+                ('presentation', 'float (i64)', 'Empire Earth/EECameraControl.cpp'),
+            '_ZN15EEUIEGrabScroll12ProcessEventEP6UIFormP8UIEntity':
+                ('presentation', 'i64 (ptr, ptr, ptr)', 'UI Events/EEUIEScrollZoomEvents.cpp'),
+            '_ZN19EEUIEKeyboardScroll12ProcessEventEP6UIFormP8UIEntity':
+                ('presentation', 'i64 (ptr, ptr, ptr)', 'UI Events/EEUIEScrollZoomEvents.cpp'),
+            '_ZN15EEUIEHotKeyZoom12ProcessEventEP6UIFormP8UIEntity':
+                ('presentation', 'i64 (ptr, ptr, ptr)', 'UI Events/EEUIEScrollZoomEvents.cpp'),
+            '_Z14EEPruneSummaryP6UGraph':
+                ('presentation', 'void (ptr)', 'UI Events/EEUIEPostGameSummaryEvents.cpp'),
+            '_Z16EECombineSummaryP6UGraphPKS_S0_':
+                ('presentation', 'void (ptr, ptr, ptr)', 'UI Events/EEUIEPostGameSummaryEvents.cpp'),
+            '_ZN14EEUIEWheelZoom12ProcessEventEP6UIFormP8UIEntity':
+                ('presentation', 'i64 (ptr, ptr, ptr)', 'UI Events/EEUIEWheelZoom.cpp'),
+            '_ZN23EEUIEMGDisplayDiplomacy12ProcessEventEP6UIFormP8UIEntity':
+                ('presentation', 'i64 (ptr, ptr, ptr)', 'UI Events/EEUIEMainGameEvents.cpp'),
+            '_Z18EECreateEditorFormP9UIManager':
+                ('presentation', 'ptr (ptr)', 'User Interface Thread/EEUIManager.cpp'),
+            '_Z20EEAppendSummaryPointP12UGraphSeriesRK8U2DPointIlE':
+                ('presentation', 'void (ptr, ptr)', 'User Interface Thread/EEUIPGSLineGraph.cpp'),
+            '_Z14EEResizeEditorP15EEUserInterfacemm':
+                ('presentation', 'void (ptr, i64, i64)', 'User Interface Thread/EEUserInterface.cpp'),
+            '_ZN11EERandomMap10InitializeERK10FSFileSpec':
+                ('simulation', 'i64 (ptr)', 'Random Map/EERandomMap.cpp'),
         }
         added = set(extra) | {symbol}
         self.assertEqual([e for e in marks if e['name'] not in added], control['marks'])
@@ -277,12 +310,12 @@ class Arm64Control(unittest.TestCase):
         new_exports.update({check.SUBGROUP_POP, check.PANE_SETTER, '_Z13UIGetPaneClipv'})
         self.assertEqual(set(plat.exported), set(control['exports']) | new_exports)
         self.assertEqual(sha256((out / 'overridable.json').read_bytes()).hexdigest(),
-                         '08f460d7d9a47ecad91ee61a21dd27cc883fdc6a05e7810374ff5a729e8eddbe')
+                         'dc88d43c606ad4ba71aa3c0e604c21a7adf3a2498a21f9b268a6e8328fdb3b1f')
         symbols = ''.join('_' + n + '\n' for n in sorted(plat.exported))
         self.assertEqual(sha256(symbols.encode()).hexdigest(),
-                         '3a55d6ad44b5c068e05d8e8149eef8385990c82174691c9d4b83a6ba24c77e82')
+                         '2ffd199a7a635b598a0703736b5c66534f86e5f54f18d18067d5e2edb11c8092')
         texts = check.compile_ir(plat, gen.MOD, 2)
-        self.assertEqual(len(texts), 55)
+        self.assertEqual(len(texts), 57)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         report_callers(gaps)
@@ -310,6 +343,18 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(gathered['next'], {symbol: 'api/player.cpp'})
         self.assertFalse(gaps['no_override'])
         additions = {
+            'EEAppendSummaryPoint': 'api/summary.cpp',
+            'EECombineSummary': 'api/summary.cpp',
+            'EECreateEditorForm': 'api/ui.cpp',
+            'EEGetCameraRange': 'api/engine_display.cpp',
+            'EEPruneSummary': 'api/summary.cpp',
+            'EERandomMap::Initialize': 'api/random_map.cpp',
+            'EEResizeEditor': 'api/ui.cpp',
+            'EEUIEGrabScroll::ProcessEvent': 'api/ui.cpp',
+            'EEUIEHotKeyZoom::ProcessEvent': 'api/ui.cpp',
+            'EEUIEKeyboardScroll::ProcessEvent': 'api/ui.cpp',
+            'EEUIEMGDisplayDiplomacy::ProcessEvent': 'api/ui.cpp',
+            'EEUIEWheelZoom::ProcessEvent': 'api/ui.cpp',
             'EECPUnitManager::Update': 'api/ai_managers.cpp',
             'EECPPersonnel::UnloadTransport': 'api/unit.cpp',
             'EECPResourceManager::FerryGatherers': 'api/unit.cpp',
@@ -350,7 +395,7 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 127)
+        self.assertEqual(len(overrides), 139)
         self.assertLessEqual(set(extra), overrides)
         self.assertEqual(overrides, labels)
         targets = {override_texts.demangled(n) for n in overrides}
@@ -366,24 +411,34 @@ class Arm64Control(unittest.TestCase):
         # guard its initialization. The native research log no longer reads a stack frame.
         guards = {'__cxa_guard_acquire', '__cxa_guard_release', '__cxa_guard_abort'}
         expected_externals = set(control['other_externals']) - bound - {'llvm.frameaddress.p0'}
-        # Test new array operators with a standalone arm64 SDK link probe.
+        # Test allocation operators with a standalone arm64 SDK link probe.
         # No module objects or game code enter the probe.
         allocation = {'_ZnamRKSt9nothrow_t': 'native_tree_list', '_ZdaPvm': 'native_tree_delete',
                       '_ZdaPvRKSt9nothrow_t': 'native_tree_list'}
+        # The host render list uses libc++ stable sort for both record types.
+        sort_allocation = {'_ZdlPvSt11align_val_t', '_ZnwmRKSt9nothrow_t'}
         with tempfile.TemporaryDirectory() as folder:
-            probe = Path(folder) / 'array-probe'
+            probe = Path(folder) / 'allocation-probe'
             subprocess.run(['clang++', '-arch', 'arm64', '-mmacosx-version-min=11.0',
-                            *['-Wl,-u,_' + name for name in allocation], '-x', 'c++', '-', '-o', probe],
+                            *['-Wl,-u,_' + name for name in sorted(set(allocation) | sort_allocation)], '-x', 'c++', '-', '-o', probe],
                            input='int main() {}', text=True, check=True)
             imports = subprocess.check_output(['nm', '-uj', probe], text=True).splitlines()
             for name, site in allocation.items():
                 self.assertIn('_' + name, imports)
                 self.assertEqual(set(result['direct_calls'][name]), {'api/hooks_render.cpp:' + site})
+            for name in sort_allocation:
+                self.assertIn('_' + name, imports)
+                sites = result['direct_calls'][name]
+                self.assertEqual(len(sites), 2)
+                for record in ('EERenderUnit', 'EERenderShadow'):
+                    self.assertTrue(any(site.startswith('api/render_maps.cpp:') and record in site for site in sites))
         # Require each LLVM intrinsic to lower locally without a runtime import.
         intrinsics = {'llvm.cttz.i64': 'api/attack.cpp', 'llvm.ceil.f32': 'api/ui.cpp',
+                      'llvm.is.fpclass.f32': 'api/engine_display.cpp',
                       'llvm.umul.with.overflow.i64': 'api/hooks_render.cpp',
                       'llvm.uadd.with.overflow.i64': 'api/hooks_render.cpp'}
-        self.assertEqual(set(result['other_externals']), expected_externals | guards | set(intrinsics) | set(allocation))
+        self.assertEqual(set(result['other_externals']), expected_externals | guards | set(intrinsics) |
+                         set(allocation) | sort_allocation)
         for unit in sorted(set(intrinsics.values())):
             assembly = subprocess.check_output(['clang', '-arch', 'arm64', '-S', '-x', 'ir', '-', '-o', '-'],
                                                input=texts[unit], text=True)
@@ -397,6 +452,7 @@ class Arm64Control(unittest.TestCase):
             self.assertEqual(set(result['direct_calls'][guard]), {'api/ai_managers.cpp:native_training_town'})
         self.assertFalse(pending)
         self.assertFalse(check.pane_gaps(edges, plat.exported))
+        self.assertFalse(check.binding_gaps(edges, set(result['other_externals'])))
         self.assertFalse(check.RETAIL_DRAW.intersection(result['other_externals']))
         removed = {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add', 'tile_is_space',
                    'unload_site', 'unload_from_rm', 'game_attack_alert', 'game_op_delete',
@@ -428,11 +484,44 @@ class Arm64Control(unittest.TestCase):
                    'vector_push', 'ui_enter_key_pressed', 'scroll_action_init', 'scroll_get_key', 'scroll_set_key',
                    'set_music_folder', 'unit_type_get_no_slope_rule', 'unit_type_set_no_slope_rule',
                    'building_level_ground', 'mesh_compute_normal', 'mesh_set_z', 'mesh_compute_shorelines'}
+        # Exact changes since the 7242c578 checkpoint. Native graph and
+        # render-list paths replace the retail calls as a group.
+        removed.update({
+            'apply_editor_layout', 'bitmap_get_x_scale', 'bitmap_set_xy_scale', 'camera_eye_far_at',
+            'camera_far_at', 'camera_lift_reach_set', 'camera_shape_open', 'chat_pick_send', 'chat_type_send',
+            'editor_form_init', 'eeuie_grab_scroll_execute', 'eeuie_hot_key_zoom_execute',
+            'eeuie_keyboard_scroll_execute', 'eeuie_wheel_zoom_execute', 'eeuiemg_display_diplomacy_execute',
+            'engine_display_ambient_sounds_at', 'engine_display_sort_maps_at', 'game_delete',
+            'graph_add_series', 'graph_point_at', 'graph_point_get_x', 'graph_point_get_y', 'graph_point_set_x',
+            'graph_point_set_y', 'graph_points_new', 'graph_series_at', 'graph_series_construct',
+            'graph_series_count', 'graph_series_get_points_begin', 'graph_series_get_points_cap',
+            'graph_series_get_points_end', 'graph_series_new', 'graph_series_points',
+            'graph_series_set_points_begin', 'graph_series_set_points_cap', 'graph_series_set_points_end',
+            'key_scroll_new', 'opacity_consts_now', 'opacity_view_inverse', 'opacity_viewport',
+            'physical_model_frame', 'physical_model_lend_model', 'physical_model_model', 'physical_model_new',
+            'physical_model_set_frame', 'physical_model_set_scale', 'physical_model_size', 'player_stance_to',
+            'ro_units_opacity', 'sort_map_clear', 'sort_map_clear_trees', 'sort_map_insert', 'text_label_new',
+            'toggle_perspective_new', 'transform_apply', 'transform_apply_vector', 'transform_assign',
+            'transform_identity', 'transform_mul_export', 'transform_scale', 'transform_set_position',
+            'tree_has_ambient', 'tree_shift', 'ui_button_set_focused_text_color', 'ui_form_add_ctrl_hotkey',
+            'ui_form_add_hotkey', 'ui_form_add_press_hotkey', 'ui_form_get_manager', 'ui_form_new',
+            'ui_form_set_form_update_event', 'ui_label_text_set_transparent', 'ui_text_label_set_alignment',
+            'uim_create_bitmap_for_scaled_control', 'uim_get_drag_bar', 'uim_get_sb_down_normal',
+            'uim_get_sb_down_pressed', 'uim_get_sb_up_normal', 'uim_get_sb_up_pressed', 'unit_dead',
+            'unit_graphics', 'unit_holds_food', 'unit_moved', 'unit_rotting', 'units_view_call', 'viewport_far',
+            'viewport_near',
+        })
+        native_installers = {
+            'patch_diplomacy_button', 'patch_editor_form', 'patch_editor_resolution',
+            'patch_grab_scroll_execute', 'patch_graph_add_point', 'patch_graph_combine', 'patch_graph_prune',
+            'patch_hot_key_zoom_execute', 'patch_key_scroll_execute', 'patch_random_map_types_load',
+            'patch_units_maps_clear', 'patch_units_trees_clear', 'patch_wheel_zoom_execute',
+        }
         self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys() - removed)
         self.assertNotIn('tile_is_space', result['stubs']['missing'])
         self.assertIn('ai/defence.c:dock_sail_tile', result['direct_calls']['tile_is_space'])
         self.assertIn('engine/mapgen.c:mg_kind', result['direct_calls']['tile_is_space'])
-        self.assertEqual(gaps['left_out_calls'].keys(), control['problems']['left_out_calls'].keys()
+        self.assertEqual(gaps['left_out_calls'].keys(), control['problems']['left_out_calls'].keys() - native_installers
                          - {'patch_human_stock_add', 'patch_shore_to_unload', 'patch_unload_ctor',
                             'patch_slot_goal', 'patch_attack_alert', 'patch_goalset_read', 'patch_unit_node_free',
                             'patch_target_ok', 'patch_cp_goal_done', 'patch_tech_grant', 'patch_train_town',

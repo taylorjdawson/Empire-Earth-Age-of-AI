@@ -79,6 +79,44 @@ PANE_SETTER = '_ZN9UIControl11SetPaneClipERK10UIPaneClip'
 RETAIL_DRAW = {'ui_control_vtable_copy', 'ui_vt_draw_polygons', 'ui_vt_draw_text'}
 
 
+# Verify the native setup paths before link. A lost call can otherwise
+# reduce the placeholder count by silently disabling a feature.
+REQUIRED_CALLS = {
+    'patch_random_map_types_load': {'mapgen_install'},
+    'random_map_types_load': {'hook_random_map_types_load'},
+    'mapgen_types_add': {'hook_random_map_types_load'},
+    'mod_msg_install': {'install'},
+    'patch_diplomacy_button': {'diplomacy_screen_install'},
+    'ui_form_new': {'ds_make'},
+    'chat_pick_send': {'ds_send_text'},
+    'chat_type_send': {'ds_send_text'},
+    'native_insert_unit': {'uc_map_insert', 'um_build'},
+    'native_insert_tree': {'uc_map_insert', 'um_build'},
+    'native_render_map': {'um_map'},
+    'native_render_size': {'um_compare'},
+    'native_render_matches': {'um_compare'},
+    'native_copy_pose': {'cp_obj'},
+    'native_turret_count': {'cp_obj'},
+    'native_model_visible': {'uc_dopp_view', 'uc_fill_corpse', 'uc_view_at', 'uc_view_cu'},
+    'camera_shape_open': {'camera_shape_install'},
+    'native_camera_publish': {'camera_far_write', 'hook_graphics_screenshot'},
+    'native_resize_editor': {'hook_editor_resolution'},
+    'patch_editor_form': {'display_install'},
+    'patch_editor_resolution': {'display_install'},
+    'ui_form_add_press_hotkey': {'ds_make', 'editor_camera_hotkeys'},
+    'patch_grab_scroll_execute': {'camera_install'},
+    'patch_hot_key_zoom_execute': {'camera_install'},
+    'patch_key_scroll_execute': {'camera_install'},
+    'patch_wheel_zoom_execute': {'camera_install'},
+    'native_summary_install': {'stat_graphs_install'},
+}
+
+
+def binding_gaps(calls, external):
+    return {name for name, sites in REQUIRED_CALLS.items()
+            if name in external or not sites.issubset(calls.get(name, ()))}
+
+
 def pane_gaps(calls, exported):
     """Trace native placement through the host setter, including amount editor changes."""
     required = {
@@ -126,6 +164,7 @@ def check(texts, plat, folder):
         'unbound adapters': pending,
         'missing native subgroup lifetime guard': {SUBGROUP_POP} - set(plat.exported),
         'retail subgroup calls': {'game_asg_queue_pop', 'patch_asg_queue_pop'} & calls.keys(),
+        'incomplete native bindings': binding_gaps(calls, external),
         'incomplete pane clipping': pane_gaps(calls, plat.exported),
         'zero bodies called': missing & calls.keys(),
         'failed installers called': left & calls.keys(),

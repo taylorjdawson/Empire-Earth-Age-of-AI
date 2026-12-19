@@ -2,8 +2,8 @@
 
 [OpenEE64 #7](https://github.com/taylorjdawson/OpenEE64/issues/7) · [Exact pair and host setup](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
 
-This checkpoint combines the four work areas and editor input based on AI `8b9f2ddf` with
-engine `e8ed25ed311cd0720500e5a4fe81b6bafb102d8b`. The module cannot link
+This checkpoint combines four branches and the graph work from AI `7242c578` with
+engine `7ee717cf400790379cf1dce95612cdbe3c537742`. The module cannot link
 yet. The pinned classic build remains separate.
 
 ## Reproduce
@@ -14,17 +14,17 @@ object directory with its entry IR. From this AI checkout run the following.
 
 ```sh
 export OPENEE64_TARGET=macos-arm64
-for t in gather_credit exit_credit escape_sort
+for t in gather_credit exit_credit escape_sort map_list diplomacy_button
 do
     "$PY" -IB "$OPENEE64/tests/mods/$t.py" --check-target || exit 1
 done
-for t in ai_entries pane_clip subgroup
+for t in ai_entries pane_clip subgroup camera_range
 do
     "$PY" -IB "$OPENEE64/tests/mods/$t.py" || exit 1
 done
 "$PY" -IB scripts/build/gen_openee64.py
 A2_ENGINE_CALLS=1 "$PY" -IB tests/test_openee64.py -v
-for t in visibility range_sort damage_display
+for t in visibility range_sort damage_display map_list
 do
     "$PY" -IB "tests/$t.py" --check-target || exit 1
 done
@@ -32,7 +32,8 @@ done
 for t in clipping diplomacy_edit simulation camera_audio draw_records editor_input \
          carriers combat diplomacy economy target_search \
          population_timer hero_goals override_callers attack_group formation_slots \
-         override_audit transport ui_adapters space_terrain treaty_income
+         override_audit transport ui_adapters space_terrain treaty_income \
+         summary_graphs render_maps diplomacy_button diplomacy_callers diplomacy_ui camera_range
 do
     "$PY" -IB "tests/$t.py" || exit 1
 done
@@ -43,18 +44,18 @@ done
 "$PY" -IB scripts/build/openee64_posix.py "$OPENEE64" "$OPENEE64_TARGET" 2 --check
 ```
 
-The host accounting and export checks, twelve binding tests without skips,
-25 offline fixtures and four repository checks passed. The last command
+The host accounting and export checks, thirteen binding tests without skips,
+32 offline fixtures and four repository checks passed. The last command
 exited 1 before link. A compiler error or a missing control is a different failure.
 
 | arm64 check | Previous | Combined |
 | --- | ---: | ---: |
-| Matching override references | 127/127 | 127/127 |
+| Matching override references | 127/127 | 139/139 |
 | ABI conflicts | 0 | 0 |
 | Marked targets without a definition | 0 | 0 |
-| Unbound UI adapters | 1 | 0 |
-| Called functions with generated placeholder bodies | 544 | 460 |
-| Called installers that report failure | 170 | 168 |
+| Unbound UI adapters | 0 | 0 |
+| Called functions with generated placeholder bodies | 460 | 374 |
+| Called installers that report failure | 168 | 155 |
 
 The historical reader groups both ResearchNode overloads together and flags
 the name as ambiguous. The control checks the exact symbols, requires the
@@ -65,8 +66,34 @@ The historical reader identifies two manual fallbacks by name even after
 implementation. The production check now inspects the actual call paths
 for attack task validation and creation, both formation guards, registration
 and goal tracking. A negative test removes each connection in turn.
-The compiled source spans 55 translation units. Direct calls include test
+The compiled source spans 57 translation units. Direct calls include test
 and optional code and do not measure what runs during a match.
+
+## New engine calls
+
+The engine has 534 marked functions, 39,074 exported symbols and the
+same 410 AoC chains. All 522 previous entries and 39,044 exports remain.
+The twelve new entries include one simulation call and eleven presentation
+calls. The combined check rejects missing registration paths and compares
+the exact sets of removed placeholders and failed installers. These
+counts include calls that now use native alternatives.
+
+- [Map list](a2-map-list.md) registers after the engine sorts its scripts.
+  The cold-start check covers message registration when logging is unavailable.
+  Integration also checks chained errors wider than a C int. Verify lobby
+  selection, shared seeds and generated maps on matching peers later.
+- [Diplomacy](a2-diplomacy-ui.md) and [camera and editor](a2-camera-range.md)
+  share one press handler. Both fixtures exercise it. The screen directory
+  has no direct calls to placeholders or failed installers. Test real form
+  lifetime, resize, input focus and chat delivery after linking. The fixture
+  explicitly enables the scroll chains that depend on renderer selection.
+- [Render lists](a2-render-maps.md) use the host's storage and stable sort.
+  The SDK probe links the two allocation operators used by that sort.
+  Pose capture stores matrices. Keep optional concurrent collection disabled
+  until the host walk, part storage and object lifetimes are verified.
+- [Summary graphs](a2-graphs.md) compare native series with host behavior,
+  including duplicate times and combining samples on different timelines.
+  The comparison covers 50,000 points. Real exit timing is unmeasured.
 
 ## Pane clipping and engine work
 
@@ -147,17 +174,17 @@ directory totals can overlap. The control rejects an unassigned source.
 
 | Area | Placeholders before → now | Failed installers before → now | Next work |
 | --- | ---: | ---: | --- |
-| clipping | 104 → 94 | 56 → 56 | Separate editor and graph adapters from the diplomacy screen. Use typed storage for graph series. |
-| simulation | 56 → 43 | 31 → 29 | Add a simulation entry after random map registration and sorting. Verify map identity before LAN. |
-| camera-audio | 52 → 19 | 30 → 30 | Check camera range and editor layout, then use typed mixer events for sound. |
-| draw-records | 129 → 104 | 28 → 28 | Start with the shared sort maps, transform and opacity callers. Avoid raw vector access. |
-| Total | 341 → 260 | 145 → 143 | 403 distinct engine targets remain. |
+| clipping | 94 → 71 | 56 → 53 | Start with editor placement, terrain palette and undo. Check the event and control lifetimes. |
+| simulation | 43 → 43 | 29 → 28 | Check map file load and save handlers, data ordering and synchronized selection. |
+| camera-audio | 19 → 7 | 30 → 24 | Bind sound mixer events and check screenshot ownership before enabling the relevant hooks. |
+| draw-records | 104 → 69 | 28 → 26 | Expose a typed host walk under the picker lock. Replace remaining part storage and frame copies. |
+| Total | 260 → 190 | 143 → 131 | 321 distinct engine targets remain. |
 
-The 19 screen placeholders and one failed diplomacy button installer
-require separate attention. Start with form and label creation and event
-registration, then verify chat delivery. The test directory has 175
-placeholder targets and 11 failed installers. Keep optional callers in
-the check. The AI directory remains at zero in both categories.
+Outside the engine, account for startup clock and load calls, game and
+voice adapters, and 175 placeholder targets and 11 failed installers
+called from tests. Retain optional and test callers in the check. AI and
+screen directories have zero direct targets in both categories. The
+combined counts deduplicate shared calls.
 
 The strict check still blocks linking. No game, module load, live
 save/reload, rendering, sound or LAN trial ran. Keep the installed classic
