@@ -423,6 +423,12 @@ extern "C" int goal_is_gather(const ee_goal *g)
     return layer::obj<EEUnitGoal>(g)->mKind == kGoalGather ? 1 : 0;
 }
 
+// Heal inherits the location storage but both EEUGHealUnit constructors set their own kind.
+extern "C" int goal_is_heal(const ee_goal *g)
+{
+    return layer::obj<EEUnitGoal>(g)->mKind == kGoalHealUnit ? 1 : 0;
+}
+
 extern "C" int goal_is_load(const ee_goal *g)
 {
     return layer::obj<EEUnitGoal>(g)->mKind == kGoalLoadTransport ? 1 : 0;

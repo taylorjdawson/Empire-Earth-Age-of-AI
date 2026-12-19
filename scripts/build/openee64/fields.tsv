@@ -120,6 +120,7 @@ EECPAttackGroup.target	EECPAttackGroup::mTask.mPlayer
 EECPCivilizationManager.timers	EECPCivilizationManager::mNextEpochAdvanceTime
 EEUnitGoal.dest_x	EEUGLocation::mLocation.mX
 EEUnitGoal.dest_y	EEUGLocation::mLocation.mY
+EEUnitGoal.dest_z	EEUGLocation::mLocation.mZ
 ee_tile_node.object	RTSTUnitList::mUnit
 ee_tile_node.next	RTSTUnitList::mNext
 EEMessage.from	EEMGatherResource::mOriginatingSlot

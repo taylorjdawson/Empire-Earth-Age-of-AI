@@ -608,9 +608,7 @@ ghost_units_set_end	retail only: retail-only: editor block placement vector surg
 ghosts_enter	retail only: retail-only: editor block-placement lock via 32-bit TSCriticalSection import; patch_se_ghost_preview not served
 ghosts_leave	retail only: retail-only: editor block-placement lock; patch_se_ghost_preview not served
 goal_dest_z_at	expected unqualified-id
-goal_get_dest_z	expected unqualified-id
 goal_move_at_game	'EEUGLocation::EEUGLocation' is not a member of class 'EEUnitGoal'
-goal_set_dest_z	expected unqualified-id
 graphic_effect_colour_at	static assertion failed due to requirement 'sizeof (layer::obj(o)->mParam5) == sizeof(vec3)': his type and ours differ in size
 graphic_effect_get_colour	static assertion failed due to requirement 'sizeof(vec3) == 0': no plain way from his type to ours: a hand-written adapter
 graphic_effect_set_colour	static assertion failed due to requirement 'sizeof(float) == 0': no plain way from his type to ours: a hand-written adapter
