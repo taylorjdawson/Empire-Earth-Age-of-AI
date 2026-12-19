@@ -5,6 +5,7 @@
 // The same results here in one pass over each line, whose points are in order of x (AddDataPoint keeps them so). A line
 // that isn't, which no way into a line makes, goes to the game's own code. Nothing of this reaches the simulation.
 
+#if !defined(EE_MOD_NATIVE) || !defined(__APPLE__)
 internal graph_add_point_fn g_sg_add_point;
 internal graph_prune_fn g_sg_prune;
 internal graph_combine_fn g_sg_combine;
@@ -125,6 +126,8 @@ internal void __thiscall hook_sg_combine(ee_graph *g, const ee_graph *other, ee_
     sg_graph_extremes(out);
 }
 
+#endif
+
 // THE SCREEN'S EPOCH ROWS (always): the screen shows a row per epoch from the lowest to the highest its players'
 // statistics hold, each row the layout's controls for that epoch, unchecked - one past the layout's last row read the
 // controls after them as its status bars and crashed copying a picture's "text" (the player's game of 2026-11-14 at 153
@@ -147,8 +150,12 @@ __attribute__((naked, used)) void stats_epoch_thunk(void) {
 }
 
 internal void stat_graphs_install(void) {
+#if defined(EE_MOD_NATIVE) && defined(__APPLE__)
+    native_summary_install();
+#else
     int a = patch_graph_add_point(hook_sg_add_point, &g_sg_add_point), p = patch_graph_prune(hook_sg_prune, &g_sg_prune),
         c = patch_graph_combine(hook_sg_combine, &g_sg_combine);
     if (g_log && a + p + c != 3) fprintf(g_log, "# stat graphs: only %d of 3 imports hooked\n", a + p + c);
+#endif
     if (!patch_stats_epoch_end(stats_epoch_thunk) && g_log) fprintf(g_log, "# engine guard: the statistics screen's epoch rows FAILED\n");
 }
