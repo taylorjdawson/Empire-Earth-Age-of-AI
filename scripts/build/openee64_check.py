@@ -55,6 +55,25 @@ def inspect_ir(texts, plat):
     return overrides, labels, conflicts, calls, declarations - definitions - plat.exported
 
 
+def manual_fallbacks(calls, targets, demangle):
+    """Check native call paths that have no generated missing-body marker."""
+    failed = set()
+    bridge = 'native_launch_attack_group'
+    mission = {demangle(name) for name, callers in calls.items() if bridge in callers}
+    if ('ag_launch' not in calls.get(bridge, ()) or
+            not {'EECPAGTask::SetUnit', 'EECPCombatStrategy::Reset', 'EECPCombatManager::IsValidTask',
+                 'EECPAttackCommander::CreateGroupFromStrategy'} <= mission):
+        failed.add('ag_launch')
+    # Both overrides must check the paired installation before using callbacks.
+    guarded = {demangle(caller) for caller in calls.get('_ZL18formationInstalledv', ())}
+    if (not {'EEFormation::Arrange', 'EEActiveGroup::MakeSlotGoal'} <= targets & guarded or
+            any('groupmove_install' not in calls.get(name, ())
+                for name in ('patch_formation_slots', 'patch_formation_goals')) or
+            'fo_goal_ready' not in calls.get('fo_track_goal', ())):
+        failed.add('patch_formation_slots')
+    return failed
+
+
 def check(texts, plat, folder):
     import override_texts
     override_texts.use_itanium()
@@ -67,22 +86,23 @@ def check(texts, plat, folder):
                if '\tunbound:' in line}
     missing = set(re.findall(r'openee64_missing\("(\w+)"', (generated / 'missing.h').read_text()))
     left = set(re.findall(r'extern "C" int (\w+)\(', (generated / 'left_out.cpp').read_text()))
-    # These two hand-written paths also fail to perform the operation on the native build.
-    manual = {'ag_launch', 'patch_formation_slots'}
+    targets = {override_texts.demangled(n) for n in overrides}
     problems = {
         'missing exports': {entry['name'] + suffix for entry in plat.marked for suffix in ('', '$base')
                             if entry['name'] + suffix not in plat.exported},
         'external C++': {n for n in external if n.startswith('_Z') and not override_texts.is_runtime(n)},
         'unsupported C': external & {'player_stock_at', 'lstrcmpiA', 'rd_lean_end', 'Sleep', 'stock_add_gathered',
-                                     'patch_gathered_resource', 'player_stock_add', 'player_get_tribute_fee'},
-        'no marked definition': requested - {override_texts.demangled(n) for n in overrides},
+                                     'patch_gathered_resource', 'player_stock_add', 'player_get_tribute_fee',
+                                     'patch_formation_goals', 'native_launch_attack_group', 'patch_idle_unload',
+                                     'patch_ferry_gatherers'},
+        'no marked definition': requested - targets,
         'unresolved $next': labels - overrides,
         'missing $next': overrides - labels,
         'ABI conflict': {f'{n}: {s}' for n, s in conflicts.items()},
         'unbound adapters': pending,
         'zero bodies called': missing & calls.keys(),
         'failed installers called': left & calls.keys(),
-        'manual fallbacks called': manual & calls.keys(),
+        'missing native paths': manual_fallbacks(calls, targets, override_texts.demangled),
     }
     if not overrides or not labels or not calls:
         raise SystemExit('empty override, label or call inventory')

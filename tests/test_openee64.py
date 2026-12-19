@@ -28,6 +28,29 @@ def table(symbols):
                              {s + suffix for s in symbols for suffix in ('', '$base')})
 
 
+class NativePaths(unittest.TestCase):
+    def test_missing_bridge_or_guard(self):
+        targets = {'EEFormation::Arrange', 'EEActiveGroup::MakeSlotGoal'}
+        calls = {
+            'native_launch_attack_group': {'ag_launch'},
+            'EECPAGTask::SetUnit': {'native_launch_attack_group'},
+            'EECPCombatStrategy::Reset': {'native_launch_attack_group'},
+            'EECPCombatManager::IsValidTask': {'native_launch_attack_group'},
+            'EECPAttackCommander::CreateGroupFromStrategy': {'native_launch_attack_group'},
+            '_ZL18formationInstalledv': targets,
+            'patch_formation_slots': {'groupmove_install'},
+            'patch_formation_goals': {'groupmove_install'},
+            'fo_track_goal': {'fo_goal_ready'},
+        }
+        self.assertFalse(check.manual_fallbacks(calls, targets, str))
+        for name in calls:
+            broken = dict(calls, **{name: {'unrelated'}})
+            expected = 'ag_launch' if name.startswith(('native_', 'EECP')) else 'patch_formation_slots'
+            self.assertEqual(check.manual_fallbacks(broken, targets, str), {expected}, name)
+        for name in targets:
+            self.assertEqual(check.manual_fallbacks(calls, targets - {name}, str), {'patch_formation_slots'})
+
+
 class Selection(unittest.TestCase):
     def test_full_signature(self):
         b = table({'_Z1': 'A::Order(long)', '_Z2': 'A::Order(unsigned long)',
@@ -142,30 +165,81 @@ class Arm64Control(unittest.TestCase):
         gathered = result['targets']['EEPlayer::AddGatheredResource']
         self.assertEqual(gathered['definitions'], {symbol: ('void (ptr, i64, i64)', 'api/player.cpp')})
         self.assertEqual(gathered['next'], {symbol: 'api/player.cpp'})
-        self.assertEqual(gaps['no_override'], control['problems']['no_override'])
+        self.assertFalse(gaps['no_override'])
+        additions = {
+            'EECPUnitManager::Update': 'api/ai_managers.cpp',
+            'EECPPersonnel::UnloadTransport': 'api/unit.cpp',
+            'EECPResourceManager::FerryGatherers': 'api/unit.cpp',
+            'EEComplexUnit::SetGoal': 'api/unit.cpp',
+            'RTSMiniMap::Ping': 'api/unit.cpp',
+            'RTSUnit::FreeNode': 'api/unit.cpp',
+            'EEUnit::TakeHit': 'api/unit.cpp',
+            'EEActiveGroup::MakeSlotGoal': 'api/formation.cpp',
+        }
+        self.assertEqual(set(result['targets']), set(control['targets']) | set(additions) |
+                         {'EEPlayer::AddGatheredResource'})
         for name, old in control['targets'].items():
+            if name in additions:
+                self.assertFalse(old['definitions'], name)
+                continue
             expected = {n: tuple(pair) for n, pair in old['definitions'].items()}
+            if name == 'EECPUnitManager::GetWantedCitizens':
+                # Preserve the marked symbol and ABI when replacing the generated wrapper.
+                (entry, (signature, unit)), = expected.items()
+                self.assertEqual(unit, 'api/gen/ai_managers.cpp')
+                expected[entry] = (signature, 'api/ai_managers.cpp')
+                self.assertEqual(result['targets'][name]['next'], {entry: 'api/ai_managers.cpp'})
             self.assertEqual(result['targets'][name]['definitions'], expected, name)
+        for name, unit in additions.items():
+            target = result['targets'][name]
+            mark, = target['marks']
+            self.assertEqual(target['definitions'], {mark['name']: (mark['signature'], unit)}, name)
+            self.assertEqual(target['next'], {mark['name']: unit}, name)
+        # The historical reader always flags these two names. Inspect the compiled paths as well.
+        self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
+        overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
+        self.assertEqual(len(overrides), 117)
+        self.assertEqual(overrides, labels)
+        targets = {override_texts.demangled(n) for n in overrides}
+        self.assertFalse(check.manual_fallbacks(edges, targets, override_texts.demangled))
         for kind in ('missing', 'left_out', 'manual'):
             self.assertLessEqual(set(result['stubs'][kind]), set(control['stubs'][kind]))
             key = kind + '_calls'
             self.assertLessEqual(gaps[key].keys(), control['problems'][key].keys())
         pending = {n for n, reason, *_ in gen.tsv('dropped.tsv') if reason.startswith('unbound:')}
-        self.assertEqual(set(result['other_externals']), set(control['other_externals']) - {'stock_add_gathered'})
-        self.assertEqual(pending, set(control['problems']['unbound']) - {'stock_add_gathered'})
-        self.assertEqual(len(pending), 6)
+        bound = {'stock_add_gathered', 'ui_form_place', 'ui_form_set_design_size', 'ui_form_show',
+                 'ui_label_measure', 'edit_box_center_text'}
+        self.assertEqual(set(result['other_externals']), set(control['other_externals']) - bound)
+        self.assertEqual(pending, {'ui_control_vtable_copy'})
         self.assertLessEqual(pending, set(result['other_externals']))
-        self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys()
-                         - {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add', 'tile_is_space'})
+        removed = {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add', 'tile_is_space',
+                   'unload_site', 'unload_from_rm', 'game_attack_alert', 'game_op_delete',
+                   'ui_font_numbers', 'ui_font_title', 'ui_control_change_font', 'edit_box_set_rectangle',
+                   'edit_box_set_text', 'edit_text', 'edit_box_set_caret', 'edit_box_tabbed_to',
+                   'edit_box_select_text', 'player_get_next_pop_cap', 'player_set_next_pop_cap',
+                   'goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal'}
+        self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys() - removed)
         self.assertNotIn('tile_is_space', result['stubs']['missing'])
         self.assertIn('ai/defence.c:dock_sail_tile', result['direct_calls']['tile_is_space'])
         self.assertIn('engine/mapgen.c:mg_kind', result['direct_calls']['tile_is_space'])
         self.assertEqual(gaps['left_out_calls'].keys(), control['problems']['left_out_calls'].keys()
-                         - {'patch_human_stock_add'})
+                         - {'patch_human_stock_add', 'patch_shore_to_unload', 'patch_unload_ctor',
+                            'patch_slot_goal', 'patch_attack_alert', 'patch_goalset_read', 'patch_unit_node_free'})
         calls = result['direct_calls']
+        for name in ('player_get_next_pop_cap', 'player_set_next_pop_cap'):
+            self.assertNotIn(name, result['stubs']['missing'])
+            self.assertEqual(set(calls[name]), {'ai/econ.c:pop_cap_tick'})
+        for name in ('goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal'):
+            self.assertNotIn(name, result['stubs']['missing'])
+            self.assertIn('ai/heroes.c:' + ('heroes_tick' if name == 'goal_is_heal' else 'hr_restale'), calls[name])
+        self.assertEqual(calls['native_launch_attack_group'], ['ai/attack.c:ag_launch'])
+        self.assertIn('ai/army.c:outdated_attack', calls['ag_launch'])
+        self.assertEqual(calls['patch_formation_goals'], ['engine/groupmove.c:groupmove_install'])
+        for name in ('patch_idle_unload', 'patch_ferry_gatherers', 'patch_goalset_read'):
+            self.assertEqual(calls[name], ['ai/landing.c:landing_install'])
         self.assertEqual(calls['patch_gathered_resource'], ['ai/econ.c:econ_install'])
         self.assertNotIn('stock_add_gathered', calls)
-        self.assertNotIn('share_taken', check.inspect_ir(texts, plat)[3])  # indirect, only at the gather entry
+        self.assertNotIn('share_taken', edges)  # indirect, only at the gather entry
         for name in ('player_get_tribute_fee', 'player_stock_add'):
             self.assertIn('ai/treaty.c:share_taken', calls[name])
             self.assertNotIn(name, result['stubs']['missing'])
