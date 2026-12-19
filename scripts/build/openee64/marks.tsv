@@ -208,3 +208,6 @@ native_sp_buttons	EEUIESPELearningScenarios::ProcessEvent	long EEUIESPELearningS
 native_sp_buttons	EEUIESPELoadGame::ProcessEvent	long EEUIESPELoadGame::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp
 native_sp_buttons	EEUIESPEMainMenu::ProcessEvent	long EEUIESPEMainMenu::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp
 native_sp_buttons	EEUIESPERandomMap::ProcessEvent	long EEUIESPERandomMap::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp
+patch_render_pools	EERenderObject::PrepareRecordPools	void EERenderObject::PrepareRecordPools(bool inUnitsFull, bool inShadowsFull)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_ghost_record	EERenderObject::FillGhostRecord	void EERenderObject::FillGhostRecord(EEGhostUnit* inGhost, EERenderUnitRecord& outRecord)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_scene_effects	EEReleaseSceneEffects	void EEReleaseSceneEffects()	src/Empire Earth/Graphics Thread/EERenderObject.cpp
