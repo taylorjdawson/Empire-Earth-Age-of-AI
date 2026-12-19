@@ -68,7 +68,11 @@ typedef struct {
     float t[16];             // its record's pose, not sunk
     float scale;
     uint32_t part[UC_KC_PARTS];                          // its parts' turns (floats), held
+#ifdef EE_MOD_NATIVE
+    uc_part la[UC_KC_PARTS], lb[UC_KC_PARTS];
+#else
     uint32_t la[UC_KC_PARTS][2], lb[UC_KC_PARTS][2];     // its lists' turns and models, held
+#endif
     double died;             // the game time of its death
     int32_t anim, frame, rot, n_parts, n_la, n_lb;
     uint32_t gen;            // the walk that met it last
@@ -237,6 +241,9 @@ internal void uc_corpse_saw(const uc_copy *c, const uc_obj *o, uint8_t *rec, flo
     } else if (!k) g_kc_full++;
     if (k) {
         if (k->gfx != o->gfx) {
+#ifdef EE_MOD_NATIVE
+            k->held = 0;   // the saved models belonged to the released graphic
+#endif
             graphics_acquire(o->gfx);
             if (k->gfx) graphics_release(k->gfx);
             k->gfx = o->gfx;
@@ -251,20 +258,39 @@ internal void uc_corpse_saw(const uc_copy *c, const uc_obj *o, uint8_t *rec, flo
         if (!k->held || k->n_parts != np || k->n_la != na || k->n_lb != nb) {
             k->n_parts = np, k->n_la = na, k->n_lb = nb, k->held = 1;
             for (int32_t i = 0; i < np; i++) k->part[i] = c->pool[o->parts_at + i];
+#ifdef EE_MOD_NATIVE
+            for (int32_t i = 0; i < na; i++) k->la[i] = c->parts[o->a_at + i];
+            for (int32_t i = 0; i < nb; i++) k->lb[i] = c->parts[o->b_at + i];
+#else
             for (int32_t i = 0; i < na; i++) k->la[i][0] = c->pool[o->a_at + 2 * i], k->la[i][1] = c->pool[o->a_at + 2 * i + 1];
             for (int32_t i = 0; i < nb; i++) k->lb[i][0] = c->pool[o->b_at + 2 * i], k->lb[i][1] = c->pool[o->b_at + 2 * i + 1];
+#endif
         }
         if (k->ship && k->heli && !k->stuck && k->wet_at < 0.0f && !k->touched) {   // falling dry and untouched: its turns the game's, their rates measured
             // (by the copy's game time: frames between two steps see the same turns, the same time)
             double dms = k->turn_ms > 0.0 ? g_uc_clock - k->turn_ms : -1.0;
             for (int32_t i = 0; i < np; i++) us_turn_seen(&k->turn_rate[0][i], &k->part[i], c->pool[o->parts_at + i], dms);
+#ifdef EE_MOD_NATIVE
+            for (int32_t i = 0; i < na; i++) us_turn_seen(&k->turn_rate[1][i], &k->la[i].turn, cp_turn_at(c, o->a_at, i), dms);
+#else
             for (int32_t i = 0; i < na; i++) us_turn_seen(&k->turn_rate[1][i], &k->la[i][0], c->pool[o->a_at + 2 * i], dms);
+#endif
+#ifdef EE_MOD_NATIVE
+            for (int32_t i = 0; i < nb; i++) us_turn_seen(&k->turn_rate[2][i], &k->lb[i].turn, cp_turn_at(c, o->b_at, i), dms);
+#else
             for (int32_t i = 0; i < nb; i++) us_turn_seen(&k->turn_rate[2][i], &k->lb[i][0], c->pool[o->b_at + 2 * i], dms);
+#endif
             if (dms != 0.0) k->turn_ms = g_uc_clock, k->turn_at = k->spin_t;
         }
+#ifdef EE_MOD_NATIVE
+        for (int32_t i = 0; i < np; i++) native_write_part(rec, 0, i, us_turn(k, 0, i, k->part[i]), NULL);
+        for (int32_t i = 0; i < na; i++) native_write_part(rec, 1, i, us_turn(k, 1, i, k->la[i].turn), k->la[i].model);
+        for (int32_t i = 0; i < nb; i++) native_write_part(rec, 2, i, us_turn(k, 2, i, k->lb[i].turn), k->lb[i].model);
+#else
         for (int32_t i = 0; i < np; i++) ((uint32_t *)vector_first(draw_record_part_values_at(rec)))[i] = us_turn(k, 0, i, k->part[i]);
         for (int32_t i = 0; i < na; i++) ((uint32_t *)vector_first(draw_record_list_a_c_at(rec)))[i] = us_turn(k, 1, i, k->la[i][0]);
         for (int32_t i = 0; i < nb; i++) ((uint32_t *)vector_first(draw_record_list_b_c_at(rec)))[i] = us_turn(k, 2, i, k->lb[i][0]);
+#endif
         if (ship && !k->ship) k->died = g_uc_now, us_start(k, o, t);   // a ship's age from its first sight dead (its rot is its last 2 s)
         else if (!k->ship) k->died = g_uc_now - d;
         if (k->ship) {   // its floats' pose; never fainter than its own age has it - the game fades a helicopter it is
@@ -402,6 +428,12 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, double d, int fogged) {
     draw_record_set_scale(rec, k->scale);
     draw_record_set_gfx(rec, k->gfx);
     graphics_acquire(k->gfx);   // the record's own, given back by the units' update as every record's
+#ifdef EE_MOD_NATIVE
+    native_resize_parts(rec, k->n_parts, k->n_la, k->n_lb);
+    for (int32_t i = 0; i < k->n_parts; i++) native_write_part(rec, 0, i, us_turn(k, 0, i, k->part[i]), NULL);
+    for (int32_t i = 0; i < k->n_la; i++) native_write_part(rec, 1, i, us_turn(k, 1, i, k->la[i].turn), k->la[i].model);
+    for (int32_t i = 0; i < k->n_lb; i++) native_write_part(rec, 2, i, us_turn(k, 2, i, k->lb[i].turn), k->lb[i].model);
+#else
     vector_resize(draw_record_part_values_at(rec), (uint32_t)k->n_parts, 0);
     vector_resize(draw_record_part_models_at(rec), (uint32_t)k->n_parts, 0);
     for (int32_t i = 0; i < k->n_parts; i++) {
@@ -422,6 +454,7 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, double d, int fogged) {
         ((uint32_t *)vector_first(draw_record_list_b_c_at(rec)))[i] = us_turn(k, 2, i, k->lb[i][0]);
         ((uint32_t *)vector_first(draw_record_list_b_4_at(rec)))[i] = k->lb[i][1];
     }
+#endif
     draw_record_set_frame(rec, frame);
     draw_record_set_next_frame(rec, next);
     draw_record_set_fraction(rec, fraction);
