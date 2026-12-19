@@ -62,7 +62,9 @@ internal void editor_size(int *w, int *h) {
 // picture overshot it (only its upper left part visible). The 6 operands read our factors instead: in the
 // editor 1.28 / width and 1.28 / height (= the originals at 1024x768), elsewhere the originals.
 internal float g_mm_fx = 1.0f / 800.0f, g_mm_fy = 1.0f / 600.0f;
+#ifndef EE_MOD_NATIVE
 internal int redirect_minimap_scale(void) { return patch_minimap_scale(&g_mm_fx, &g_mm_fy); }
+#endif
 
 // The resolution switches these hooks saw, counted once each is done: the screen's textures went with the old one, the
 // bitmap fonts' too (display_text.c text_bitmap_for starts a new set) - also when the new back buffer is at the old one's
@@ -170,7 +172,11 @@ internal long mv_form_op(int op, void *uim, void *edx, ee_ui_form *f) {
         ob = ui_form_get_bottom(out), ol = ui_form_get_left(out), orr = ui_form_get_right(out), ot = ui_form_get_top(out);
         ui_form_set_bottom(out, 0), ui_form_set_left(out, 0), ui_form_set_right(out, 0), ui_form_set_top(out, 0);
     }
+#ifdef EE_MOD_NATIVE
+    long r = native_form_next(op, uim, f);
+#else
     long r = op < 3 ? ((ui_form_op_fn)g_mv_orig[op])(uim, edx, f) : ((ui_form_pop_fn)g_mv_orig[3])(uim, edx);
+#endif
     if (out) ui_form_set_bottom(out, ob), ui_form_set_left(out, ol), ui_form_set_right(out, orr), ui_form_set_top(out, ot);
     if (win) window_set_width(win, w), window_set_height(win, h);
     mv_after(uim);
@@ -222,7 +228,11 @@ internal void __stdcall hook_other_resolution(int w, int h, int force, int flag)
     int pw = w, ph = h, menus = menus_picture(w, h, flag, &pw, &ph);
     rd_scale_set(menus ? w : 0, menus ? h : 0, pw, ph);   // before the switch makes the surfaces
     if (g_log) log_locked("# display: resolution %dx%d (flag %d), drawn at %dx%d\n", w, h, flag, pw, ph);
+#ifdef EE_MOD_NATIVE
+    native_resize_other(w, h, force, flag);
+#else
     set_resolution(w, h, force, flag);
+#endif
     os_atomic_inc(&g_res_switches);
 }
 
@@ -1585,11 +1595,13 @@ internal void __stdcall hook_frame_sleep(DWORD ms) {
 // [display] vertex_sysmem: DX7HRTnLDisplay.dll's vertex buffer in system memory (DDrawCompat's issue 251: with
 // hardware T&L every lock of the video memory one waits for the graphics card - 105 vs 315 fps natively, 18 vs 170
 // with DDrawCompat on a big map). The engine loads the display DLLs before this one; when not yet, at their load.
+#ifndef EE_MOD_NATIVE
 internal void tnl_loaded(uintptr_t base) {
     int ok = tnl_vb_sysmem(base);
     log_locked("# display: T&L vertex buffer in system memory: %s\n",
                ok == 2 ? "already set (another mod)" : ok ? "ok" : "NOT patched (the DLL's code differs)");
 }
+#endif
 #ifdef _WIN32
 // THE INTERFACE'S DIRTY RECTANGLES ([patches] interface_redraw): every frame EEGraphics asks the rasterizer whether the
 // screen keeps its back buffer (GetDirtyRectangleSupport, a byte of the rasterizer's screen); where not, it redraws
@@ -1654,6 +1666,13 @@ internal void dirty_rects_loaded(uintptr_t base) { (void)base; }   // Linux and 
 internal void frame_install(void) {
     g_frame_wait = g_set.frame_wait;
     const char *names[] = { "game", "yield", "auto" };
+#ifdef EE_MOD_NATIVE
+    native_frame_wait(g_frame_wait);
+    if (g_log) {
+        fprintf(g_log, "# display: native idle wait %s\n", names[g_frame_wait]);
+        if (g_set.vertex_sysmem) fprintf(g_log, "# display: GX vertex locks already use CPU storage\n");
+    }
+#else
     g_frame_mouse = g_frame_wait == 2 && patch_frame_mouse(hook_frame_mouse);
     int hook = g_frame_wait == 1 || g_frame_mouse ? patch_frame_sleep(hook_frame_sleep) : 0;
     if (g_log) fprintf(g_log, "# display: frame_wait %s%s\n", names[g_frame_wait],
@@ -1663,6 +1682,7 @@ internal void frame_install(void) {
     if (!g_set.interface_redraw) { if (g_log) fprintf(g_log, "# display: the interface's dirty rectangles: the game's\n"); }
     else if (!on_module_load("DX7HRTnLDisplay.dll", dirty_rects_loaded) && g_log)
         fprintf(g_log, "# display: interface_redraw - module loads not watchable, the game's\n");
+#endif
 }
 
 #ifdef _WIN32
@@ -1783,19 +1803,28 @@ internal void display_install(const char *autotest_ini) {
 #endif
 
     g_mv_on = g_set.menus_sharp && g_rd_on;
+#ifdef EE_MOD_NATIVE
+    if (g_mv_on || g_set.interface_redraw)
+        native_form_changes(g_set.interface_redraw, mv_form_op);
+#else
     if (g_mv_on || g_set.interface_redraw) {   // the screen changes: the menu view, the interface redrawn whole after one
         int ops = patch_ui_form_ops(hook_ui_push, hook_ui_swap, hook_ui_pop_to, hook_ui_pop, g_mv_orig);
         if (g_log) fprintf(g_log, "# display: screen changes hooked %d/4 (%s)\n", ops,
                            g_mv_on && g_set.interface_redraw ? "the menu screens in a game at the menus' size; the interface redrawn whole after one"
                            : g_mv_on ? "the menu screens in a game at the menus' size" : "the interface redrawn whole after one");
     }
+#endif
     if (g_mv_on) {   // the menus at the screen's size (menus_picture)
         int other = patch_other_resolution(hook_other_resolution, NULL);
         g_other_res = other > 0;
         // the start's menus: the engine makes its first screen at their size itself, through none of those switches
         int pw = 0, ph = 0, start = g_other_res && menus_picture(1024, 768, 0, &pw, &ph);
         if (start) rd_scale_set(1024, 768, pw, ph);
+#ifdef EE_MOD_NATIVE
+        if (g_log) fprintf(g_log, "# display: native resize %d/1, menus %dx%d\n", other, start ? pw : 1024, start ? ph : 768);
+#else
         if (g_log) fprintf(g_log, "# display: menus_sharp, resolution switches %d/7; the start's menus drawn at %dx%d\n", other, start ? pw : 1024, start ? ph : 768);
+#endif
     }
     int form = patch_editor_form(hook_editor_form);   // the arrow keys, whatever the resolution
     if (g_log) fprintf(g_log, "# editor: form hook %d/1\n", form);
@@ -1823,9 +1852,16 @@ internal void display_install(const char *autotest_ini) {
         g_editor_ui = 1;
         if (g_log) fprintf(g_log, "# editor: uiscale=%s, laid out at %dx%d (its height counts)\n", ui, uw, uh);
     }
+#ifdef EE_MOD_NATIVE
+    // GetMapScale maps a design pixel once, for drawing, right-clicks and dragging.
+    // The form's mapping already scales it to the window in apply_editor_layout.
+    int other = g_other_res || patch_other_resolution(hook_other_resolution, NULL);
+    if (g_log) fprintf(g_log, "# editor: host minimap mapping, other resolution hook %d\n", other);
+#else
     int other = g_other_res ? 7 : patch_other_resolution(hook_other_resolution, NULL);
     int mm = redirect_minimap_scale();
     if (g_log) fprintf(g_log, "# editor: minimap scale operands %d/6, other resolution switches %d/7\n", mm, other);
+#endif
 }
 
 #ifdef _WIN32

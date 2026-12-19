@@ -11,6 +11,16 @@ internal float g_qs_base[3];            // the look-at the shake took (the simul
 internal volatile float g_qs_off[2];    // the push of its last step, world x, y
 internal volatile LONGLONG g_qs_at;     // qpc_ticks of it
 internal int g_qs_on;
+#ifdef EE_MOD_NATIVE
+// Return zero to keep the host camera move when no renderer consumes our offset.
+internal int quake_offset(float dx, float dy) {
+    if (!g_qs_on || !g_rd_on) return 0;
+    g_qs_off[0] = dx;
+    g_qs_off[1] = dy;
+    g_qs_at = qpc_ticks();
+    return 1;
+}
+#else
 internal void __thiscall hook_quake_look_at(ee_camera *cam, float t, float *out) {
     camera_look_at_blend(cam, t, out);
     memcpy(g_qs_base, out, sizeof g_qs_base);
@@ -21,6 +31,7 @@ internal void __thiscall hook_quake_center(ee_camera *cam, float *at, char a, ch
     g_qs_off[1] = at[1] - g_qs_base[1];
     g_qs_at = qpc_ticks();
 }
+#endif
 // the frame's camera transformation (by rows, the eye in the fourth column) moved by the shake now
 internal void quake_shake_frame(float *m) {
     LONGLONG at = g_qs_at;
@@ -33,7 +44,12 @@ internal void quake_shake_frame(float *m) {
 }
 internal void quake_shake_install(void) {
     g_qs_on = g_set.quake_shake;
+#ifdef EE_MOD_NATIVE
+    native_quake_camera(quake_offset);
+    if (g_log) fprintf(g_log, "# quake shake: %s\n", g_qs_on && g_rd_on ? "view offset" : "host camera");
+#else
     int a = patch_quake_look_at(hook_quake_look_at), b = patch_quake_center(hook_quake_center);
     if (g_log) fprintf(g_log, "# quake shake: %s (%s)\n", g_qs_on ? "the view shakes, the camera stays" : "the game's (the camera moved)",
                        a && b ? "hooked" : "NOT hooked - the game's");
+#endif
 }

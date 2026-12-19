@@ -744,3 +744,130 @@ extern "C" int native_model_visible(const float *pose, ee_model *model, uint32_t
     physical.SetFrame(frame);
     return physical.Intersects(gViewport, gOrthographicView);
 }
+
+// over: EECameraGroundZ
+extern "C" double (*sNext_camera_ground)(const GETerrainMesh*, float, float)
+    __asm__(EE_MOD_DECORATED("?EECameraGroundZ@@YANPEBVGETerrainMesh@@MM@Z$next", AGE_NEXT_camera_ground));
+// over: EECursorGroundZ
+extern "C" double (*sNext_cursor_ground)(const GETerrainMesh*, float, float)
+    __asm__(EE_MOD_DECORATED("?EECursorGroundZ@@YANPEBVGETerrainMesh@@MM@Z$next", AGE_NEXT_cursor_ground));
+
+using GroundSample = float (__thiscall *)(const void*, float, float);
+static GroundSample cameraGround, cursorGround;
+
+extern "C" int patch_camera_lift_z(GroundSample sample)
+{
+    if (!sample || (cameraGround && cameraGround != sample)) return 0;
+    cameraGround = sample;
+    return 2;   // GetGroundPoint and SetLocation, both through EECameraGroundZ
+}
+
+extern "C" int patch_cursor_ground_z(GroundSample sample)
+{
+    if (!sample || (cursorGround && cursorGround != sample)) return 0;
+    cursorGround = sample;
+    return 1;
+}
+
+double EECameraGroundZ(const GETerrainMesh* mesh, float x, float y)
+{
+    return cameraGround ? cameraGround(mesh, x, y) : sNext_camera_ground(mesh, x, y);
+}
+
+double EECursorGroundZ(const GETerrainMesh* mesh, float x, float y)
+{
+    // Preserve the unrounded height and earlier mods on every valid tile.
+    if (!cursorGround || (std::fabs(x) < 65536 && std::fabs(y) < 65536 &&
+                          mesh_has_tile(mesh, int(std::floor(x)), int(std::floor(y)))))
+        return sNext_cursor_ground(mesh, x, y);
+    return cursorGround(mesh, x, y);
+}
+
+// over: EEApplyQuakeCamera
+extern "C" void (*sNext_quake_camera)(EECameraControl*, const GE3DPoint&, const GE3DPoint&)
+    __asm__(EE_MOD_DECORATED("?EEApplyQuakeCamera@@YAXPEAVEECameraControl@@AEBVGE3DPoint@@1@Z$next", AGE_NEXT_quake_camera));
+
+using QuakeOffset = int (*)(float, float);
+static QuakeOffset quakeOffset;
+extern "C" void native_quake_camera(QuakeOffset offset)
+{
+    quakeOffset = offset;
+}
+
+void EEApplyQuakeCamera(EECameraControl* camera, const GE3DPoint& origin, const GE3DPoint& target)
+{
+    if (!quakeOffset || !quakeOffset(target.mX - origin.mX, target.mY - origin.mY))
+        sNext_quake_camera(camera, origin, target);
+}
+
+// over: RTSFrameIdleDelay
+extern "C" unsigned long (*sNext_frame_idle)(double)
+    __asm__(EE_MOD_DECORATED("?RTSFrameIdleDelay@@YAKN@Z$next", AGE_NEXT_frame_idle));
+static int idleMode;
+extern "C" void native_frame_wait(int mode)
+{
+    idleMode = mode;
+}
+
+unsigned long RTSFrameIdleDelay(double elapsed)
+{
+    if (idleMode == 1 || (idleMode == 2 && elapsed >= 0 && elapsed < 0.1))
+        return 0;
+    return sNext_frame_idle(elapsed);
+}
+
+// over: EEAScroll::Update
+extern "C" bool (*sNext_edge_update)(EEAScroll*, const GE2DPoint&)
+    __asm__(EE_MOD_DECORATED("?Update@EEAScroll@@QEAA_NAEBVGE2DPoint@@@Z$next", AGE_NEXT_edge_update));
+// over: EEScrollEdges
+extern "C" void (*sNext_edge_frame)(float)
+    __asm__(EE_MOD_DECORATED("?EEScrollEdges@@YAXM@Z$next", AGE_NEXT_edge_frame));
+// over: EEAScroll::Virtual4
+extern "C" void (*sNext_edge_action)(EEAScroll*)
+    __asm__(EE_MOD_DECORATED("?Virtual4@EEAScroll@@UEAAXXZ$next", AGE_NEXT_edge_action));
+
+// The base and expansion own the full-screen, frozen mouse and grab checks. Copy only
+// their accepted directions, never the UI action, which can die before the next frame.
+using EdgeMove = void (*)(float, int);
+using EdgeClock = uint32_t (*)();
+static EdgeMove edgeMove;
+static EdgeClock edgeClock;
+static std::atomic<uint64_t> edgeReport{0};
+
+extern "C" void native_edge_scroll(EdgeMove move, EdgeClock clock)
+{
+    edgeClock = clock;
+    edgeMove = clock ? move : nullptr;
+    edgeReport.store(0);
+}
+
+static unsigned edgeMask(const EEAScroll& scroll)
+{
+    return scroll.mScrollLeft | scroll.mScrollRight << 1 | scroll.mScrollUp << 2 | scroll.mScrollDown << 3;
+}
+
+bool EEAScroll::Update(const GE2DPoint& point)
+{
+    bool active = sNext_edge_update(this, point);
+    if (edgeMove)
+        edgeReport.store(active ? (uint64_t(edgeClock()) << 32) | edgeMask(*this) : 0);
+    return active;
+}
+
+void EEScrollEdges(float seconds)
+{
+    if (!edgeMove)
+        return sNext_edge_frame(seconds);
+    uint64_t report = edgeReport.load();
+    unsigned mask = report & 15;
+    if (mask && uint32_t(edgeClock() - uint32_t(report >> 32)) > 100)
+        mask = 0;
+    edgeMove(seconds * 1000.0f, mask);
+}
+
+void EEAScroll::Virtual4()
+{
+    if (!edgeMove)
+        return sNext_edge_action(this);
+    edgeMove(float(mElapsed) * 10.0f, edgeMask(*this));
+}

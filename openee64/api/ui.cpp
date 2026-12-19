@@ -1156,8 +1156,14 @@ void EEResizeEditor(EEUserInterface* inUI, unsigned long inWidth, unsigned long 
     editorResize(static_cast<int>(inWidth), static_cast<int>(inHeight), 0, 1);
 }
 
+static thread_local bool resizingEditor;
 extern "C" void native_resize_editor(int width, int height)
 {
+    struct Restore {
+        bool previous = resizingEditor;
+        ~Restore() { resizingEditor = previous; }
+    } restore;
+    resizingEditor = true;
     sNext_editor_resize(gUserInterface, width, height);
 }
 
@@ -1585,4 +1591,133 @@ extern "C" void combo_box_style(ui_combo_box *box)
     combo->GetGEText()->SetFgColor(GEColor(0.99607843f, 0.96862745f, 0.1254902f));
     combo->GetGEText()->SetIsTransparent(true);
     combo->SetListBoxSelectedBgColor(GEColor(0.0f, 0.0f, 1.0f));
+}
+
+// Native camera events are installed only during EEModMain. The host routes the
+// pitch to the minimap outline too, including its choice of zoom and mode.
+static bool keepCameraFocus(const EEUnit*, bool) { return false; }
+static bool changeEpicPitch;
+static float cameraPitch(float zoom, long mode, float pitch)
+{
+    if (!changeEpicPitch || mode != 1) return pitch;
+    // Keep a previous mod's offset from the host curve. GetPitch does not ask the event.
+    float original = EECameraControl::GetPitch(zoom, mode);
+    return EECameraControl::GetPitch(zoom * 0.95f, mode) + (pitch - original);
+}
+
+extern "C" int native_camera_focus(void)
+{
+    EEModCameraFollowEndsFunction callback = keepCameraFocus;
+    return editorEvent("camera_follow_ends", callback);
+}
+
+extern "C" int native_camera_pitch(int epic)
+{
+    changeEpicPitch = epic != 0;
+    EEModCameraPitchFunction callback = cameraPitch;
+    return editorEvent("camera_pitch", callback);
+}
+
+// over: UIEditBox::UpdateKeyboard
+extern "C" long (*sNext_edit_focus)(UIEditBox*)
+    __asm__(EE_MOD_DECORATED("?UpdateKeyboard@UIEditBox@@UEAAJXZ$next", AGE_NEXT_edit_focus));
+static bool releaseOutside;
+extern "C" void native_edit_focus(int enabled)
+{
+    releaseOutside = enabled != 0;
+}
+
+long UIEditBox::UpdateKeyboard()
+{
+    long result = sNext_edit_focus(this);
+    if (releaseOutside) {
+        UIForm* form = GetForm();
+        auto* button = UIManager::GetLMouseButton();
+        if (form && form->GetKeyboardCaptured() == this && button && button->JustPressed() &&
+            !GetRectangle().Contains(GetMouseLocation()))
+            ReleaseCapturedKeyboard();
+    }
+    return result;
+}
+
+// over: UIManager::Push
+extern "C" long (*sNext_form_push)(UIManager*, UIForm*)
+    __asm__(EE_MOD_DECORATED("?Push@UIManager@@QEAAJPEAVUIForm@@@Z$next", AGE_NEXT_form_push));
+// over: UIManager::SwapForm
+extern "C" long (*sNext_form_swap)(UIManager*, UIForm*)
+    __asm__(EE_MOD_DECORATED("?SwapForm@UIManager@@QEAAJPEAVUIForm@@@Z$next", AGE_NEXT_form_swap));
+// over: UIManager::PopTo
+extern "C" long (*sNext_form_pop_to)(UIManager*, UIForm*)
+    __asm__(EE_MOD_DECORATED("?PopTo@UIManager@@QEAAJPEAVUIForm@@@Z$next", AGE_NEXT_form_pop_to));
+// over: UIManager::Pop
+extern "C" long (*sNext_form_pop)(UIManager*)
+    __asm__(EE_MOD_DECORATED("?Pop@UIManager@@QEAAJXZ$next", AGE_NEXT_form_pop));
+
+using FormChange = long (*)(int, void*, void*, ee_ui_form*);
+static FormChange formChange;
+static bool redrawForms;
+extern "C" void native_form_changes(int redraw, FormChange policy)
+{
+    redrawForms = redraw != 0;
+    formChange = policy;
+}
+
+extern "C" long native_form_next(int op, void* manager, ee_ui_form* form)
+{
+    UIManager* m = layer::obj<UIManager>(manager);
+    UIForm* f = layer::obj<UIForm>(form);
+    switch (op) {
+    case 0: return sNext_form_push(m, f);
+    case 1: return sNext_form_swap(m, f);
+    case 2: return sNext_form_pop_to(m, f);
+    case 3: return sNext_form_pop(m);
+    default: return -1;
+    }
+}
+
+// PopTo calls Pop under the form-stack locks. Run the policy and redraw only once.
+static thread_local UIManager* changingForm;
+static long changeForm(int op, UIManager* manager, UIForm* form)
+{
+    auto* f = layer::as<ee_ui_form*>(form);
+    if (!formChange || changingForm == manager)
+        return native_form_next(op, manager, f);
+    struct Restore {
+        UIManager* previous = changingForm;
+        ~Restore() { changingForm = previous; }
+    } restore;
+    changingForm = manager;
+    long result = formChange(op, manager, nullptr, f);
+    if (redrawForms && result == 0) manager->RedrawAll();
+    return result;
+}
+
+long UIManager::Push(UIForm* form) { return changeForm(0, this, form); }
+long UIManager::SwapForm(UIForm* form) { return changeForm(1, this, form); }
+long UIManager::PopTo(UIForm* form) { return changeForm(2, this, form); }
+long UIManager::Pop() { return changeForm(3, this, nullptr); }
+
+// over: EEUserInterface::ResizeGameScreen
+extern "C" void (*sNext_other_resize)(EEUserInterface*, unsigned long, unsigned long, bool, bool)
+    __asm__(EE_MOD_DECORATED("?ResizeGameScreen@EEUserInterface@@QEAAXKK_N0@Z$next", AGE_NEXT_other_resize));
+
+static EditorResize otherResize;
+extern "C" int patch_other_resolution(EditorResize hook, int *of)
+{
+    if (of) *of = 1;
+    if (!hook || (otherResize && otherResize != hook)) return 0;
+    otherResize = hook;
+    return 1;
+}
+
+void EEUserInterface::ResizeGameScreen(unsigned long w, unsigned long h, bool force, bool flag)
+{
+    if (resizingEditor || !otherResize || this != gUserInterface || w > INT_MAX || h > INT_MAX)
+        return sNext_other_resize(this, w, h, force, flag);
+    otherResize(int(w), int(h), force, flag);
+}
+
+extern "C" void native_resize_other(int w, int h, int force, int flag)
+{
+    sNext_other_resize(gUserInterface, w, h, force != 0, flag != 0);
 }
