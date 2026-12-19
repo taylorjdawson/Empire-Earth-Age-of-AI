@@ -123,3 +123,8 @@ native_sound_watch	SESoundManager::PlayAndReturnReferencedNode	SESMInstanceNode*
 native_sound_watch	SEMixer::SetChannelSample	long SEMixer::SetChannelSample(unsigned long inChannel, SESample* inSample)	src/Low-Level Engine/Sound Engine/SEMixer.cpp
 native_sound_watch	SEMixer::PlayChannel	long SEMixer::PlayChannel(unsigned long inChannel)	src/Low-Level Engine/Sound Engine/SEMixer.cpp
 native_sound_watch	SEMixer::SetSampleVolume	long SEMixer::SetSampleVolume(SESample* inSample, float inVolume)	src/Low-Level Engine/Sound Engine/SEMixer.cpp
+native_map_records	WriteSaveGame	long WriteSaveGame(const UString& inName, unsigned long inTime, FSFile& inFile, FSFile& inOther)	src/Empire Earth/Persistent/EESaveLoad.cpp
+patch_load_file	EEGameStateLoader::Load	bool EEGameStateLoader::Load(FSFile& inFile)	src/Empire Earth/Persistent/EEGameStateLoader.cpp
+native_map_records	EELoadGameStateMemory	long EELoadGameStateMemory(FSMemoryFile& ioMemory, FSFile& inFile)	src/Empire Earth/Persistent/EEGameStateLoader.cpp
+native_selection_install	EEMSelectUnits::PackUnits	void EEMSelectUnits::PackUnits(std::vector<unsigned long>& inUnits, unsigned long inOwner)	src/Empire Earth/Communications/EEMessage.cpp
+native_selection_install	EEPlayer::ExecuteLocalSelection	void EEPlayer::ExecuteLocalSelection(NEMessage* inMessage, bool inAudible)	src/Empire Earth/Player/EEPlayer.cpp

@@ -49,3 +49,8 @@ sound_ref	SESoundManager::PlayAndReturnReferencedNode(unsigned long, float, floa
 mixer_set	SEMixer::SetChannelSample(unsigned long, SESample*)
 mixer_play	SEMixer::PlayChannel(unsigned long)
 mixer_volume	SEMixer::SetSampleVolume(SESample*, float)
+save_write	WriteSaveGame(UString const&, unsigned long, FSFile&, FSFile&)
+load_file	EEGameStateLoader::Load(FSFile&)
+memfile_load	EELoadGameStateMemory(FSMemoryFile&, FSFile&)
+selection_pack	EEMSelectUnits::PackUnits(std::vector<unsigned long, std::allocator<unsigned long>>&, unsigned long)
+selection_local	EEPlayer::ExecuteLocalSelection(NEMessage*, bool)

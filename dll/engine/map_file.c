@@ -9,7 +9,11 @@
 #define MF_MAGIC 0x49416F41u   // "AoAI" in the file
 #define MF_MAX (1u << 20)      // a block larger is no block of ours
 internal int g_mf_on;
+#ifdef EE_MOD_NATIVE
+extern void native_map_records(int (*append)(ee_fs_file *), void (*read)(ee_fs_file *));
+#else
 internal memfile_load_fn g_mf_memfile_load;
+#endif
 internal int g_mf_loading;              // inside load_file
 internal uint8_t *g_mf_block;           // the loaded file's records, NULL none
 internal uint32_t g_mf_len;
@@ -27,9 +31,7 @@ internal int mf_put(ee_fs_file *f, const void *p, uint32_t n) {
     return fs_file_write(f, (uint8_t *)p, n, &put) == 0 && put == n;
 }
 
-internal int __cdecl hook_mf_save_write(void *objects, uint32_t time, ee_fs_file *header, ee_fs_file *file) {
-    int r = save_write(objects, time, header, file);
-    if (r != 0 || !file) return r;
+internal int mf_append(ee_fs_file *file) {
     static uint8_t buf[1 << 16];
     uint32_t total = 0, n = 0;
     int ok = 1;
@@ -45,8 +47,17 @@ internal int __cdecl hook_mf_save_write(void *objects, uint32_t time, ee_fs_file
         ok = mf_put(file, trailer, sizeof trailer);
     }
     if (n && g_log) fprintf(g_log, "# map file: the mod's block written, %u records, %u bytes%s\n", n, total + 8, ok ? "" : " - FAILED");
+    return ok;
+}
+
+#ifndef EE_MOD_NATIVE
+internal int __cdecl hook_mf_save_write(void *objects, uint32_t time, ee_fs_file *header, ee_fs_file *file) {
+    int r = save_write(objects, time, header, file);
+    if (r != 0 || !file) return r;
+    mf_append(file);
     return r;
 }
+#endif
 
 // the block at the end of a file loaded into memory, its position left as it was
 internal void mf_read(ee_fs_file *mem) {
@@ -61,11 +72,18 @@ internal void mf_read(ee_fs_file *mem) {
     fs_file_set_position(mem, at, 0, 0);
 }
 
+#ifdef EE_MOD_NATIVE
+internal void mf_loaded(ee_fs_file *mem) {
+    if (g_mf_loading && !g_mf_block) mf_read(mem);
+}
+#else
 internal int __thiscall hook_mf_memfile_load(ee_fs_file *mem, ee_fs_file *from) {
     int r = g_mf_memfile_load(mem, from);
     if (r == 0 && g_mf_loading && !g_mf_block) mf_read(mem);
     return r;
 }
+
+#endif
 
 // the loaded file's record of tag, NULL none (a record that runs past the block ends the search)
 internal const uint8_t *mf_record(const char *tag, uint32_t *len) {
@@ -101,7 +119,13 @@ internal int map_file_loading(void) { return g_mf_loading; }
 internal void map_file_install(void) {
     g_mf_on = g_set.terrain_palette;
     if (!g_mf_on) return;
+#ifdef EE_MOD_NATIVE
+    int of = 0, n = patch_load_file(hook_mf_load_file, &of);
+    if (n && n == of) native_map_records(mf_append, mf_loaded);
+    if (g_log) fprintf(g_log, "# map file: native game records, load %d/%d\n", n, of);
+#else
     int of = 0, n = patch_save_write(hook_mf_save_write, &of) + patch_load_file(hook_mf_load_file, &of);
     int m = patch_memfile_load(hook_mf_memfile_load, &g_mf_memfile_load);
     if (g_log) fprintf(g_log, "# map file: the mod's block in scenarios and saves, calls %d/%d, the memory file's load %s\n", n, of, m ? "hooked" : "FAILED");
+#endif
 }

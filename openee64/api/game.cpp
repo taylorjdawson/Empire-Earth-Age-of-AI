@@ -102,6 +102,7 @@
 #include "ee/EEGameOptions.h"
 #include "ee/EEGamePreferences.h"
 #include "ee/EEGameState.h"
+#include "ee/EEGameStateLoader.h"
 #include "ee/EEDataPreLoading.h"
 #include "ee/EEMusicManager.h"
 #include "ee/EEAmbientSoundManager.h"
@@ -723,10 +724,139 @@ extern "C" int save_game(void *file, int a, int b, void *folder)
     return static_cast<int>(sNext_save_game(*layer::obj<UString>(file), static_cast<unsigned long>(static_cast<uint32_t>(a)), b != 0, UString(*layer::obj<UString>(folder))));
 }
 
-extern "C" int save_write(void *objects, uint32_t time, ee_fs_file *header, ee_fs_file *file) {
-    return layer::as<int>(WriteSaveGame(*layer::obj<UString>(objects), layer::as<unsigned long>(time),
-                                        *layer::obj<FSFile>(header), *layer::obj<FSFile>(file)));
+// over: WriteSaveGame
+// Append map records to the chunks stream. SaveGameToFile still owns compression and the outer mod block.
+extern "C" {
+typedef int (*map_append_hook)(ee_fs_file*);
+typedef void (*map_read_hook)(ee_fs_file*);
 }
+static map_append_hook sAppendRecords;
+static map_read_hook sReadRecords;
+extern "C" void native_map_records(map_append_hook append, map_read_hook read)
+{
+    sAppendRecords = append;
+    sReadRecords = read;
+}
+extern "C" long (*sNext_save_write)(const UString&, unsigned long, FSFile&, FSFile&) __asm__(EE_MOD_DECORATED("?WriteSaveGame@@YAJAEBVUString@@KAEAVFSFile@@1@Z$next", AGE_NEXT_save_write));
+long WriteSaveGame(const UString& inName, unsigned long inTime, FSFile& inFile, FSFile& inOther)
+{
+    // Both the timestamp and the return status are host longs. Only a successful file crosses the C bridge.
+    long result = sNext_save_write(inName, inTime, inFile, inOther);
+    if (result == kErrorOK && sAppendRecords && !sAppendRecords(layer::obj<ee_fs_file>(&inOther)))
+        return kErrorNotWritable;
+    return result;
+}
+
+// Direct calls through the legacy C API cannot return a wide error. Never narrow a failure to success.
+extern "C" int save_write(void *objects, uint32_t time, ee_fs_file *header, ee_fs_file *file)
+{
+    long result = sNext_save_write(*layer::obj<UString>(objects), time, *layer::obj<FSFile>(header),
+                                   *layer::obj<FSFile>(file));
+    int status = static_cast<int>(result);
+    return result == status ? status : kErrorNativeError;
+}
+
+// over: EEGameStateLoader::Load
+extern "C" { typedef uint8_t (*load_file_hook)(void*, ee_fs_file*); }
+static load_file_hook sHook_load_file;
+extern "C" int patch_load_file(load_file_hook hook, int *of)
+{
+    if (of) ++*of;
+    sHook_load_file = hook;
+    return hook != nullptr;
+}
+extern "C" bool (*sNext_load_file)(EEGameStateLoader*, FSFile&) __asm__(EE_MOD_DECORATED("?Load@EEGameStateLoader@@QEAA_NAEAVFSFile@@@Z$next", AGE_NEXT_load_file));
+bool EEGameStateLoader::Load(FSFile& inFile)
+{
+    if (!sHook_load_file)
+        return sNext_load_file(this, inFile);
+    return sHook_load_file(this, layer::obj<ee_fs_file>(&inFile)) != 0;
+}
+
+extern "C" uint8_t load_file(void *self, ee_fs_file *file)
+{
+    return sNext_load_file(layer::obj<EEGameStateLoader>(self), *layer::obj<FSFile>(file));
+}
+
+// over: EELoadGameStateMemory
+// Only the outer game load needs this callback. Preview and nested chunk reads use FSMemoryFile directly.
+extern "C" long (*sNext_memfile_load)(FSMemoryFile&, FSFile&) __asm__(EE_MOD_DECORATED("?EELoadGameStateMemory@@YAJAEAVFSMemoryFile@@AEAVFSFile@@@Z$next", AGE_NEXT_memfile_load));
+long EELoadGameStateMemory(FSMemoryFile& ioMemory, FSFile& inFile)
+{
+    long result = sNext_memfile_load(ioMemory, inFile);
+    if (result == kErrorOK && sReadRecords)
+        sReadRecords(layer::obj<ee_fs_file>(&ioMemory));
+    return result;
+}
+
+// over: EEMSelectUnits::PackUnits
+// The C packer works on a fixed-width copy. The native lasso owns continuations and will only send them
+// after an accepted first message, including the original add vs toggle choice.
+extern "C" {
+typedef uint8_t (*selection_pack_hook)(uint32_t*, unsigned, uint32_t, uint8_t*, unsigned*, int);
+typedef void (*selection_quiet_hook)();
+}
+static selection_pack_hook sPackSelection;
+static selection_quiet_hook sQuietSelection;
+extern "C" void native_selection_install(selection_pack_hook pack, selection_quiet_hook quiet)
+{
+    sPackSelection = pack;
+    sQuietSelection = quiet;
+}
+extern "C" void (*sNext_selection_pack)(EEMSelectUnits*, std::vector<unsigned long>&, unsigned long) __asm__(EE_MOD_DECORATED("?PackUnits@EEMSelectUnits@@QEAAXAEAV?$vector@KV?$allocator@K@std@@@std@@K@Z$next", AGE_NEXT_selection_pack));
+void EEMSelectUnits::PackUnits(std::vector<unsigned long>& inUnits, unsigned long inOwner)
+{
+    if (!sPackSelection) {
+        sNext_selection_pack(this, inUnits, inOwner);
+        return;
+    }
+    std::vector<uint32_t> ids(inUnits.begin(), inUnits.end());
+    unsigned packed = 0;
+    this->mBufferSize = sPackSelection(ids.data(), static_cast<unsigned>(ids.size()), static_cast<uint32_t>(inOwner),
+                                       this->mBuffer, &packed, this->mContinuesSelection);
+    this->mUnitsLeftOver.assign(ids.begin() + packed, ids.end());
+}
+
+// over: EEPlayer::ExecuteLocalSelection
+// A continuation is marked locally, never on the wire. Keep the host's single execution and selection locks.
+extern "C" void (*sNext_selection_local)(EEPlayer*, NEMessage*, bool) __asm__(EE_MOD_DECORATED("?ExecuteLocalSelection@EEPlayer@@QEAAXPEAVNEMessage@@_N@Z$next", AGE_NEXT_selection_local));
+void EEPlayer::ExecuteLocalSelection(NEMessage* inMessage, bool inAudible)
+{
+    if (sQuietSelection && inAudible && inMessage->GetContinuesPlayerInput()) {
+        sQuietSelection();
+        inAudible = false;
+    }
+    sNext_selection_local(this, inMessage, inAudible);
+}
+
+// seltest uses the same viewport as EEUICSelectUnits and a real message with owned vectors. No network send.
+extern "C" int native_selection_test(ee_player *player, float *rect, int useView, int type, unsigned *found,
+                                       unsigned *packed, unsigned *bytes)
+{
+    // seltest can change the local group directly. It must never bypass synchronized input on a live peer.
+    if (!player || (gCommunications && gCommunications->GetIsMultiplayerSession())) return 0;
+    GERectangle box;
+    if (useView) {
+        box = gU4E8F08.GetViewRectangle();
+        rect[0] = box.GetBottom();
+        rect[1] = box.GetLeft();
+        rect[2] = box.GetRight();
+        rect[3] = box.GetTop();
+    } else {
+        box.SetBottom(rect[0]);
+        box.SetLeft(rect[1]);
+        box.SetRight(rect[2]);
+        box.SetTop(rect[3]);
+    }
+    EEMSelectUnits message(box, type, 0x4e);
+    *packed = static_cast<unsigned>(message.mUnitIDs.size());
+    *found = *packed + static_cast<unsigned>(message.mUnitsLeftOver.size());
+    *bytes = message.mBufferSize;
+    layer::obj<EEPlayer>(player)->SelectUnits(message.mUnitIDs);
+    return 1;
+}
+// End map persistence and box selection.
+
 
 extern "C" uint8_t *scenario_flag_var(void)
 {
