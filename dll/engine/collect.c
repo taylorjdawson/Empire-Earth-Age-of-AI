@@ -2418,6 +2418,10 @@ internal void collect_print(void) {
         log_locked("# collect: invalid host record counts\n");
         return;
     }
+    unsigned long picks, distinct;
+    int index = native_picker_counts(&picks, &distinct);
+    if (index > 0) log_locked("# collect: picker %lu entries, %lu distinct units\n", picks, distinct);
+    else log_locked("# collect: picker %s\n", index ? "index mismatch" : "unavailable");
     log_locked("# collect: objects %lu, trees %lu, opacity/bars/angles %08x, maps %u %u %u %u %u %u\n",
                units, trees, digest, um_count(0), um_count(1), um_count(2), um_count(3), um_count(4), um_count(5));
 #else

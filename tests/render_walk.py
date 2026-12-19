@@ -33,10 +33,12 @@ assert not conflicts, conflicts
 unknown = {n for n in external if n.startswith('_Z') and not override_texts.is_runtime(n)}
 assert not unknown, unknown
 for name in ('native_copy_turn', 'native_resize_parts', 'native_write_part', 'native_part_angles',
-             'patch_visible_walk', 'native_collect_live', 'native_visible_begin', 'native_visible_end',
+             'native_reserve_picker', 'patch_visible_walk', 'native_collect_live', 'native_visible_begin', 'native_visible_end',
              'native_read_frame', 'native_slot', 'native_first_unit', 'native_first_memory', 'native_morale'):
     assert name in calls, name
 
+assert calls['native_reserve_picker'] == {'draw_many_install'}
+assert 'patch_pick_listed' not in calls
 render = (ENGINE / 'src/Empire Earth/Graphics Thread/EERenderObject.cpp').read_text()
 with tempfile.TemporaryDirectory() as temp:
     out = Path(temp)

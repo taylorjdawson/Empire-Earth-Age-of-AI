@@ -16,6 +16,7 @@ using UWideString = std::wstring;
 #include "ee/EERenderLists.h"
 EERenderLists EERenderLists::sInstance;
 #include <set>
+#include <unordered_set>
 #include <algorithm>
 struct EEPlayer {};
 struct Type { bool mIsTree, mIsObstacle; int mTileSize; };
@@ -56,7 +57,11 @@ struct EEMap {
     EETile *GetTile(long x, long) { assert(x < 3); return &tiles[x]; }
 };
 static bool gFreeCamera;
-static struct { bool Contains(EEUnit *u) { return u->id == 4; } } gUnitPicker;
+static struct {
+    std::unordered_set<EEUnit *> mUnits;
+    unsigned long mCapacity = 1536, mCount{};
+    bool Contains(EEUnit *u) { return u->id == 4; }
+} gUnitPicker;
 #include "context.inc"
 static EERenderLists& lists = EERenderLists::sInstance;
 struct EERenderObject {
@@ -147,11 +152,21 @@ int main() {
                                      int(lists.mRenderUnitCount), int(lists.mRenderShadowCount)});
         return result;
     };
+    auto buckets = gUnitPicker.mUnits.bucket_count();
     auto expected = run(false);
+    assert(gUnitPicker.mUnits.bucket_count() == buckets);
     assert(next_calls == 1 && count == 3 && info.mNumFightingUnits == 4);
     assert(lists.mRenderUnitCount == 4 && lists.mRenderShadowCount == 3 && memories.size() == 1);
     assert(std::find(expected.begin(), expected.end(), 35) == expected.end());
     assert(patch_visible_walk(collect_at) && run(false) == expected && next_calls == 2);
+    native_reserve_picker();
+    gUnitPicker.mUnits.insert(&picked);
+    gUnitPicker.mCount = 1;
+    buckets = gUnitPicker.mUnits.bucket_count();
+    assert(run(false) == expected && gUnitPicker.mUnits.bucket_count() == buckets && gUnitPicker.mUnits.count(&picked));
+    gUnitPicker.mCount = 0;
+    gUnitPicker.mUnits.clear();
+    assert(run(false) == expected && gUnitPicker.mUnits.bucket_count() >= gUnitPicker.mCapacity);
     g_uc_own = 1;
     for (int *flag : {&g_uc_during, &g_uc_during_on, &g_uc_fill, &g_uc_drawn, &g_uc_opacity, &g_cp_on, &g_cp_smooth}) {
         *flag = 1;
