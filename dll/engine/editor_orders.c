@@ -48,12 +48,16 @@ internal void __thiscall hook_eo_open(ee_editor_form *f) {
     groupmove_new_game();   // the test's marches over: their linger would send the units back to the test's spots
     groupmove_resume_next(0);   // (not looked for till the read is done, below)
     int n = eo_orders(1), left = eo_orders(0);   // (the read gives a unit the file's orders, but leaves it its own when the file has none)
+#ifdef EE_MOD_NATIVE
+    int read = g_eo_have ? native_editor_reload(g_eo_copy, hook_eu_read) : -1;
+#else
     __attribute__((aligned(8))) uint8_t spec[0x100] = { 0 };
     int read = -1;
     if (g_eo_have && fs_spec_init(spec, g_eo_copy)) {
         read = hook_eu_read(spec, 1, 1, 1);   // (the renderer kept off the world while it is made, the undo's steps gone)
         fs_spec_free(spec);
     }
+#endif
     g_eo_have = 0;
     groupmove_resume_next(1);   // the editor's orders march again: looked for after the read (groupmove.c ff_resume)
     if (g_log) log_locked("# editor: back from a test, %d units' orders of it dropped (%d left), %s, %d units hold orders\n", n, left,
@@ -103,12 +107,20 @@ internal int eo_kind(ee_player *pl, int citizen, ee_unit *t) {
 }
 // the units ids[n] (pl's) given order kind on target t (its id) or to the point at (facing face); queued, attack-move
 internal void eo_send(ee_player *pl, uint32_t *ids, int n, int kind, ee_unit *t, vec2 at, float face, int queued, int attack) {
+#ifndef EE_MOD_NATIVE
     static __attribute__((aligned(8))) uint8_t mem[0x40];
+#endif
     uint32_t *sel[3] = { NULL, ids, ids + n };   // a select message's selection: its ids at +4 .. +8
     msg_as_select(pl, sel);
+#ifndef EE_MOD_NATIVE
     memset(mem, 0, sizeof mem);
+#endif
     int from = msg_as_begin(pl);
     unsigned id = t ? (unsigned)unit_get_serial(t) : 0;
+#ifdef EE_MOD_NATIVE
+    if (kind == 5) { vec3 q = unit_spot(t); at = v2(q.x, q.y); }
+    native_editor_order(kind, from, id, queued, at.x, at.y, face, attack);
+#else
     if (kind == 1) gather_msg_make((ee_gather_msg *)mem, from, id, queued);
     else if (kind == 2) attack_msg_make((ee_attack_msg *)mem, from, id, queued);
     else if (kind == 3) repair_msg_make((ee_repair_msg *)mem, from, id, queued);
@@ -120,6 +132,7 @@ internal void eo_send(ee_player *pl, uint32_t *ids, int n, int kind, ee_unit *t,
         if (attack) path_msg_set_forced((ee_path_msg *)mem, 0);
     }
     msg_execute((ee_msg *)mem);
+#endif
     msg_as_end(pl);
 }
 // the editor's selected units given the order at the point at (a drag's facing drag, else none: NAN), on the unit of
@@ -193,7 +206,10 @@ internal int __thiscall hook_eo_up(eeseuic_command_units *c) {
         if (vec2_len(vec2_sub(v2(q.x, q.y), v2(at.x, at.y))) <= eo_reach(t) + EO_CLICK_SLACK) drag = 0;
         else target = UNIT_NONE;
     }
-#ifdef _WIN32
+#ifdef EE_MOD_NATIVE
+    eo_order(v2(at.x, at.y), drag ? eeseuic_command_units_get_drag_angle(c) : NAN, target,
+             native_editor_shift(), native_editor_control());
+#elif defined(_WIN32)
     eo_order(v2(at.x, at.y), drag ? eeseuic_command_units_get_drag_angle(c) : NAN, target, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0,
              (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
 #else

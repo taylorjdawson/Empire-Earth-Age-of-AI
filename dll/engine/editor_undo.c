@@ -429,13 +429,29 @@ internal void __thiscall hook_eu_se_rotate(ee_se_rotate *a) {
     eu_after();
 }
 EU_HOOK(se_paint_area, paint_area, 1)
+#ifdef EE_MOD_NATIVE
+internal void hook_eu_se_paint_elevation(ee_se_paint_elevation *a) {
+    eu_before(EU_TAG(a), 1, 0);
+    int previous = native_editor_brush(2);
+    eesea_paint_elevation_run(a);
+    native_editor_brush(previous);
+    eu_after();
+}
+#else
 EU_HOOK(se_paint_elevation, paint_elevation, 1)
+#endif
 EU_HOOK(se_paint_mountains, paint_moutains, 1)
 // the terrain paint: its units listed only if its terrain scatters objects
 internal void __thiscall hook_eu_se_paint_terrain(ee_se_paint_terrain *a) {
     const ee_terrain *t = terrain_at((uint32_t)se_paint_terrain_get_terrain(a));
     eu_before(EU_TAG(a), 1, t && terrain_get_objects_n(t) > 0);
+#ifdef EE_MOD_NATIVE
+    int previous = native_editor_brush(1);
+#endif
     eesea_paint_terrain_run(a);
+#ifdef EE_MOD_NATIVE
+    native_editor_brush(previous);
+#endif
     eu_after();
 }
 // the paint tools tell the minimap what they changed: the open stroke's box

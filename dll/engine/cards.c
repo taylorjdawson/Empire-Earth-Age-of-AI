@@ -37,16 +37,21 @@ internal void *cards_group(void) {
     ee_player *pl = local_player();
     return pl ? player_get_ui_group(pl) : NULL;
 }
+#ifndef EE_MOD_NATIVE
 internal int cards_find(int k, int kind) {
     int c = 0;
     while (c < k && g_cards.kind[c] != kind) c++;
     return c;
 }
 
+#endif
 internal void __thiscall cards_refresh(ee_icon_bar *bar) {
     g_cards.refresh(bar);
     g_cards.n = 0;
     if (!g_set.selection_cards_by_kind || icon_bar_get_inside(bar)) return;
+#ifdef EE_MOD_NATIVE
+    g_cards.n = native_card_kinds(bar, g_cards.kind, CARDS_MAX);
+#else
     void *grp = cards_group();
     void **icon = icon_bar_get_icons_begin(bar);
     float *hp = icon_bar_get_health_begin(bar);
@@ -78,6 +83,7 @@ internal void __thiscall cards_refresh(ee_icon_bar *bar) {
         icon_bar_set_step(bar, step < 1.0f ? step : 1.0f);
     }
     g_cards.n = k;
+#endif
 }
 
 // a number's left edge in a card or button at x, w wide: an eighth of a digit (about half the font's height wide) inside
@@ -101,11 +107,19 @@ internal void cards_number(ee_ui_form *form, void *control, ee_text *t, const fl
 }
 
 internal int __thiscall cards_draw_text(ee_icon_bar *bar) {
+#ifdef EE_MOD_NATIVE
+    int counts[CARDS_MAX];
+    int k = g_set.selection_cards_by_kind ? native_card_counts(bar, counts, CARDS_MAX) : 0;
+    ee_ui_form *form = icon_bar_get_form(bar);
+    if (!k || !form) return native_card_base_text(bar, 0);
+    int r = native_card_base_text(bar, 1);
+#else
     int r = icon_bar_draw_text(bar);
     int k = g_cards.n;
     void **drawn = icon_bar_get_drawn_begin(bar);
     ee_ui_form *form = icon_bar_get_form(bar);
     if (!k || !drawn || !form || icon_bar_get_drawn_end(bar) - drawn != k) return r;   // the cards drawn are copy_data's of the folded
+#endif
     float iw = icon_bar_get_icon_right(bar) - icon_bar_get_icon_left(bar), ih = icon_bar_get_icon_bottom(bar) - icon_bar_get_icon_top(bar);
     float step = iw * icon_bar_get_drawn_step(bar) + 1.0f, left = icon_bar_get_screen_left(bar), top = icon_bar_get_screen_top(bar);
     unsigned long fh = (unsigned long)(ih * 0.4f);
@@ -119,7 +133,11 @@ internal int __thiscall cards_draw_text(ee_icon_bar *bar) {
             if (g_cards.text[c]) { text_set_font(g_cards.text[c], f); g_cards.shown[c] = 0; }
     }
     for (int c = 0; c < k && c < CARDS_DRAWN; c++) {
+#ifdef EE_MOD_NATIVE
+        int n = counts[c];
+#else
         int n = g_cards.count[c];
+#endif
         if (n < 2) continue;
         if (!g_cards.text[c] && !(g_cards.text[c] = text_new(g_cards.font))) return r;
         ee_text *t = g_cards.text[c];
@@ -152,13 +170,18 @@ internal int cards_making(int tech) {
     return 0;
 }
 internal int __thiscall cards_queue_text(ee_status_button *b) {
-    int n = status_button_get_queued(b), shown = status_button_get_queue_shown(b);
+    int n = status_button_get_queued(b);
     if (!g_set.queue_numbers || status_button_get_no_tech(b)) return status_button_draw_text(b);
     if (n <= 0 && !cards_making(status_button_get_tech(b))) return status_button_draw_text(b);
     if (n < 0) n = 0;
+#ifdef EE_MOD_NATIVE
+    int r = native_queue_base_text(b);
+#else
+    int shown = status_button_get_queue_shown(b);
     status_button_set_queue_shown(b, 0);
     int r = status_button_draw_text(b);
     status_button_set_queue_shown(b, (uint8_t)shown);
+#endif
     ee_ui_form *form = status_button_get_form(b);
     float left = status_button_get_left(b), top = status_button_get_top(b);
     float w = status_button_get_right(b) - left, h = status_button_get_bottom(b) - top;
@@ -212,7 +235,12 @@ internal int __thiscall cards_right_up(ee_icon_bar *bar) { return cards_click(ba
 
 internal void cards_install(void) {
     int ok = 0;
-    if (patch_icon_bar_refresh(cards_refresh, &g_cards.refresh)) {
+#ifdef EE_MOD_NATIVE
+    int ready = !g_set.selection_cards_by_kind || native_card_folding();
+#else
+    int ready = 1;
+#endif
+    if (ready && patch_icon_bar_refresh(cards_refresh, &g_cards.refresh)) {
         ok = 1;
         ok += patch_icon_bar_draw_text(cards_draw_text);
         ok += patch_icon_bar_left_up(cards_left_up);

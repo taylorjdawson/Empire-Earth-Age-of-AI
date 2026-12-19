@@ -1721,3 +1721,365 @@ extern "C" void native_resize_other(int w, int h, int force, int flag)
 {
     sNext_other_resize(gUserInterface, w, h, force != 0, flag != 0);
 }
+
+#include "ee/EEUIFScenarioEditorEvents.h"
+#include "ee/EEUICUnitIconBar.h"
+#include "ee/EEUIFMGStatusButton.h"
+#include <tuple>
+
+// Editor input. Keep the UIEntity in the same nested dispatch as keyboard and wheel events.
+// over: EEUIEDisableMouseMove::ProcessEvent
+extern "C" long (*sNext_disable_mouse_move_execute)(EEUIEDisableMouseMove*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEDisableMouseMove@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_disable_mouse_move_execute));
+using EEUIEDisableMouseMoveHook = uint32_t (*)(eeuie_disable_mouse_move *, ee_ui_form *, uint32_t);
+static EEUIEDisableMouseMoveHook disable_mouse_move_execute;
+extern "C" int patch_disable_mouse_move_execute(EEUIEDisableMouseMoveHook hook)
+{
+    return registerCameraHook(disable_mouse_move_execute, hook);
+}
+
+long EEUIEDisableMouseMove::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!disable_mouse_move_execute)
+        return sNext_disable_mouse_move_execute(this, inForm, inEntity);
+    CameraDispatch call(inForm, inEntity);
+    return call.finish(disable_mouse_move_execute(layer::as<eeuie_disable_mouse_move *>(this), layer::as<ee_ui_form *>(inForm), 0));
+}
+
+extern "C" uint32_t eeuie_disable_mouse_move_execute(eeuie_disable_mouse_move *self, ee_ui_form *form, uint32_t)
+{
+    auto* call = CameraDispatch::current;
+    return call->forwarded(sNext_disable_mouse_move_execute(layer::obj<EEUIEDisableMouseMove>(self), layer::obj<UIForm>(form), call->entity));
+}
+
+// over: EEUIERotateCamera::ProcessEvent
+extern "C" long (*sNext_rotate_camera_execute)(EEUIERotateCamera*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIERotateCamera@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_rotate_camera_execute));
+using EEUIERotateCameraHook = uint32_t (*)(eeuie_rotate_camera *, ee_ui_form *, uint32_t);
+static EEUIERotateCameraHook rotate_camera_execute;
+extern "C" int patch_rotate_camera_execute(EEUIERotateCameraHook hook)
+{
+    return registerCameraHook(rotate_camera_execute, hook);
+}
+
+long EEUIERotateCamera::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!rotate_camera_execute)
+        return sNext_rotate_camera_execute(this, inForm, inEntity);
+    CameraDispatch call(inForm, inEntity);
+    return call.finish(rotate_camera_execute(layer::as<eeuie_rotate_camera *>(this), layer::as<ee_ui_form *>(inForm), 0));
+}
+
+extern "C" uint32_t eeuie_rotate_camera_execute(eeuie_rotate_camera *self, ee_ui_form *form, uint32_t)
+{
+    auto* call = CameraDispatch::current;
+    return call->forwarded(sNext_rotate_camera_execute(layer::obj<EEUIERotateCamera>(self), layer::obj<UIForm>(form), call->entity));
+}
+
+// over: EEUIEReturnToHomeRotation::ProcessEvent
+extern "C" long (*sNext_home_rotation_execute)(EEUIEReturnToHomeRotation*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEReturnToHomeRotation@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_home_rotation_execute));
+using EEUIEReturnToHomeRotationHook = uint32_t (*)(eeuie_return_to_home_rotation *, ee_ui_form *, uint32_t);
+static EEUIEReturnToHomeRotationHook home_rotation_execute;
+extern "C" int patch_home_rotation_execute(EEUIEReturnToHomeRotationHook hook)
+{
+    return registerCameraHook(home_rotation_execute, hook);
+}
+
+long EEUIEReturnToHomeRotation::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (!home_rotation_execute)
+        return sNext_home_rotation_execute(this, inForm, inEntity);
+    CameraDispatch call(inForm, inEntity);
+    return call.finish(home_rotation_execute(layer::as<eeuie_return_to_home_rotation *>(this), layer::as<ee_ui_form *>(inForm), 0));
+}
+
+extern "C" uint32_t eeuie_return_to_home_rotation_execute(eeuie_return_to_home_rotation *self, ee_ui_form *form, uint32_t)
+{
+    auto* call = CameraDispatch::current;
+    return call->forwarded(sNext_home_rotation_execute(layer::obj<EEUIEReturnToHomeRotation>(self), layer::obj<UIForm>(form), call->entity));
+}
+
+extern "C" long (*sNext_se_command_move)(EESEUICCommandUnits*, const GE2DPoint&)
+    __asm__(EE_MOD_DECORATED("?MouseMove@EESEUICCommandUnits@@UEAAJAEBVGE2DPoint@@@Z$next", AGE_NEXT_se_command_move));
+
+using EditorMove = int (*)(eeseuic_command_units*, void*);
+static EditorMove editorMove;
+extern "C" int patch_se_command_move(EditorMove hook)
+{
+    editorMove = hook;
+    return hook != nullptr;
+}
+
+long EESEUICCommandUnits::MouseMove(const GE2DPoint& inLocation)
+{
+    if (!editorMove) return sNext_se_command_move(this, inLocation);
+    GE2DPoint point(inLocation);
+    return editorMove(layer::as<eeseuic_command_units*>(this), &point);
+}
+
+extern "C" int eeseuic_command_units_mouse_move(eeseuic_command_units *c, void *at)
+{
+    return static_cast<int>(sNext_se_command_move(layer::obj<EESEUICCommandUnits>(c), *static_cast<GE2DPoint*>(at)));
+}
+
+extern "C" int native_editor_shift(void) { return UIControl::ShiftKeyPressed(); }
+extern "C" int native_editor_control(void) { return UIControl::ControlKeyPressed(); }
+
+extern "C" int native_editor_reload(const char *path, int (*read)(void*, int, int, uint8_t))
+{
+    FSFileSpec spec{UString(path)};
+    return read(&spec, 1, 1, 1);
+}
+
+// Native camera policy leaves the global fog and visibility flag untouched.
+extern "C" long (*sNext_editor_opening_mode)()
+    __asm__(EE_MOD_DECORATED("?EEEditorOpeningMode@@YAJXZ$next", AGE_NEXT_editor_opening_mode));
+extern "C" bool (*sNext_editor_camera)()
+    __asm__(EE_MOD_DECORATED("?EEUseFreeCameraRange@@YA_NXZ$next", AGE_NEXT_editor_camera));
+extern "C" bool (*sNext_editor_camera_floor)()
+    __asm__(EE_MOD_DECORATED("?EEUseFreeCameraFloor@@YA_NXZ$next", AGE_NEXT_editor_camera_floor));
+extern "C" bool (*sNext_rotate_free)()
+    __asm__(EE_MOD_DECORATED("?EEAllowCameraRotation@@YA_NXZ$next", AGE_NEXT_rotate_free));
+extern "C" void (*sNext_free_turn)(EECameraControl*, const GE3DPoint&)
+    __asm__(EE_MOD_DECORATED("?EEFreeCameraTurn@@YAXPEAVEECameraControl@@AEBVGE3DPoint@@@Z$next", AGE_NEXT_free_turn));
+extern "C" float (*sNext_camera_eye_z)(GETerrainMesh*, float, float)
+    __asm__(EE_MOD_DECORATED("?EECameraEyeHeight@@YAMPEAVGETerrainMesh@@MM@Z$next", AGE_NEXT_camera_eye_z));
+
+static const uint8_t *editorRangeFree, *editorFloorFree, *editorRotateFree;
+static void (*editorTurn)(ee_camera*, float*);
+static float (*editorEye)(const void*, float, float);
+
+extern "C" int patch_editor_camera(const uint8_t *not_free, const uint8_t *floor_free)
+{
+    if (!not_free || !floor_free) return 0;
+    editorRangeFree = not_free;
+    editorFloorFree = floor_free;
+    return 3;
+}
+
+extern "C" int editor_camera_patches(void) { return 3; } // range, floor, opening mode
+
+long EEEditorOpeningMode()
+{
+    return editorRangeFree ? 0 : sNext_editor_opening_mode();
+}
+
+bool EEUseFreeCameraRange()
+{
+    return editorRangeFree ? *editorRangeFree != 0 : sNext_editor_camera();
+}
+
+bool EEUseFreeCameraFloor()
+{
+    return editorFloorFree ? *editorFloorFree != 0 : sNext_editor_camera_floor();
+}
+
+extern "C" int patch_rotate_free(const uint8_t *allowed)
+{
+    editorRotateFree = allowed;
+    return allowed != nullptr;
+}
+
+bool EEAllowCameraRotation()
+{
+    return editorRotateFree ? *editorRotateFree != 0 : sNext_rotate_free();
+}
+
+extern "C" int patch_camera_eye_z(float (*hook)(const void*, float, float))
+{
+    editorEye = hook;
+    return hook ? 2 : 0; // ClampHeight samples both the eye and its forward offset
+}
+
+float EECameraEyeHeight(GETerrainMesh* inMesh, float inX, float inY)
+{
+    return editorEye ? editorEye(inMesh, inX, inY) : sNext_camera_eye_z(inMesh, inX, inY);
+}
+
+extern "C" int patch_free_turn(void (*hook)(ee_camera*, float*))
+{
+    editorTurn = hook;
+    return hook != nullptr;
+}
+
+void EEFreeCameraTurn(EECameraControl* inCamera, const GE3DPoint& inAngles)
+{
+    if (!editorTurn) return sNext_free_turn(inCamera, inAngles);
+    float angles[] = {inAngles.GetX(), inAngles.GetY(), inAngles.GetZ()};
+    editorTurn(layer::as<ee_camera*>(inCamera), angles);
+}
+
+// Rotate -> GoTo -> KeepPose writes interpolation state. Never copy the camera's owned keys or unit references.
+extern "C" void native_editor_turn(ee_camera *cam, float *angles, float (*lift)(ee_camera*), float limit)
+{
+    auto& c = *layer::obj<EECameraControl>(cam);
+    auto state = std::tie(c.mQ014, c.mQ024, c.mQ04C, c.mQ05C, c.mStartOffset, c.mEndOffset, c.mStartFocus,
+                          c.mEndFocus, c.mWait, c.mChanged, c.mRate, c.mWaited, c.mFraction);
+    float before = lift(cam);
+    auto saved = std::apply([](const auto&... field) { return std::make_tuple(field...); }, state);
+    sNext_free_turn(&c, GE3DPoint(angles[0], angles[1], angles[2]));
+    float after = lift(cam);
+    if (!(before >= 0 && after > limit && after > before + 1e-4f)) return;
+    state = saved;
+    if (angles[0] != 0) sNext_free_turn(&c, GE3DPoint(angles[0], 0, 0));
+}
+extern "C" void (*sNext_icon_bar_refresh)(EEUICUnitIconBar*)
+    __asm__(EE_MOD_DECORATED("?Update@EEUICUnitIconBar@@QEAAXXZ$next", AGE_NEXT_icon_bar_refresh));
+extern "C" long (*sNext_icon_bar_draw_text)(EEUICUnitIconBar*)
+    __asm__(EE_MOD_DECORATED("?DrawTextA@EEUICUnitIconBar@@UEAAJXZ$next", AGE_NEXT_icon_bar_draw_text));
+
+using CardRefresh = void (*)(ee_icon_bar*);
+static CardRefresh cardRefresh;
+static int (*cardDraw)(ee_icon_bar*);
+
+static long cardByType(const EEComplexUnit*, long type, long, long, long current)
+{
+    return current < 0 ? type : current;
+}
+
+extern "C" int native_card_folding(void)
+{
+    return editorEvent<EEModSelectionCardFunction>("selection_card", cardByType);
+}
+
+extern "C" int patch_icon_bar_refresh(CardRefresh hook, CardRefresh *original)
+{
+    if (!hook || !original) return 0;
+    *original = [](ee_icon_bar* bar) { sNext_icon_bar_refresh(layer::obj<EEUICUnitIconBar>(bar)); };
+    cardRefresh = hook;
+    return 1;
+}
+
+void EEUICUnitIconBar::Update()
+{
+    if (!cardRefresh) return sNext_icon_bar_refresh(this);
+    cardRefresh(layer::as<ee_icon_bar*>(this));
+}
+
+// FoldCards already maintains buttons, spacing, mean health and the shift-drag ID groups.
+extern "C" int native_card_kinds(ee_icon_bar *bar, int *kinds, int capacity)
+{
+    auto* b = layer::obj<EEUICUnitIconBar>(bar);
+    if (!b->mIsFolded || b->mCardUnits.size() > static_cast<size_t>(capacity)) return 0;
+    for (size_t i = 0; i < b->mCardUnits.size(); ++i) {
+        auto* unit = b->GetUnit(i);
+        if (!unit || !unit->GetUnitClass()) return 0;
+        kinds[i] = static_cast<int>(unit->GetUnitClass()->mUnitType);
+    }
+    return static_cast<int>(b->mCardUnits.size());
+}
+
+extern "C" int patch_icon_bar_draw_text(int (*hook)(ee_icon_bar*))
+{
+    cardDraw = hook;
+    return hook != nullptr;
+}
+
+long EEUICUnitIconBar::DrawTextA()
+{
+    if (!cardDraw) return sNext_icon_bar_draw_text(this);
+    return cardDraw(layer::as<ee_icon_bar*>(this));
+}
+
+extern "C" int native_card_counts(ee_icon_bar *bar, int *counts, int capacity)
+{
+    const auto& numbers = layer::obj<EEUICUnitIconBar>(bar)->mCopiedNumbers;
+    if (numbers.size() > static_cast<size_t>(capacity)) return 0;
+    for (size_t i = 0; i < numbers.size(); ++i) counts[i] = static_cast<int>(numbers[i]);
+    return static_cast<int>(numbers.size());
+}
+
+extern "C" int native_card_base_text(ee_icon_bar *bar, int custom)
+{
+    auto* b = layer::obj<EEUICUnitIconBar>(bar);
+    if (!custom) return static_cast<int>(sNext_icon_bar_draw_text(b));
+    // Stock DrawTextA draws the counts then forwards to the base. Replace only its counts,
+    // leaving the copied frame intact even during a nested draw.
+    return static_cast<int>(b->UIControl::DrawTextA());
+}
+
+extern "C" int native_queue_base_text(ee_status_button *button)
+{
+    return static_cast<int>(layer::obj<EEUIFMGStatusButton>(button)->UIButton::DrawTextA());
+}
+
+extern "C" ee_text *text_new(ee_font *font)
+{
+    if (!font) return nullptr;
+    auto* text = new GEText(layer::obj<GEFont>(font));
+    text->SetIsTransparent(true);
+    return layer::as<ee_text*>(text);
+}
+
+extern "C" void text_set_font(ee_text *o, ee_font *v)
+{
+    if (v && layer::obj<GEText>(o)->mFont != layer::obj<GEFont>(v))
+        layer::obj<GEText>(o)->SetFont(layer::obj<GEFont>(v));
+}
+
+extern "C" void text_set_number(ee_text *t, int n)
+{
+    char digits[24];
+    snprintf(digits, sizeof digits, "%d", n);
+    layer::obj<GEText>(t)->SetText(UWideString(digits));
+}
+
+extern "C" void ui_form_draw_clipped_text(ee_ui_form *form, const float rect[4], ee_text *text, void *control)
+{
+    layer::obj<UIForm>(form)->DrawClippedText(controlRectangle(rect), layer::obj<GEText>(text),
+                                             layer::obj<UIControl>(control));
+}
+
+using ElevationMade = void (*)(ee_se_elevation*, int*, ee_ui_form*);
+using ElevationClosed = void (*)(ee_se_elevation*);
+static ElevationMade elevationMade;
+static ElevationClosed elevationClosed;
+
+static void onElevationMade(EEUIFSEElevation* panel, EEUIFScenarioEditor* editor, unsigned long& index)
+{
+    if (index > INT_MAX) return;
+    int next = static_cast<int>(index);
+    elevationMade(layer::as<ee_se_elevation*>(panel), &next, layer::as<ee_ui_form*>(static_cast<UIForm*>(editor)));
+    index = next;
+}
+
+static void onElevationClosed(EEUIFSEElevation* panel, EEUIFScenarioEditor*)
+{
+    elevationClosed(layer::as<ee_se_elevation*>(panel));
+}
+
+extern "C" int native_editor_elevation(ElevationMade made, ElevationClosed closed)
+{
+    elevationMade = made;
+    elevationClosed = closed;
+    return editorEvent<EEModEditorElevationFunction>("editor_elevation_closed", onElevationClosed) &&
+           editorEvent<EEModEditorElevationMadeFunction>("editor_elevation_made", onElevationMade) ? 2 : 0;
+}
+
+extern "C" void editor_elevation_add_control(ee_ui_form *form, ee_ui_control *c)
+{
+    addEditorControl(form, c, kEditorTabElevation);
+}
+
+// Append the missing terrain rows before EEUIFSETerrain::Load fills their preview textures.
+// Keep the database and the stock list's existing indices unchanged.
+extern "C" void native_editor_cliffs(ee_se_terrain *panel, const char *rock1, const char *rock2)
+{
+    auto* p = layer::obj<EEUIFSETerrain>(panel);
+    if (!p->mTerrainType || p->mTerrainType->GetLineCount() != p->mTerrains.size() || !gResource) return;
+    for (auto* terrain : EETerrainTable::sTable) {
+        if (!terrain || terrain->mTerrainType != kTerrainCliff ||
+            std::find(p->mTerrains.begin(), p->mTerrains.end(), terrain) != p->mTerrains.end()) continue;
+        EESEUITTData row;
+        const char* name = terrain->mName;
+        if (name && !strcmp(name, "CliffRock \\")) row.mName = UWideString(rock1);
+        else if (name && !strcmp(name, "CliffRock /")) row.mName = UWideString(rock2);
+        else gResource->GetString(name && !strcmp(name, "Cliffwinter /") ? 22019 : terrain->mNameID, row.mName);
+        auto* type = EETerrainTypeTable::Get(terrain->mColorType);
+        auto found = std::find(p->mColorTypes.begin(), p->mColorTypes.end(), type);
+        if (type && found != p->mColorTypes.end()) row.mColorSet = found - p->mColorTypes.begin();
+        p->mTerrains.push_back(terrain);
+        p->mTerrainType->AppendLine(row);
+    }
+}

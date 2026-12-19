@@ -71,6 +71,19 @@ void native_clear_draw_bars(void *rec);
 uintptr_t native_shadow_key(const ee_dmg_model *g);
 #define draw_shadow_key native_shadow_key
 #define draw_anim_key(g, anim) ((uintptr_t)graphics_anim_texture((g), (anim)))
+int native_editor_shift(void);
+int native_editor_control(void);
+int native_queue_base_text(ee_status_button *button);
+int native_editor_reload(const char *path, int (*read)(void *, int, int, uint8_t));
+void native_editor_order(int kind, int from, unsigned target, int queued, float x, float y, float facing, int attack);
+void native_editor_turn(ee_camera *cam, float *angles, float (*lift)(ee_camera *), float limit);
+int native_card_folding(void);
+int native_card_kinds(ee_icon_bar *bar, int *kinds, int capacity);
+int native_card_counts(ee_icon_bar *bar, int *counts, int capacity);
+int native_card_base_text(ee_icon_bar *bar, int custom);
+int native_editor_brush(int brush);
+int native_editor_elevation(void (*made)(ee_se_elevation *, int *, ee_ui_form *), void (*closed)(ee_se_elevation *));
+void native_editor_cliffs(ee_se_terrain *panel, const char *rock1, const char *rock2);
 int native_editor_units(void (*made)(ee_se_unit *, int *, ee_ui_form *), void (*closed)(ee_se_unit *),
                         void (*update)(ee_se_unit *), int (*listed)(int));
 int native_editor_terrain(void (*made)(ee_se_terrain *, int *, ee_ui_form *, void *), void (*closed)(ee_se_terrain *));
