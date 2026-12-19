@@ -14,6 +14,19 @@ internal int g_rl_mode;
 #define RL_AOC_LO 0.8f   // AoC's dbworld.dat, rows +0x984 / +0x988
 #define RL_AOC_HI 1.2f
 
+#ifdef EE_MOD_NATIVE
+#include <limits.h>
+extern void native_reload(long (*duration)(long));
+internal long native_reload_ee(long reload) { return reload; }
+internal long native_reload_aoc(long reload) {
+    ee_physics *ph = game_physics();
+    if (!ph) return reload;
+    float time = physics_random_range(ph, RL_AOC_LO, RL_AOC_HI) * (float)reload;
+    // Representable game durations use the same float product and truncation as reload_aoc.
+    if (time >= (float)LONG_MAX || time < (float)LONG_MIN) return reload;
+    return (long)time;
+}
+#else
 internal void __thiscall hook_reload_wait(ee_unit *u, int reload) { unit_set_reload(u, reload); }   // AoC: ee
 
 __attribute__((used)) void __stdcall reload_aoc(ee_unit *u, int reload) {   // the 2017 update: aoc
@@ -32,12 +45,22 @@ __attribute__((naked, used)) void reload_aoc_thunk(void) {
         "ret\n\t");
 }
 
+#endif
+
 internal void reload_install(void) {
     g_rl_mode = g_set.reload;
     const char *mode = g_rl_mode == RL_EE ? "ee" : g_rl_mode == RL_AOC ? "aoc" : "game";
+#ifdef EE_MOD_NATIVE
+    int aoc = native_economy_aoc();
+    long (*duration)(long) = g_rl_mode == RL_EE && aoc ? native_reload_ee :
+                             g_rl_mode == RL_AOC && !aoc ? native_reload_aoc : NULL;
+    native_reload(duration);
+    if (g_log) fprintf(g_log, "# reload: %s (%s)\n", mode, duration ? "native attack and fire timer" : "the game's own");
+#else
     int aoc = build_is("aoc"), ok = 0, of = 0;
     if (g_rl_mode == RL_EE && aoc) ok = patch_reload_wait(hook_reload_wait, &of);
     else if (g_rl_mode == RL_AOC && !aoc) ok = patch_reload_stores(reload_aoc_thunk);
     else { if (g_log) fprintf(g_log, "# reload: %s (the game's own)\n", mode); return; }
     if (g_log) fprintf(g_log, "# reload: %s (%s %d/%d)\n", mode, aoc ? "AoC's random wait's calls" : "the 2017 update's stores", ok, 4);
+#endif
 }

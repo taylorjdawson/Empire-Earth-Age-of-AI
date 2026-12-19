@@ -213,3 +213,17 @@ patch_ghost_record	EERenderObject::FillGhostRecord	void EERenderObject::FillGhos
 patch_scene_effects	EEReleaseSceneEffects	void EEReleaseSceneEffects()	src/Empire Earth/Graphics Thread/EERenderObject.cpp
 patch_farm_pass2	EEE3DFarm::DrawPass2	long EEE3DFarm::DrawPass2()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
 patch_farm_step	EEE3DFarm::Step	long EEE3DFarm::Step()	src/Empire Earth/Graphics Thread/EEE3DFarm.cpp
+patch_set_stance	EEWorld::SetDiplomaticStance	void EEWorld::SetDiplomaticStance(unsigned long inPlayerID, long inOther, long inStance)	src/Empire Earth/Empire Earth/EEWorld.cpp
+patch_allied_both	EEPlayer::IsAlliedWith	bool EEPlayer::IsAlliedWith(EEPlayer* inPlayer)	src/Empire Earth/Map/EEMap.cpp
+native_neutral_scans	EEWorld::RebuildTeams	void EEWorld::RebuildTeams()	src/Empire Earth/Empire Earth/EEWorld.cpp
+native_neutral_scans	EEWorld::AddTeam	void EEWorld::AddTeam(const std::vector<unsigned long>& inPlayers)	src/Empire Earth/Empire Earth/EEWorld.cpp
+native_neutral_scans	EEComplexUnit::IsPassableBy	bool EEComplexUnit::IsPassableBy(EEComplexUnit* inUnit)	src/Empire Earth/Units/EEComplexUnit.cpp
+native_neutral_scans	EEUCGate::AreEnemiesNear	bool EEUCGate::AreEnemiesNear(EEComplexUnit* inUnit)	src/Empire Earth/Units/EEUCGate.cpp
+native_neutral_scans	EEUCGate::IsPasserNear	bool EEUCGate::IsPasserNear(EEComplexUnit* inUnit)	src/Empire Earth/Units/EEUCGate.cpp
+native_neutral_scans	EECanHeal	bool EECanHeal(EEUnit* inUnit, EEComplexUnit* inTarget)	src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp
+native_neutral_scans	EEUGHealUnit::Work	void EEUGHealUnit::Work(EEComplexUnit* inUnit)	src/Empire Earth/Units/EEUGHealUnit.cpp
+patch_aim	EEFindShotLocation	void EEFindShotLocation(EEComplexUnit* inUnit, EEUnit** outTarget, GE3DPoint* outPoint, EEUnit* inTarget)	src/Empire Earth/Units/EEUnitClass.cpp
+patch_missile_aim	EEFindMissileLocation	void EEFindMissileLocation(EEComplexUnit* inUnit, EEUnit** outTarget, GE3DPoint* outPoint, EEUnit* inTarget)	src/Empire Earth/Physics Thread/EEPMMissile.cpp
+native_reload	EEComplexUnit::StartReloadTimer	void EEComplexUnit::StartReloadTimer(long inReloadTime)	src/Empire Earth/Units/EEComplexUnit.cpp
+patch_order_marks_all	EEGroupMarkerLimitReached	bool EEGroupMarkerLimitReached(long inCount)	src/Empire Earth/Communications/EEClient.cpp
+native_game_strings	EEModGetText	bool EEModGetText(long inID, UWideString& outString)	src/Empire Earth/Mods/EEModStrings.cpp

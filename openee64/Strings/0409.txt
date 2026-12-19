@@ -1,0 +1,4 @@
+; Stable keys for the mod's map sizes. The native module supplies the current language.eeai text.
+ageofai_map_size_enormous = Enormous
+ageofai_map_size_colossal = Colossal
+ageofai_map_size_titanic = Titanic

@@ -63,13 +63,17 @@ internal unsigned g_nt_off;       // flips refused on another thread (diagnostic
 internal int g_nt_ok;             // every hook in: neutral can be set
 
 internal world_set_stance_fn g_nt_set_stance;
+internal player_allied_both_fn g_nt_allied_both;
+#ifdef EE_MOD_NATIVE
+extern int native_neutral_scans(int (*begin)(void), int (*pair)(ee_unit *, ee_unit *), void (*end)(void));
+#else
 internal world_teams_build_fn g_nt_teams_build;
 internal world_team_refit_fn g_nt_team_refit;
-internal player_allied_both_fn g_nt_allied_both;
 internal unit_lets_pass_fn g_nt_lets_pass;
 internal gate_enemies_near_fn g_nt_gate_enemies;
 internal gate_passer_near_fn g_nt_gate_passer;
 internal unit_healable_fn g_nt_healable;
+#endif
 
 internal int neutral_of(int a, int b) { return a >= 0 && a < 16 && b >= 0 && b < 16 && g_neutral.pair[a][b]; }
 // a's relation towards b: allied (the game's 0, no neutral mark), neutral, enemy
@@ -184,6 +188,7 @@ internal void __thiscall nt_hook_set_stance(ee_world *w, int from, int to, int s
     if (!g_neutral.n) { g_nt_set_stance(w, from, to, stance); return; }
     relation_set(from, to, stance ? REL_ENEMY : REL_ALLIED);
 }
+#ifndef EE_MOD_NATIVE
 internal void __thiscall nt_hook_teams_build(ee_world *w) {
     int f = nt_begin();
     g_nt_teams_build(w);
@@ -194,6 +199,7 @@ internal void __thiscall nt_hook_team_refit(ee_world *w, void *team) {
     g_nt_team_refit(w, team);
     if (f) nt_end();
 }
+#endif
 // no flip: decided here, on any thread
 internal int __thiscall nt_hook_allied_both(ee_player *a, ee_player *b) {
     if (g_neutral.n && a != b && a && b) {
@@ -202,6 +208,12 @@ internal int __thiscall nt_hook_allied_both(ee_player *a, ee_player *b) {
     }
     return g_nt_allied_both(a, b);
 }
+#ifdef EE_MOD_NATIVE
+internal int nt_begin_pair(ee_unit *from, ee_unit *to) {
+    if (!g_neutral.n || !from || !to || !neutral_of(unit_owner_index(from), unit_owner_index(to))) return 0;
+    return nt_begin();
+}
+#else
 // only a gate's owner neutral towards the unit's asks: the rest passes straight through (called for every tile a
 // path search looks at)
 internal int8_t __thiscall nt_hook_lets_pass(ee_unit *o, ee_unit *u) {
@@ -236,6 +248,8 @@ internal void __thiscall nt_hook_heal_work(ee_heal_goal *g, ee_unit *u) {
     if (f) nt_end();
 }
 
+#endif
+
 internal void neutral_new_game(void) {
     memset(&g_neutral, 0, sizeof g_neutral);
     g_nt_depth = 0;
@@ -246,6 +260,10 @@ internal void neutral_safe_point(void) { g_nt_thread = os_thread_id(); }
 // the hooks (eeaimod.c, once): a missing one leaves its privilege to neutrals - named in the log
 internal void neutral_install(FILE *log) {
     const char *miss = !patch_set_stance(nt_hook_set_stance, &g_nt_set_stance) ? "set_stance"
+#ifdef EE_MOD_NATIVE
+                     : !patch_allied_both(nt_hook_allied_both, &g_nt_allied_both) ? "allied_both"
+                     : !native_neutral_scans(nt_begin, nt_begin_pair, nt_end) ? "team, gate and heal checks" : NULL;
+#else
                      : !patch_teams_build(nt_hook_teams_build, &g_nt_teams_build) ? "teams_build"
                      : !patch_team_refit(nt_hook_team_refit, &g_nt_team_refit) ? "team_refit"
                      : !patch_allied_both(nt_hook_allied_both, &g_nt_allied_both) ? "allied_both"
@@ -253,6 +271,7 @@ internal void neutral_install(FILE *log) {
                      : !patch_gate_scans(nt_hook_gate_enemies, &g_nt_gate_enemies, nt_hook_gate_passer, &g_nt_gate_passer) ? "gate scans"
                      : !patch_healable(nt_hook_healable, &g_nt_healable) ? "healable"
                      : !patch_heal_work(nt_hook_heal_work) ? "heal work" : NULL;
+#endif
     g_nt_ok = !miss;
     if (miss && log) fprintf(log, "# neutral: %s not hooked - the neutral stance is off\n", miss);
 }

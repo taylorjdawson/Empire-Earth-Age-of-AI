@@ -741,7 +741,6 @@ unit_goal_queue	'EEComplexUnit::GetQueueGoals' is not a member of class 'EEUnit'
 unit_mgr_train_citizens	no matching function for call to 'as'
 unit_mgr_type_list	read as adapter: Agree with the first reader: EECPUnitManager::GetUnits(long) is the function at 0x494608 (EECPUnitManager.cpp:525, header '// 0x94608', functions.tsv gold 0x48f8af matches his ee address) and has a single overload, but it returns our std::deque<EEComplexUnit*>* while his callers rea
 unit_push_at	static assertion failed due to requirement 'sizeof (layer::obj(o)->mPushVelocityX) == sizeof(vec2)': his type and ours differ in size
-unit_reload_wait	calls EEComplexUnit::Fn1FEA22, which the exe does not export
 unit_set_collision_tile	static assertion failed due to requirement 'sizeof(U2DPoint<long>) == 0': no plain way from his type to ours: a hand-written adapter
 unit_set_contacts	static assertion failed due to requirement 'sizeof(UList<EEComplexUnit *>) == 0': no plain way from his type to ours: a hand-written adapter
 unit_set_guard_pos	static assertion failed due to requirement 'sizeof(GE3DPoint) == 0': no plain way from his type to ours: a hand-written adapter

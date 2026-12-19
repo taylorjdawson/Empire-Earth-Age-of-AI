@@ -23,15 +23,24 @@ internal void pop_limit_frame(void) {
     if (g_log && !g_pl_told++) log_locked("# population limit: the setup's most %d, the game data's %d\n", want, was);
 }
 
+#ifndef EE_MOD_NATIVE
 internal int pl_first(void) { ee_game_data *gd = game_data(); return gd ? game_data_get_unit_limit(gd) : 50; }
+#endif
 internal int pl_most(void) { ee_game_data *gd = game_data(); return gd ? game_data_get_unit_limit_max(gd) : 1200; }
 // the list's value after v: 50s below 200, 100s below 1500, then 500s; the most last; 0 past it
-internal int __attribute__((fastcall)) pl_next(int v) {
+#ifdef EE_MOD_NATIVE
+#define PL_CALL
+#else
+#define PL_CALL __attribute__((fastcall))
+#endif
+internal int PL_CALL pl_next(int v) {
     int n = v + (v < 200 ? 50 : v < 1500 ? 100 : 500), most = pl_most();
     return n <= most ? n : v < most ? most : 0;
 }
+#undef PL_CALL
 // v's position: the last value of the list at or below it (a setting off the steps - from before, or a saved game's -
 // shows at the one below)
+#ifndef EE_MOD_NATIVE
 internal int __attribute__((fastcall)) pl_index(int v) {
     int i = 0;
     for (int x = pl_first(), n; (n = pl_next(x)) && n <= v && i < 100000; x = n) i++;
@@ -42,8 +51,16 @@ internal int __attribute__((fastcall)) pl_value(int pos) {
     for (int i = 0, n; i < pos && (n = pl_next(x)); i++) x = n;
     return x;
 }
+#else
+extern int native_limit_steps(int (*next)(int));
+#endif
 internal void pop_limit_install(void) {
     if (g_set.population_limit_max <= 0) return;
+#ifdef EE_MOD_NATIVE
+    int ok = native_limit_steps(pl_next);
+    if (g_log) fprintf(g_log, "# population limit: native choice list %s\n", ok ? "registered" : "registration refused");
+#else
     int ok = patch_limit_steps(pl_next, pl_index, pl_value);
     if (g_log) fprintf(g_log, "# population limit: the setup's steps 50 to 200, 100 to 1500, then 500 - %s\n", ok ? "hooked 5/5" : "the code differs: the game's 50s");
+#endif
 }

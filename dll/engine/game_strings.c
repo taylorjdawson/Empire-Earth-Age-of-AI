@@ -2,6 +2,15 @@
 // every text of its language file by number): a number the file doesn't have answered with one of the mod's words
 // (language.eeai, base/words.c) - the editor's rock cliffs (terrain_cliffs.c), the map sizes past Gigantic
 // (map_sizes.c). One hook for all of them: the import slot takes only one.
+#ifdef EE_MOD_NATIVE
+// The host assigns string IDs after EEModMain. Give it a word key now and resolve its ID on lookup.
+extern void native_game_strings(const char *(*lookup)(const char *));
+internal const char *native_game_word(const char *key) {
+    const char *value = word(key);
+    return strcmp(value, key) ? value : NULL;
+}
+internal void game_strings_install(void) { native_game_strings(native_game_word); }
+#else
 #define GS_MAX 16
 internal struct { int id; const char *word; } g_gs[GS_MAX];
 internal int g_gs_n, g_gs_hooked;   // g_gs_hooked: 0 not yet, 1 in, -1 failed
@@ -28,3 +37,4 @@ internal int game_string_add(int id, const char *word_key) {
     g_gs[g_gs_n++].word = word_key;
     return 1;
 }
+#endif
