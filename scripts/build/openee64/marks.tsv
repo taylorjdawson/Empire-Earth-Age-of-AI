@@ -150,3 +150,23 @@ patch_se_quick_read	LoadSavedGameFile	long LoadSavedGameFile(FSFileSpec& inFile,
 patch_se_ghost_preview	EEPreviewEditorPlacement	void EEPreviewEditorPlacement(const GE2DPoint& inLocation)	src/Empire Earth/Scenario Editor/EESEUnit.cpp
 patch_mesh_color_table	EEInstallTerrainPalette	void EEInstallTerrainPalette(GETerrainMesh* inMesh, std::vector<GEColor>& inColors)	src/Empire Earth/Map/EEMap.cpp
 patch_visible_walk	EERenderObject::WalkVisibleTiles	void EERenderObject::WalkVisibleTiles(EEVisibleWalk& ioWalk)	src/Empire Earth/Graphics Thread/EERenderObject.cpp
+patch_select_units_execute	EEMSelectUnits::Execute	void EEMSelectUnits::Execute()	src/Empire Earth/Communications/EEMessage.cpp
+patch_unselect_all_execute	EEMUnselectAllUnits::Execute	void EEMUnselectAllUnits::Execute()	src/Empire Earth/Communications/EEMessage.cpp
+patch_add_selected_execute	EEMAddUnitsToSelectedGroup::Execute	void EEMAddUnitsToSelectedGroup::Execute()	src/Empire Earth/Communications/EEMessage.cpp
+patch_toggle_selected_execute	EEMAddAndRemoveUnitsFromSelectedGroup::Execute	void EEMAddAndRemoveUnitsFromSelectedGroup::Execute()	src/Empire Earth/Communications/EEMessage.cpp
+patch_select_unit	EESelectClickedUnit	void EESelectClickedUnit(EEPlayer* inPlayer, unsigned long inID, bool inCheckFog, bool inClear)	src/Empire Earth/Communications/EEMessage.cpp
+patch_order_discard	EEDiscardOrderSelection	void EEDiscardOrderSelection(EEPlayer* inPlayer)	src/Empire Earth/Communications/EEMessage.cpp
+patch_cp_is_human	EECanShowCommands	bool EECanShowCommands(EEPlayer* inPlayer)	src/Empire Earth/User Interface Thread/EEUIFMGMainGroup.cpp
+patch_dropoff_check	EECPResourceManager::BuildSettlementFor	bool EECPResourceManager::BuildSettlementFor(EEComplexUnit* inUnit)	src/Empire Earth/AI Thread/EECPResourceManager.cpp
+native_herd_before	EEHerd::Update	void EEHerd::Update(unsigned long inTime)	src/Empire Earth/AI Thread/EEHerd.cpp
+native_energy_links	EEPlaceWallLink	void EEPlaceWallLink(GE3DPoint& ioPoint, const GE3DPoint& inPosition, float inHeight, unsigned long& ioSegments,	src/Empire Earth/User Interface Thread/EEFOFindNewTargetNearOldTarget.cpp
+native_editor_frame	EEUIFScenarioEditor::DrawBackground	long EEUIFScenarioEditor::DrawBackground(const GERectangle& inRectangle)	src/Empire Earth/Scenario Editor/EEUIFScenarioEditor.cpp
+native_main_multiplayer	EEUIEMSEMultiPlayer::ProcessEvent	long EEUIEMSEMultiPlayer::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIEMainScreenEvents.cpp
+native_server_send	EEClient::ProcessLocalUserInput	long EEClient::ProcessLocalUserInput(NEMessage* inMessage, unsigned char inPlayer)	src/Empire Earth/Communications/EEClient.cpp
+native_server_send	EEServer::ProcessLocalUserInput	long EEServer::ProcessLocalUserInput(NEMessage* inMessage, unsigned char inPlayer)	src/Empire Earth/Communications/EEServer.cpp
+native_sp_buttons	EEUIESPECampaign::ProcessEvent	long EEUIESPECampaign::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp
+native_sp_buttons	EEUIESPECivCampaign::ProcessEvent	long EEUIESPECivCampaign::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp
+native_sp_buttons	EEUIESPELearningScenarios::ProcessEvent	long EEUIESPELearningScenarios::ProcessEvent(class UIForm *,class UIEntity *)	src/Empire Earth/User Interface Thread/EEUIManager.cpp
+native_sp_buttons	EEUIESPELoadGame::ProcessEvent	long EEUIESPELoadGame::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp
+native_sp_buttons	EEUIESPEMainMenu::ProcessEvent	long EEUIESPEMainMenu::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp
+native_sp_buttons	EEUIESPERandomMap::ProcessEvent	long EEUIESPERandomMap::ProcessEvent(UIForm* inForm, UIEntity* inEntity)	src/Empire Earth/UI Events/EEUIESinglePlayerEvents.cpp

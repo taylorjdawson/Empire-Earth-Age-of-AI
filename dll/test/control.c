@@ -886,7 +886,11 @@ internal void __thiscall hook_srv_send(ee_server *srv, ee_msg *msg, int to) {
 internal void hook_server_send(void) {   // the server's send slot (with trace.c's sync_srv_send: whichever comes second calls the first)
     void *srv = game_server();
     if (g_srv_send_next || !srv) return;
+#ifdef EE_MOD_NATIVE
+    native_server_send(srv, hook_srv_send, &g_srv_send_next);
+#else
     g_srv_send_next = patch_server_send(srv, hook_srv_send);
+#endif
 }
 internal void (*g_step_after)(void *phys);   // trace.c: the sync trace's line after each step
 internal void sr_step_timed(double ms);    // shiproute.c: each step's time (a slow one's line, its searches)

@@ -11,10 +11,19 @@
 // one most of its animals stand in (the first's of those on a tie) - the load's rule, kept while it plays.
 internal int g_herd_area_moved;   // herds whose area was set again (for the log)
 
-internal void __thiscall hook_herd_update(ee_herd *h, uint32_t now) {
+#ifdef EE_MOD_NATIVE
+extern unsigned native_herd_members(ee_herd *, ee_unit **, unsigned);
+extern void native_herd_before(void (*before)(ee_herd *, unsigned long));
+#endif
+internal void herd_before(ee_herd *h, unsigned long now) {
+#ifdef EE_MOD_NATIVE
+    ee_unit *b[32];
+    int n = (int)native_herd_members(h, b, 32);
+#else
     ee_unit **b = herd_get_members_begin(h), **e = herd_get_members_end(h);
     int n = b && e > b ? (int)(e - b) : 0;
     if (n > 32) n = 32;   // (a herd is 1 - 8 here: the first 32 decide)
+#endif
     unsigned area[32], best = 0;
     int most = 0;
     for (int i = 0; i < n; i++) area[i] = unit_area(b[i]);
@@ -25,17 +34,27 @@ internal void __thiscall hook_herd_update(ee_herd *h, uint32_t now) {
         if (c > most) { most = c; best = area[i]; }
     }
     if (best && best != herd_get_area(h)) {
-        if (g_log && g_herd_area_moved < 20)
+        if (g_log && b[0] && g_herd_area_moved < 20)
             log_locked("# herd area: at %.1f min a herd of %d (type %d) in area %u, most of its animals in %u - set to %u\n",
                        now / 60000.0, n, unit_type_id(b[0]), herd_get_area(h), best, best);
         g_herd_area_moved++;
         herd_set_area(h, (uint16_t)best);
     }
+}
+#ifndef EE_MOD_NATIVE
+internal void __thiscall hook_herd_update(ee_herd *h, uint32_t now) {
+    herd_before(h, now);
     herd_update(h, now);
 }
+#endif
 
 internal void herd_area_install(void) {
     if (!g_set.herd_area) { if (g_log) fprintf(g_log, "# herd area: off (the game's own)\n"); return; }
+#ifdef EE_MOD_NATIVE
+    native_herd_before(herd_before);
+    if (g_log) fprintf(g_log, "# herd area: native majority before herd update\n");
+#else
     int ok = patch_herd_update(hook_herd_update);
     if (g_log) fprintf(g_log, "# herd area: a herd's area set to its animals' before each of its turns - %s\n", ok ? "patched" : "NOT patched (the code differs)");
+#endif
 }

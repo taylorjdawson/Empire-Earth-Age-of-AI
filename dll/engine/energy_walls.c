@@ -18,6 +18,7 @@
 // where a staircase steps both ways or walls meet - made a triangle of fields, layers crossing: such a diagonal link
 // is dropped, the way round the corner stays.
 internal uint32_t g_ew_next;   // game time of the next look
+#ifndef EE_MOD_NATIVE
 internal int g_ew_linked;      // the link's store patched
 // the owners' Wall - Space pieces by tile (owner index + 1, 0 none; a side g_ew_n), made with each look: two kept
 // and swapped whole, the link (whichever thread updates the effects) reading the one made last
@@ -60,10 +61,20 @@ __attribute__((naked, used)) void ew_link_thunk(void) {
         "ret\n\t");
 }
 
+#else
+extern void native_energy_links(void);
+#endif
+
 internal void energy_walls_step(void) {
     uint32_t now = game_time();
-    if (!build_is("aoc") || (now < g_ew_next && g_ew_next - now <= 1000)) return;   // further off: a new game's time
+#ifdef EE_MOD_NATIVE
+    if (!native_economy_aoc()) return;
+#else
+    if (!build_is("aoc")) return;
+#endif
+    if (now < g_ew_next && g_ew_next - now <= 1000) return;   // further off: a new game's time
     g_ew_next = now + 1000;
+#ifndef EE_MOD_NATIVE
     ee_map *map = game_map();
     int size = map ? (int)map_get_size(map) : 0;
     uint8_t *g = NULL;
@@ -75,20 +86,29 @@ internal void energy_walls_step(void) {
         }
         if (g_ew_n) { g = g_ew_grids[g_ew_grid == g_ew_grids[0]]; memset(g, 0, (size_t)size * size); }
     }
+#endif
     int n = 0;
     for (unsigned i = 0; i < game_player_count() && i < 16; i++) {
         ee_player *pl = game_players()[i];
         FOR_PLAYER_UNITS(u, pl) {
             if (energy_wall_wanted(u)) { energy_wall_make(u); n++; }
+#ifndef EE_MOD_NATIVE
             int x = unit_get_x(u), y = unit_get_y(u);
             if (g && x >= 0 && y >= 0 && x < g_ew_n && y < g_ew_n && energy_wall_piece(u)) g[y * g_ew_n + x] = (uint8_t)(i + 1);
+#endif
         }
     }
+#ifndef EE_MOD_NATIVE
     if (g) g_ew_grid = g;
+#endif
     if (n) log_line("# energy fields: %d space wall pieces given theirs (a scenario's, or a fire's end took it)\n", n);
 }
 internal void energy_walls_install(void) {
+#ifdef EE_MOD_NATIVE
+    if (native_economy_aoc()) native_energy_links();
+#else
     if (!build_is("aoc")) return;
     g_ew_linked = patch_energy_wall_link((void *)ew_link_thunk);
     if (g_log) fprintf(g_log, "# energy fields: %s\n", g_ew_linked ? "their links reach the neighbours' posts" : "FAILED: the link's store not as expected - the fields end beside the posts");
+#endif
 }

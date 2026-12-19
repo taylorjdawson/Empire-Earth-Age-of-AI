@@ -160,7 +160,7 @@ internal char __thiscall hook_dropoff_check(void *self, ee_unit *u) {
     ee_player *o = u ? unit_get_owner(u) : NULL;
     void *grp = o && playas_switched() && o == local_player() ? player_get_selected_group(o) : NULL;
     if (!grp || !group_count(grp)) return dropoff_check(self, u);
-    static uint32_t keep[GOD_KEEP];
+    uint32_t keep[GOD_KEEP];
     int n = 0;
     for (unsigned i = 0, c = group_count(grp); i < c && n < GOD_KEEP; i++) {
         ee_unit *k = group_get(grp, i);
@@ -251,7 +251,9 @@ internal void __thiscall hook_select_unit(ee_player *pl, uint32_t id, uint8_t fo
 // function is a plain "return 0" in both builds)
 internal unsigned g_god_asked, g_god_told;   // the panel's questions, those answered 1 (godmode's reply)
 internal char __thiscall hook_cp_is_human(ee_player *pl) {
+#ifndef EE_MOD_NATIVE
     if (__builtin_return_address(0) != (void *)player_panel_is_human_ret_at()) return 0;
+#endif
     g_god_asked++;
     int yes = pl == local_player() && playas_switched();   // godmode's switch or playas
     g_god_told += (unsigned)yes;
@@ -311,7 +313,11 @@ internal void god_cmd(char *out, const char *args, int mode) {
     if (g_mp) { REPLY("error: %s: not in a multiplayer game\n", name); return; }
     if (!game_map() || !game_player_count()) { REPLY("error: %s: no game running\n", name); return; }
     g_god_sim_tid = os_thread_id();
+#ifdef EE_MOD_NATIVE
+    if (want && !g_god_send_next && game_server()) native_server_send(game_server(), god_srv_send, &g_god_send_next);
+#else
     if (want && !g_god_send_next && game_server()) g_god_send_next = patch_server_send(game_server(), god_srv_send);
+#endif
     if (want == GOD_VIEW && !g_god_send_next) { REPLY("error: godview: the server's send not hooked\n"); return; }
     if (want && !was) {
         g_god_home_i = playas_switched() ? g_playas_was : (int)local_player_index();
@@ -378,7 +384,8 @@ internal void godmode_install(void) {
     int sel = patch_select_unit(hook_select_unit) && patch_dropoff_check(hook_dropoff_check), panel = patch_cp_is_human(hook_cp_is_human);
     int box = patch_select_units_execute(god_select_units) && patch_add_selected_execute(god_add_selected) &&
               patch_toggle_selected_execute(god_toggle_selected) && patch_unselect_all_execute(god_unselect_all);
-    int of = 0, discard = patch_order_discard(hook_order_discard, &of) == of && of > 0;
+    int of = 0, installed = patch_order_discard(hook_order_discard, &of);
+    int discard = installed == of && of > 0;
     if (g_log && (!sel || !panel || !box || !discard))
         fprintf(g_log, "# godmode: hooks FAILED (the click's selection and the drop-off check %d, the panel's question %d, the box's selections %d, the dropped order's deselect %d)\n", sel, panel, box, discard);
 }

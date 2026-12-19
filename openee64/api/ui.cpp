@@ -1586,3 +1586,124 @@ extern "C" void combo_box_style(ui_combo_box *box)
     combo->GetGEText()->SetIsTransparent(true);
     combo->SetListBoxSelectedBgColor(GEColor(0.0f, 0.0f, 1.0f));
 }
+
+// over: EEUIFScenarioEditor::DrawBackground
+extern "C" { typedef void (*editor_frame_hook)(ee_editor_form*); }
+static editor_frame_hook sBeforeFrame;
+extern "C" int native_editor_frame(editor_frame_hook hook)
+{
+    sBeforeFrame = hook;
+    return hook != nullptr;
+}
+extern "C" long (*sNext_editor_frame)(EEUIFScenarioEditor*, const GERectangle&)
+    __asm__(EE_MOD_DECORATED("?DrawBackground@EEUIFScenarioEditor@@UEAAJAEBVGERectangle@@@Z$next", AGE_NEXT_editor_frame));
+long EEUIFScenarioEditor::DrawBackground(const GERectangle& inRectangle)
+{
+    if (sBeforeFrame) sBeforeFrame(layer::as<ee_editor_form*>(this));
+    return sNext_editor_frame(this, inRectangle);
+}
+
+// over: EEUIEMSEMultiPlayer::ProcessEvent
+// The C policy decides only whether to enter. Keep the original entity and result entirely on the host side.
+extern "C" { typedef int (*multiplayer_allowed_hook)(void); }
+static multiplayer_allowed_hook sAllowMultiplayer;
+extern "C" int native_main_multiplayer(multiplayer_allowed_hook hook)
+{
+    sAllowMultiplayer = hook;
+    return hook != nullptr;
+}
+extern "C" long (*sNext_main_multiplayer)(EEUIEMSEMultiPlayer*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIEMSEMultiPlayer@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_main_multiplayer));
+long EEUIEMSEMultiPlayer::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    if (sAllowMultiplayer && !sAllowMultiplayer()) return kErrorOK;
+    return sNext_main_multiplayer(this, inForm, inEntity);
+}
+
+namespace {
+class MessageAction final : public EEAction {
+public:
+    explicit MessageAction(void (*run)(void*)) : EEAction(false), mRun(run) {}
+    void Virtual4() override { mRun(this); }
+    void Virtual8() override {} // Showing a notice is not undoable.
+private:
+    void (*mRun)(void*);
+};
+}
+extern "C" void ui_action_queue_own(void **, void *exec)
+{
+    if (!gUserInterface || !exec) return;
+    auto* action = new MessageAction(reinterpret_cast<void (*)(void*)>(exec));
+    gUserInterface->PostAction(action);
+    action->Dereference();
+}
+
+// The single-player form owns edit 8. Persist the name once before each transition (including back and load).
+static bool sKeepName;
+extern "C" void native_sp_buttons(void) { sKeepName = true; }
+static void keepPlayerName(UIForm* form)
+{
+    if (!sKeepName || !form || form->GetControlCount() <= kSinglePlayerPlayerNameEditBox) return;
+    auto* box = dynamic_cast<UIEditBox*>(form->GetControl(kSinglePlayerPlayerNameEditBox));
+    if (!box || !box->GetLineCount()) return;
+    const char* text = box->GetText(0);
+    if (!text || !*text || gPlayerName == text) return;
+    char name[64];
+    snprintf(name, sizeof name, "%s", text);
+    gPlayerName = name;
+    gGamePreferences.Save();
+}
+
+// over: EEUIESPECampaign::ProcessEvent
+extern "C" long (*sNext_sp_campaign)(EEUIESPECampaign*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIESPECampaign@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_sp_campaign));
+long EEUIESPECampaign::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    keepPlayerName(inForm);
+    return sNext_sp_campaign(this, inForm, inEntity);
+}
+
+// over: EEUIESPECivCampaign::ProcessEvent
+extern "C" long (*sNext_sp_civ)(EEUIESPECivCampaign*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIESPECivCampaign@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_sp_civ));
+long EEUIESPECivCampaign::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    keepPlayerName(inForm);
+    return sNext_sp_civ(this, inForm, inEntity);
+}
+
+// over: EEUIESPELearningScenarios::ProcessEvent
+extern "C" long (*sNext_sp_learning)(EEUIESPELearningScenarios*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIESPELearningScenarios@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_sp_learning));
+long EEUIESPELearningScenarios::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    keepPlayerName(inForm);
+    return sNext_sp_learning(this, inForm, inEntity);
+}
+
+// over: EEUIESPELoadGame::ProcessEvent
+extern "C" long (*sNext_sp_load)(EEUIESPELoadGame*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIESPELoadGame@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_sp_load));
+long EEUIESPELoadGame::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    keepPlayerName(inForm);
+    return sNext_sp_load(this, inForm, inEntity);
+}
+
+// over: EEUIESPEMainMenu::ProcessEvent
+extern "C" long (*sNext_sp_menu)(EEUIESPEMainMenu*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIESPEMainMenu@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_sp_menu));
+long EEUIESPEMainMenu::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    keepPlayerName(inForm);
+    return sNext_sp_menu(this, inForm, inEntity);
+}
+
+// over: EEUIESPERandomMap::ProcessEvent
+extern "C" long (*sNext_sp_random)(EEUIESPERandomMap*, UIForm*, UIEntity*)
+    __asm__(EE_MOD_DECORATED("?ProcessEvent@EEUIESPERandomMap@@UEAAJPEAVUIForm@@PEAVUIEntity@@@Z$next", AGE_NEXT_sp_random));
+long EEUIESPERandomMap::ProcessEvent(UIForm* inForm, UIEntity* inEntity)
+{
+    keepPlayerName(inForm);
+    return sNext_sp_random(this, inForm, inEntity);
+}
