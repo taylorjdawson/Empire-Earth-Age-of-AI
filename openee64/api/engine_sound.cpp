@@ -141,6 +141,13 @@
 #include "ee/EEGameOptions.h"
 #include "ee/EEGamePreferences.h"
 #include "api/layer.h"
+#include "lle/TSCriticalSection.h"
+#include "game/api/native_sound.h"
+#include <atomic>
+
+// over: SEConductor::SetMusicFolder
+extern "C" long (*sNext_music_folder)(SEConductor*, const UWideString&)
+    __asm__(EE_MOD_DECORATED("?SetMusicFolder@SEConductor@@QEAAJAEBVUWideString@@@Z$next", AGE_NEXT_music_folder));
 
 extern "C" ee_sound_mgr *sound_manager(void)
 {
@@ -186,10 +193,196 @@ extern "C" uint8_t *sound_mgr_get_paused_end(const ee_sound_mgr *sm)
 
 extern "C" int32_t set_music_folder(void *conductor, const void *folder)
 {
-    return layer::as<int32_t>(layer::obj<SEConductor>(conductor)->SetMusicFolder(*static_cast<const UWideString *>(folder)));
+    return layer::as<int32_t>(sNext_music_folder(layer::obj<SEConductor>(conductor), *static_cast<const UWideString *>(folder)));
 }
 
 extern "C" void sound_at(float vol, float *pos, float *out_vol, float *out_pan, float *out_pitch, float range) {
     GE3DPoint thePoint(pos[0], pos[1], pos[2]);
     EEComputeSoundParameters(vol, thePoint, *out_vol, *out_pan, *out_pitch, range);
+}
+
+// The manager and mixer may run under their own locks. Copy results only, without
+// allocating, logging, waiting or holding any caller's objects across a tick.
+namespace {
+struct SoundBatch {
+    unsigned count;
+    sound_event events[2048];
+};
+SoundBatch batches[2];
+unsigned writing;
+std::atomic_flag writingEvent = ATOMIC_FLAG_INIT;
+std::atomic<unsigned> missed{0};
+std::atomic<int> watching{0};
+bool clampChannels;
+using MusicFolder = int32_t (__thiscall *)(void*, const void*);
+MusicFolder musicFolder;
+
+void recordSound(sound_event event)
+{
+    int level = watching.load();
+    if (!level || (level < 2 && event.operation == MIX_VOLUME))
+        return;
+    if (writingEvent.test_and_set()) {
+        missed.fetch_add(1);
+        return;
+    }
+    auto& batch = batches[writing];
+    if (batch.count == std::size(batch.events))
+        missed.fetch_add(1);
+    else if (watching.load())
+        batch.events[batch.count++] = event;
+    writingEvent.clear();
+}
+}
+
+extern "C" void native_sound_watch(int level)
+{
+    watching.store(level);
+    if (!level) {
+        // Only the tick disables observation. Let an in-flight copy finish, then
+        // discard its batch before a later session can enable logging again.
+        while (writingEvent.test_and_set()) {}
+        batches[writing].count = 0;
+        missed.store(0);
+        writingEvent.clear();
+    }
+}
+
+// The sole tick consumer borrows the returned batch until the next take.
+extern "C" const sound_event *native_sound_take(unsigned *count, unsigned *lost)
+{
+    *count = *lost = 0;
+    if (writingEvent.test_and_set())
+        return nullptr;
+    auto& batch = batches[writing];
+    writing ^= 1;
+    batches[writing].count = 0;
+    *count = batch.count;
+    *lost = missed.exchange(0);
+    writingEvent.clear();
+    return batch.events;
+}
+
+extern "C" void native_sound_lock(ee_sound_mgr *sm)
+{
+    layer::obj<SESoundManager>(sm)->GetCriticalSection()->Enter();
+}
+
+extern "C" void native_sound_unlock(ee_sound_mgr *sm)
+{
+    layer::obj<SESoundManager>(sm)->GetCriticalSection()->Leave();
+}
+
+extern "C" unsigned long native_mixer_limit(ee_mixer *mixer)
+{
+    return layer::obj<SEMixer>(mixer)->GetMaximumChannelCount();
+}
+
+extern "C" unsigned long native_mixer_channels(ee_mixer *mixer)
+{
+    return layer::obj<SEMixer>(mixer)->GetChannelCount();
+}
+
+extern "C" unsigned long native_mixer_rate(ee_mixer *mixer)
+{
+    return layer::obj<SEMixer>(mixer)->GetOutputRate();
+}
+
+extern "C" long native_mixer_status(ee_mixer *mixer, unsigned long channel)
+{
+    return layer::obj<SEMixer>(mixer)->IsChannelBusyPlaying(channel);
+}
+
+extern "C" int patch_set_music_folder(MusicFolder hook)
+{
+    if (!hook || (musicFolder && musicFolder != hook))
+        return 0;
+    musicFolder = hook;
+    return 1;
+}
+
+long SEConductor::SetMusicFolder(const UWideString& folder)
+{
+    return musicFolder ? musicFolder(this, &folder) : sNext_music_folder(this, folder);
+}
+
+// over: SESoundManager::SetMaxChannels
+extern "C" long (*sNext_sound_limit)(SESoundManager*, unsigned long)
+    __asm__(EE_MOD_DECORATED("?SetMaxChannels@SESoundManager@@QEAAJK@Z$next", AGE_NEXT_sound_limit));
+
+extern "C" void native_sound_clamp(int enabled)
+{
+    clampChannels = enabled != 0;
+}
+
+long SESoundManager::SetMaxChannels(unsigned long count)
+{
+    if (clampChannels && mMixer) {
+        unsigned long limit = GetMaxChannels();
+        if (limit && count > limit)
+            count = limit;
+    }
+    return sNext_sound_limit(this, count);
+}
+
+// over: SESoundManager::Play
+extern "C" unsigned long (*sNext_sound_play)(SESoundManager*, unsigned long, float, float, float, bool, char*)
+    __asm__(EE_MOD_DECORATED("?Play@SESoundManager@@QEAAKKMMM_NPEAD@Z$next", AGE_NEXT_sound_play));
+// over: SESoundManager::PlayAndReturnReferencedNode
+extern "C" SESMInstanceNode *(*sNext_sound_ref)(SESoundManager*, unsigned long, float, float, float, bool, char*)
+    __asm__(EE_MOD_DECORATED("?PlayAndReturnReferencedNode@SESoundManager@@QEAAPEAVSESMInstanceNode@@KMMM_NPEAD@Z$next", AGE_NEXT_sound_ref));
+
+// Play calls PlayAndReturnReferencedNode and releases its reference. Count that request once.
+static thread_local SESoundManager *outerPlay;
+unsigned long SESoundManager::Play(unsigned long id, float volume, float pan, float pitch, bool looping, char *name)
+{
+    struct Restore {
+        SESoundManager *previous = outerPlay;
+        ~Restore() { outerPlay = previous; }
+    } restore;
+    outerPlay = this;
+    unsigned long result = sNext_sound_play(this, id, volume, pan, pitch, looping, name);
+    recordSound({SOUND_PLAY, id, result == static_cast<unsigned long>(-1), volume, pan, pitch, looping});
+    return result;
+}
+
+SESMInstanceNode *SESoundManager::PlayAndReturnReferencedNode(unsigned long id, float volume, float pan,
+                                                              float pitch, bool looping, char *name)
+{
+    auto *node = sNext_sound_ref(this, id, volume, pan, pitch, looping, name);
+    if (outerPlay != this)
+        recordSound({SOUND_REFERENCE, id, !node, volume, pan, pitch, looping});
+    return node;
+}
+
+// over: SEMixer::SetChannelSample
+extern "C" long (*sNext_mixer_set)(SEMixer*, unsigned long, SESample*)
+    __asm__(EE_MOD_DECORATED("?SetChannelSample@SEMixer@@AEAAJKPEAVSESample@@@Z$next", AGE_NEXT_mixer_set));
+// over: SEMixer::PlayChannel
+extern "C" long (*sNext_mixer_play)(SEMixer*, unsigned long)
+    __asm__(EE_MOD_DECORATED("?PlayChannel@SEMixer@@AEAAJK@Z$next", AGE_NEXT_mixer_play));
+// over: SEMixer::SetSampleVolume
+extern "C" long (*sNext_mixer_volume)(SEMixer*, SESample*, float)
+    __asm__(EE_MOD_DECORATED("?SetSampleVolume@SEMixer@@AEAAJPEAVSESample@@M@Z$next", AGE_NEXT_mixer_volume));
+
+long SEMixer::SetChannelSample(unsigned long channel, SESample *sample)
+{
+    long result = sNext_mixer_set(this, channel, sample);
+    recordSound({MIX_ASSIGN, channel, result});
+    return result;
+}
+
+long SEMixer::PlayChannel(unsigned long channel)
+{
+    long result = sNext_mixer_play(this, channel);
+    recordSound({MIX_START, channel, result});
+    return result;
+}
+
+long SEMixer::SetSampleVolume(SESample *sample, float volume)
+{
+    long result = sNext_mixer_volume(this, sample, volume);
+    if (sample && watching.load() >= 2)
+        recordSound({MIX_VOLUME, sample->GetMixerChannel(), result, volume});
+    return result;
 }

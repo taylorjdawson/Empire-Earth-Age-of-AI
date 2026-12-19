@@ -45,13 +45,25 @@ def check_target():
         texts[src.name] = subprocess.check_output(
             [*plat.head(src, 'exe', ()), '-gline-tables-only', '-S', '-emit-llvm', '-Xclang',
              '-disable-llvm-passes', '-o', '-', src], text=True, cwd=engine)
-    _, _, conflicts, calls, external = openee64_check.inspect_ir(texts, plat)
+    overrides, labels, conflicts, calls, external = openee64_check.inspect_ir(texts, plat)
     assert not conflicts, conflicts
     unresolved = {n for n in external if n.startswith('_Z') and not override_texts.is_runtime(n)}
     assert not unresolved, unresolved
     for name in ('game_camera', 'camera_yaw', 'window_set_width', 'mesh_z', 'sound_manager', 'set_music_folder',
                  'native_scroll_size', 'scroll_action_init', 'native_scroll_destroy'):
         assert name in calls and name not in external, name
+    names = dict(re.findall(r'#define AGE_NEXT_(\w+) "(.+?)\$next"', (api / 'gen/next.h').read_text()))
+    for tag in ('capture', 'music_folder', 'sound_limit', 'sound_play', 'sound_ref', 'mixer_set', 'mixer_play', 'mixer_volume'):
+        sym = names[tag]
+        assert sym in overrides & labels and {sym, sym + '$base'} <= plat.exported, tag
+        assert any(e['name'] == sym and e['kind'] == 'presentation' for e in plat.marked)
+    for name in ('native_camera_capture', 'native_sound_watch', 'native_sound_take', 'native_sound_clamp',
+                 'native_sound_lock', 'native_sound_unlock', 'native_mixer_rate', 'native_mixer_limit',
+                 'native_mixer_channels', 'native_mixer_status', 'patch_set_music_folder'):
+        assert name in calls and name not in external, name
+    retail = {'ee_graphics_screenshot', 'patch_graphics_screenshot', 'mix_channels', 'mix_max_channels',
+              'mix_rate', 'mix_set_rate', 'mixer_fn_at', 'patch_snd_play', 'patch_snd_playref', 'patch_snd_set_max_channels'}
+    assert not retail.intersection(calls), retail.intersection(calls)
     c = texts['ageofai.c']
     files = dict(re.findall(r'^!(\d+) = !DIFile\(filename: "([^"]+)"', c, re.M))
     locations = dict(re.findall(r'^!(\d+) = distinct !DISubprogram\(.*?file: !(\d+)', c, re.M))

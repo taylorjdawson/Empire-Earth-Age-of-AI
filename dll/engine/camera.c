@@ -562,21 +562,20 @@ internal float __cdecl hook_view_pitch(float zoom, int view) {
 // the same frame). So the shot gets the distance and far depth of zoom 1 itself. The shot puts its camera back made
 // with them, at zoom 1's own distance (the eye 15 tiles up after a shot at zoom 20, 284 before): a zoom past 1 is set
 // again at once, as the pipe's - camera_shape_frame may have ended it meanwhile, the shot zooms in below 1 to fit.
+#ifndef EE_MOD_NATIVE
 internal void __thiscall hook_graphics_screenshot(ee_graphics *g, int *shot) {
     int map = shot && *shot != -1;
     float v = g_cam_v;
     if (map) {
         *camera_eye_far_at() = -g_cam_dist;
         *camera_far_at() = g_cam_view;
-#ifdef EE_MOD_NATIVE
-        native_camera_publish();
-#endif
     }
     ee_graphics_screenshot(g, shot);
     if (!map) return;
     if (v > 1.0f) camera_zoom_pipe(v);
     else camera_shape_write(g_cam_v);
 }
+#endif
 internal void camera_shape_install(void) {
     int lift = g_set.camera_zoom_at_mouse && camera_lift_reach_set(CAM_LIFT_REACH);
     int sight = lift ? patch_camera_sight(hook_camera_sight) : -1;
@@ -603,7 +602,12 @@ internal void camera_shape_install(void) {
 #endif
     if ((float)g_set.camera_distance_max > g_cam_dist) g_cam_v_max = (float)g_set.camera_distance_max / g_cam_dist;
     camera_shape_write(1.0f);
+#ifdef EE_MOD_NATIVE
+    // RenderTo restores the original view and updates it before returning.
+    native_camera_capture(-g_cam_dist, g_cam_view);
+#else
     if (g_log) fprintf(g_log, "# camera: the map's screenshot at zoom 1's own distance %d/1\n", patch_graphics_screenshot(hook_graphics_screenshot));
+#endif
     int tilt = g_set.camera_fov > 0 ? patch_camera_tilt() : 0;
     if (g_log) fprintf(g_log, "# camera: %.2f tiles back at the game's furthest, to %.2f; far %.2f; field of view %.3f (the fixed tilt %s)\n",
                        (double)g_cam_dist, (double)(g_cam_dist * g_cam_v_max), (double)g_cam_view, (double)g_cam_fov_set, tilt ? "made the pitch" : "as it was");
