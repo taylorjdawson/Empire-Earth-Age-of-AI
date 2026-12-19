@@ -156,7 +156,10 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(len(pending), 6)
         self.assertLessEqual(pending, set(result['other_externals']))
         self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys()
-                         - {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add'})
+                         - {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add', 'tile_is_space'})
+        self.assertNotIn('tile_is_space', result['stubs']['missing'])
+        self.assertIn('ai/defence.c:dock_sail_tile', result['direct_calls']['tile_is_space'])
+        self.assertIn('engine/mapgen.c:mg_kind', result['direct_calls']['tile_is_space'])
         self.assertEqual(gaps['left_out_calls'].keys(), control['problems']['left_out_calls'].keys()
                          - {'patch_human_stock_add'})
         calls = result['direct_calls']

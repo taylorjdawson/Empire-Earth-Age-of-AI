@@ -368,6 +368,11 @@ extern "C" int tile_is_shallows(const ee_tile *t)
     return layer::obj<EETile>(t)->mTerrainType == kTerrainShallowWater ? 1 : 0;
 }
 
+extern "C" int tile_is_space(const ee_tile *t)
+{
+    return layer::obj<EETile>(t)->mTerrainType == kTerrainSpace ? 1 : 0;
+}
+
 extern "C" void *tilenode_get_next(const void *node)
 {
     return layer::obj<RTSTUnitList>(node)->mNext;
