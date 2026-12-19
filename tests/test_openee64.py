@@ -192,7 +192,22 @@ class Arm64Control(unittest.TestCase):
         gaps = result['problems']
         report_callers(gaps)
         self.assertFalse(gaps['c_abi'] or gaps['missing_next'] or gaps['external_cpp'] or gaps['external_c'])
-        self.assertFalse(gaps['bad_next'] or gaps['unmarked'] or gaps['ambiguous_marks'] or gaps['missing_exports'])
+        self.assertFalse(gaps['bad_next'] or gaps['unmarked'] or gaps['missing_exports'])
+        # The historical reader groups overloads by qualified name. Check both
+        # marks against the host and require the classic no-argument slot only.
+        research = 'EETechTreeNode::ResearchNode'
+        self.assertEqual(gaps['ambiguous_marks'], [research])
+        classic = '_ZN14EETechTreeNode12ResearchNodeEv'
+        with_unit = '_ZN14EETechTreeNode12ResearchNodeEP13EEComplexUnit'
+        tech = result['targets'][research]
+        self.assertEqual({m['name']: m['signature'] for m in tech['marks']},
+                         {classic: 'i64 (ptr)', with_unit: 'i64 (ptr, ptr)'})
+        self.assertEqual(tech['definitions'], {classic: ('i64 (ptr)', 'api/gen/tech.cpp')})
+        self.assertEqual(tech['next'], {classic: 'api/gen/tech.cpp'})
+        self.assertEqual(tech['installers'], ['patch_tech_grant'])
+        self.assertCountEqual(result['targets']['EEUnitClass::ActionChanged']['installers'],
+                              ['patch_carrier_idle', 'patch_move_goal'])
+        self.assertEqual(result['targets']['EECPUnitManager::StartProduction']['installers'], ['patch_train_town'])
         gathered = result['targets']['EEPlayer::AddGatheredResource']
         self.assertEqual(gathered['definitions'], {symbol: ('void (ptr, i64, i64)', 'api/player.cpp')})
         self.assertEqual(gathered['next'], {symbol: 'api/player.cpp'})
@@ -207,9 +222,12 @@ class Arm64Control(unittest.TestCase):
             'EEUnit::TakeHit': 'api/unit.cpp',
             'EEActiveGroup::MakeSlotGoal': 'api/formation.cpp',
             'EEUUTargetSearch::IsCandidate': 'api/attack.cpp',
+            'EEComplexUnit::FleeAfterCalamity': 'api/unit.cpp',
+            'EEUnitClass::ActionChanged': 'api/unit.cpp',
+            'EECPCivilizationManager::RepairBuildings': 'api/unit.cpp',
         }
         self.assertEqual(set(result['targets']), set(control['targets']) | set(additions) |
-                         {'EEPlayer::AddGatheredResource'})
+                         {'EEPlayer::AddGatheredResource', research})
         for name, old in control['targets'].items():
             if name in additions:
                 self.assertFalse(old['definitions'], name)
@@ -230,7 +248,7 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 118)
+        self.assertEqual(len(overrides), 122)
         self.assertEqual(overrides, labels)
         targets = {override_texts.demangled(n) for n in overrides}
         self.assertFalse(check.manual_fallbacks(edges, targets, override_texts.demangled))
@@ -241,7 +259,15 @@ class Arm64Control(unittest.TestCase):
         pending = {n for n, reason, *_ in gen.tsv('dropped.tsv') if reason.startswith('unbound:')}
         bound = {'stock_add_gathered', 'ui_form_place', 'ui_form_set_design_size', 'ui_form_show',
                  'ui_label_measure', 'edit_box_center_text'}
-        self.assertEqual(set(result['other_externals']), set(control['other_externals']) - bound)
+        # The native town is a function-local static. These three libc++abi calls
+        # guard its initialization. The native research log no longer reads a stack frame.
+        guards = {'__cxa_guard_acquire', '__cxa_guard_release', '__cxa_guard_abort'}
+        expected_externals = set(control['other_externals']) - bound - {'llvm.frameaddress.p0'}
+        self.assertEqual(set(result['other_externals']), expected_externals | guards)
+        host_imports = set(subprocess.check_output(['nm', '-uj', out / 'empire-earth'], text=True).splitlines())
+        for guard in guards:
+            self.assertIn('_' + guard, host_imports)
+            self.assertEqual(set(result['direct_calls'][guard]), {'api/ai_managers.cpp:native_training_town'})
         self.assertEqual(pending, {'ui_control_vtable_copy'})
         self.assertLessEqual(pending, set(result['other_externals']))
         removed = {'player_get_tribute_fee', 'player_stock_add', 'ee_player_stock_add', 'tile_is_space',
@@ -250,7 +276,9 @@ class Arm64Control(unittest.TestCase):
                    'edit_box_set_text', 'edit_text', 'edit_box_set_caret', 'edit_box_tabbed_to',
                    'edit_box_select_text', 'player_get_next_pop_cap', 'player_set_next_pop_cap',
                    'goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal',
-                   'target_ok', 'target_search_get_unit', 'target_search_get_player'}
+                   'target_ok', 'target_search_get_unit', 'target_search_get_player',
+                   'diplomacy_rows', 'diplomacy_row_civ', 'unit_town', 'town_set_id', 'patch_move_goal',
+                   'unit_cast_done', 'unit_rest', 'unit_after_cast', 'ee_computer_player_goal_done', 'unload_site_at'}
         self.assertEqual(gaps['missing_calls'].keys(), control['problems']['missing_calls'].keys() - removed)
         self.assertNotIn('tile_is_space', result['stubs']['missing'])
         self.assertIn('ai/defence.c:dock_sail_tile', result['direct_calls']['tile_is_space'])
@@ -258,7 +286,8 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(gaps['left_out_calls'].keys(), control['problems']['left_out_calls'].keys()
                          - {'patch_human_stock_add', 'patch_shore_to_unload', 'patch_unload_ctor',
                             'patch_slot_goal', 'patch_attack_alert', 'patch_goalset_read', 'patch_unit_node_free',
-                            'patch_target_ok'})
+                            'patch_target_ok', 'patch_cp_goal_done', 'patch_tech_grant', 'patch_train_town',
+                            'patch_cast_done', 'patch_repair_goal'})
         calls = result['direct_calls']
         for name in ('player_get_next_pop_cap', 'player_set_next_pop_cap'):
             self.assertNotIn(name, result['stubs']['missing'])
@@ -266,6 +295,21 @@ class Arm64Control(unittest.TestCase):
         for name in ('goal_get_dest_z', 'goal_set_dest_z', 'goal_is_heal'):
             self.assertNotIn(name, result['stubs']['missing'])
             self.assertIn('ai/heroes.c:' + ('heroes_tick' if name == 'goal_is_heal' else 'hr_restale'), calls[name])
+        for caller, functions in {
+            'ai/diplo.c:diplo_screen_vassals': ('diplomacy_rows', 'diplomacy_row_civ'),
+            'ai/carriers.c:carriers_install': ('patch_carrier_idle',),
+            'ai/econ.c:econ_install': ('native_training_town', 'patch_train_town', 'town_set_id', 'patch_tech_grant'),
+            'ai/econ.c:hook_train_town': ('unit_town',),
+            'ai/attack.c:attack_install': ('patch_move_goal', 'patch_repair_goal'),
+            'ai/attack.c:hook_repair_goal': ('native_discard_repair_goal',),
+            'ai/holy.c:holy_install': ('patch_cast_done',),
+            'ai/holy.c:hook_cast_done': ('unit_rest', 'unit_cast_done'),
+            'ai/heroes.c:heroes_tick': ('unit_after_cast',),
+        }.items():
+            for name in functions:
+                self.assertIn(caller, calls[name], name)
+                self.assertNotIn(name, result['stubs']['missing'])
+                self.assertNotIn(name, result['stubs']['left_out'])
         for name in ('target_ok', 'target_search_get_unit', 'target_search_get_player'):
             self.assertNotIn(name, result['stubs']['missing'])
             self.assertEqual(calls[name], ['game/world.c:hook_target_ok'])
