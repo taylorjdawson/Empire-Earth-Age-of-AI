@@ -480,8 +480,13 @@ internal void cmd_aim(char *out, const char *args) {
         g_spread_held = g_spread_switched = g_launched = 0;
         g_measure = 1;
     }
+#ifdef EE_MOD_NATIVE
+    unsigned own_hits = __atomic_load_n(&g_own_hits, __ATOMIC_RELAXED);
+#else
+    unsigned own_hits = g_own_hits;
+#endif
     REPLY("lead=%d shots %u, projectile shots at units %u, led %u, pending %u, target gone %u; down %u, hits %u; own hits without an alert %u\n",
-          g_lead, g_shots, g_shots_unit, g_led, g_pend_n, g_lost, g_down, g_hits, g_own_hits);
+          g_lead, g_shots, g_shots_unit, g_led, g_pend_n, g_lost, g_down, g_hits, own_hits);
     for (int m = 1; m >= 0; m--)
         for (int r = 1; r >= 0; r--)
             for (int e = 0; e < 2; e++)
