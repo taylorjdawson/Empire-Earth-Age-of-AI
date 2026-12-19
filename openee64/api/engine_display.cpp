@@ -516,3 +516,104 @@ EETagPointList* EEGetDamageTagPoints(EEGraphicObject* inObject, unsigned long in
     }
     return sNext_damage_points(inObject, inPart, inKind);
 }
+
+// Render collection. The inputs include plain matrix buffers and copies of
+// physical-model locations. Only call engine methods on live C++ objects.
+#include "ee/RTSGraphics.h"
+#include "ee/EERenderObject.h"
+#include "ee/EEAmbientSoundManager.h"
+#include "ee/EEModManager.h"
+#include "ee/EEResourceType.h"
+#include <iterator>
+
+static_assert(sizeof(GETransformation::mMatrix) == 16 * sizeof(float));
+static void read_matrix(GETransformation& value, const void *src) {
+    std::memcpy(value.mMatrix, src, sizeof value.mMatrix);
+}
+static void write_matrix(void *dst, const GETransformation& value) {
+    std::memcpy(dst, value.mMatrix, sizeof value.mMatrix);
+}
+extern "C" void transform_assign(void *t, const void *from) {
+    std::memmove(t, from, sizeof(GETransformation::mMatrix));
+}
+extern "C" void transform_identity(void *t) {
+    GETransformation value(false);
+    value.MakeIdentity();
+    write_matrix(t, value);
+}
+extern "C" void transform_set_position(void *t, float x, float y, float z) {
+    GETransformation value(false);
+    read_matrix(value, t);
+    value.SetPosition(x, y, z);
+    write_matrix(t, value);
+}
+extern "C" void transform_scale(void *t, float x, float y, float z) {
+    GETransformation value(false);
+    read_matrix(value, t);
+    value.Scale(x, y, z);
+    write_matrix(t, value);
+}
+template<class T>
+static void render_apply(const void *t, const float *in, float *out) {
+    GETransformation value(false);
+    read_matrix(value, t);
+    T input(in[0], in[1], in[2]), result;
+    value.Apply(input, result);
+    out[0] = result.mX;
+    out[1] = result.mY;
+    out[2] = result.mZ;
+}
+extern "C" void transform_apply(const void *t, const float *in, float *out) {
+    render_apply<GE3DPoint>(t, in, out);
+}
+extern "C" void transform_apply_vector(const void *t, const float *v, float *out) {
+    render_apply<GEVector>(t, v, out);
+}
+typedef void (__thiscall *transform_mul_fn)(const float *, const float *, float *);
+static void __thiscall render_multiply(const float *t, const float *other, float *out) {
+    GETransformation left(false), right(false), result(false);
+    read_matrix(left, t);
+    read_matrix(right, other);
+    left.Apply(right, result);
+    write_matrix(out, result);
+}
+extern "C" transform_mul_fn transform_mul_export(void) { return render_multiply; }
+
+// Use the host method for stock opacity, including the mod event and its
+// separate see-through decision. The optional copied walk needs its inputs.
+extern "C" uint8_t ro_units_opacity(ee_ro_units *ro, ee_unit *u, float *opacity) {
+    return layer::obj<EERenderObject>(ro)->GetUnitOpacity(layer::obj<EEUnit>(u), *opacity);
+}
+extern "C" void *opacity_viewport(void) { return &gViewport; }
+extern "C" const void *opacity_view_inverse(void) { return gViewport.GetCameraInverse().mMatrix; }
+extern "C" float viewport_near(const void *vp) { return layer::obj<GEViewport>(vp)->GetFrontClippingDistance(); }
+extern "C" float viewport_far(const void *vp) { return layer::obj<GEViewport>(vp)->GetRearClippingDistance(); }
+
+// GetUnitOpacity and FillObject in EERenderObject.cpp, including the float
+// subtraction used for the cloak range in EECloakingUtilities.cpp.
+struct opacity_consts { float hidden, one, cloaked, zero, front, half, range; };
+extern "C" opacity_consts opacity_consts_now(void) {
+    constexpr float cloak = 0.6f;
+    return {0.35f, 1.0f, cloak, 0.0f, 0.5f, 0.5f, 1.0f - cloak};
+}
+extern "C" float tree_shift(void) { return 0.125f; }
+extern "C" int unit_moved(const ee_unit *u) { return (layer::obj<EEUnit>(u)->mHiddenFlags & kHiddenFlagMoved) != 0; }
+extern "C" int unit_dead(const ee_unit *u) { return layer::obj<EEComplexUnit>(u)->GetCommandType() == kActionDead; }
+extern "C" int unit_rotting(const ee_unit *u) { return layer::obj<EEComplexUnit>(u)->GetCommandType() == kActionUnitRotting; }
+extern "C" int32_t player_stance_to(const ee_player *p, int index) {
+    auto *player = layer::obj<EEPlayer>(p);
+    if (!player || size_t(index) >= std::size(player->mEnemies)) return -1;
+    return static_cast<int32_t>(player->GetEnemy(index));
+}
+
+extern "C" int unit_holds_food(const ee_unit *u) {
+    const auto *unit = layer::obj<EEUnit>(u);
+    return unit->GetResourceType() == kResourceFood && unit->GetResourceAmount() > 0;
+}
+// The generated CountTree and CountUnit calls consume the analyzer, not its manager.
+extern "C" uint8_t *engine_display_ambient_sounds_at(void) {
+    return reinterpret_cast<uint8_t *>(&gAmbientSoundManager.mAnalyzer);
+}
+extern "C" int tree_has_ambient(const ee_unit_type *t) {
+    return layer::obj<EEUnitClass>(t)->mResourceType == kResourceWood || gModManager.FindActive("unearthed.aoc") != nullptr;
+}

@@ -423,7 +423,7 @@ internal int uc_fill_corpse(uc_corpse *k, uint8_t *rec, double d, int fogged) {
     draw_record_set_fraction(rec, fraction);
     draw_record_set_state(rec, 0);
     draw_record_set_anim(rec, anim);
-    transform_assign(rec, pose);
+    transform_assign(draw_record_transform_at(rec), pose);
     float *t = draw_record_transform_at(rec);
     if (map_tile_lit(map, (int)floorf(t[3]), (int)floorf(t[7])) && t[11] >= oc.zero) draw_record_set_ground_z(rec, 0.0f);
     else {

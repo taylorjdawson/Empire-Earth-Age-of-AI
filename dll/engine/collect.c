@@ -764,7 +764,7 @@ internal uint32_t g_uc_op_land, g_uc_op_near;   // the check's: land buildings t
 // is not listed (uc_drawn), the first few logged.
 internal uint32_t g_uc_no_model;
 internal ee_model *uc_fade_model(const uc_obj *o, int anim) {
-    ee_model *m = ((ee_model **)dmg_model_anim_model_at(o->gfx))[anim];
+    ee_model *m = graphics_anim_model(o->gfx, anim);
     if (!m && g_uc_no_model++ < 8)
         log_locked("# collect: no model for the near fade: type %d at %d,%d, animation %d, graphics %p (users %d), complex unit %d, "
                    "foundation %d, finished %d, dead %d\n", unit_type_get_id(o->ty), o->x, o->y, anim, (void *)o->gfx,
@@ -798,7 +798,11 @@ internal int uc_opacity(uc_obj *o, float *out) {
     } else {   // on its tile's middle, the ground's height there
         __attribute__((aligned(8))) float t[16];
         if (!(m = uc_fade_model(o, 0))) return see;
+#ifdef EE_MOD_NATIVE
+        transform_identity(t);
+#else
         g_uc_transform_ctor(t);
+#endif
         t[3] = (float)((long double)o->x + c.half);
         t[7] = (float)((long double)o->y + c.half);
         t[11] = uc_mesh_z(map_mesh_at(game_map()), t[3], t[7]);
@@ -1078,11 +1082,11 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
             draw_record_set_next_frame(rec, 0);
             draw_record_set_fraction(rec, 0.0f);
         }
-        transform_assign(rec, o->pm);
+        transform_assign(draw_record_transform_at(rec), o->pm);
         uc_smooth(u, draw_record_transform_at(rec), o);
         if (!unit_type_get_faces_camera(cty)) uc_face_travel((const float *)o->pm, draw_record_transform_at(rec), o);
         if (unit_type_get_faces_camera(cty)) {
-            transform_apply_vector(rec, up, tilt);
+            transform_apply_vector(draw_record_transform_at(rec), up, tilt);
             float pitch = (float)(arc_cos(-tilt[2]) - fc.tilt_offset);
             transform_orient(rec, info->yaw, pitch, 0.0f);
         }
@@ -1109,7 +1113,7 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
             float *t = draw_record_transform_at(rec);
             float z = t[11];
             t[11] = 0.0f;
-            transform_scale(rec, 1.0f, 1.0f, (float)((long double)o->hp / o->st_hp));
+            transform_scale(draw_record_transform_at(rec), 1.0f, 1.0f, (float)((long double)o->hp / o->st_hp));
             t[11] = z;
         } else if (build_is("aoc") && o->foundation) {   // AoC's: two kinds' sites sunk
             float *t = draw_record_transform_at(rec);
@@ -1373,7 +1377,7 @@ internal int uc_fill_dopp(const uc_dopp *p, uint8_t *rec, uint32_t *count, void 
             if (draw_record_get_gfx_built(rec) && !dry) graphics_acquire(draw_record_get_gfx_built(rec));
         }
         if (!dry) graphics_acquire(draw_record_get_gfx(rec));
-        transform_assign(rec, t);
+        transform_assign(draw_record_transform_at(rec), t);
         float *rt = draw_record_transform_at(rec);
         if (map_tile_lit(map, (int)floorf(t[3]), (int)floorf(t[7])) && rt[11] >= oc.zero) draw_record_set_ground_z(rec, 0.0f);
         else {
@@ -1382,7 +1386,7 @@ internal int uc_fill_dopp(const uc_dopp *p, uint8_t *rec, uint32_t *count, void 
             draw_record_set_ground_z(rec, ground[2]);
         }
         if (!p->finished && p->hp != 1)   // a building site: scaled up by its hit points
-            transform_scale(rec, 1.0f, 1.0f, (float)((long double)p->hp / p->full));
+            transform_scale(draw_record_transform_at(rec), 1.0f, 1.0f, (float)((long double)p->hp / p->full));
         draw_record_set_frame(rec, p->frame);
         draw_record_set_next_frame(rec, p->frame);
         draw_record_set_fraction(rec, 0.0f);
@@ -1550,7 +1554,7 @@ internal void uc_fill_ghosts(int dry, uint8_t *want, uint32_t n) {
             ghost_record_tile(rec)[1] = ghost_unit_get_tile_y(g);
             memcpy(ghost_record_cells(rec), ghost_unit_cells_at(g), 0x90);
             memcpy(ghost_record_heights(rec), ghost_unit_heights_at(g), 0x240);
-            transform_assign(rec, ghost_unit_transform_at(g));
+            transform_assign(draw_record_transform_at(rec), ghost_unit_transform_at(g));
             float *t = draw_record_transform_at(rec);
             t[11] = (float)((long double)t[11] + ghost_lift());
             if (build_is("aoc") && unit_type_get_id(ty) == 0x302) t[11] = (float)((long double)t[11] + fc.sink_302);
