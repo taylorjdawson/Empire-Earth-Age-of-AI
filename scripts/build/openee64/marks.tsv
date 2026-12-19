@@ -250,3 +250,5 @@ patch_srand	EESeedGameRandom	void EESeedGameRandom(unsigned int inSeed)	src/Empi
 patch_skip_intro	EEPlayIntroMovies	void EEPlayIntroMovies(bool inSkipMovies)	src/Empire Earth/Empire Earth/Empire Earth.cpp
 patch_train_citizens	EECPUnitManager::BalanceProduction	void EECPUnitManager::BalanceProduction(EEComplexUnit* inUnit)	src/Empire Earth/AI Thread/EECPUnitManager.cpp
 patch_gather	EECPResourceManager::SendToGather	void EECPResourceManager::SendToGather(EEComplexUnit* inUnit, EEUnit* inResource, EEUnit* inStorage)	src/Empire Earth/AI Thread/EECPResourceManager.cpp
+patch_effects_step	EEEffectManager::Update	void EEEffectManager::Update()	src/Empire Earth/Graphics Thread/EEEffectManager.cpp
+patch_unit_remove_effect	EECreateUnitDeathEffect	void EECreateUnitDeathEffect(EEEffectManager* inManager, EEUnit* inUnit, EEGraphicEffect* inEffect)	src/Empire Earth/Units/EEUnit.cpp
