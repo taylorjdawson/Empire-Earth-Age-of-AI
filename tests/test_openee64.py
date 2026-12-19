@@ -375,7 +375,7 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(sha256(symbols.encode()).hexdigest(),
                          '965eb3d3b16d847c6c36f467343e46df61cd0d9f0925c3166690fd2abbe6ad70')
         texts = check.compile_ir(plat, gen.MOD, 2)
-        self.assertEqual(len(texts), 61)
+        self.assertEqual(len(texts), 62)
         result = inventory.inventory(plat, gen, texts, {}, [])
         gaps = result['problems']
         report_callers(gaps)
@@ -405,6 +405,8 @@ class Arm64Control(unittest.TestCase):
         self.assertEqual(gathered['next'], {symbol: 'api/player.cpp'})
         self.assertFalse(gaps['no_override'])
         additions = {
+            'EEE3DFarm::DrawPass2': 'api/render_farm.cpp',
+            'EEE3DFarm::Step': 'api/render_farm.cpp',
             'EEAScroll::Update': 'api/engine_display.cpp',
             'EEAScroll::Virtual4': 'api/engine_display.cpp',
             'EEAllowCameraRotation': 'api/ui.cpp',
@@ -556,15 +558,16 @@ class Arm64Control(unittest.TestCase):
         # The historical reader always flags these two names. Inspect the compiled paths as well.
         self.assertEqual(set(gaps['manual_calls']), {'ag_launch', 'patch_formation_slots'})
         overrides, labels, _, edges, _ = check.inspect_ir(texts, plat)
-        self.assertEqual(len(overrides), 238)
+        self.assertEqual(len(overrides), 240)
         self.assertLessEqual(set(extra) | set(events) | set(controls), overrides)
         self.assertEqual(overrides, labels)
-        inherited = {'EEAScroll::Update', 'EEAScroll::Virtual4', 'EEScrollEdges',
+        inherited = {'EEE3DFarm::DrawPass2', 'EEE3DFarm::Step',
+                     'EEAScroll::Update', 'EEAScroll::Virtual4', 'EEScrollEdges',
                      'EEUIESPEMainMenu::ProcessEvent', 'EEUIESPECampaign::ProcessEvent',
                      'EEUIESPECivCampaign::ProcessEvent'}
         reused = {name for name in overrides if override_texts.demangled(name) in inherited}
-        self.assertEqual(len(reused), 6)
-        # Require every override from 432c2a15 as well as the 62 additions.
+        self.assertEqual(len(reused), 8)
+        # Require every override from 432c2a15 as well as the 64 additions.
         prior = ''.join(n + '\n' for n in sorted(overrides - set(controls) - reused))
         self.assertEqual(sha256(prior.encode()).hexdigest(),
                          'eda6d0c2d223f47201bca12913c21d92f880cd485dc85a1dc5f2c978445af849')
@@ -765,7 +768,10 @@ class Arm64Control(unittest.TestCase):
             'ui_form_draw_clipped_text', 'ui_panel_again', 'unit_area', 'unit_type_get_has_power',
             'vector_free', 'wall_extend', 'wall_layout', 'wall_line', 'wall_preview', 'world_unit',
         })
+        removed.update({'engine_display_get_farm_sway', 'gfx_kind', 'polygons_get_indices',
+                        'sound_play_at', 'vertices_point_at'})
         native_installers = {
+            'patch_farm_fx_draw', 'patch_farm_fx_update',
             'patch_add_selected_execute', 'patch_camera_eye_z', 'patch_camera_lift_z', 'patch_camera_sight',
             'patch_camera_tilt', 'patch_click_unfollow', 'patch_click_unlock', 'patch_cp_delete',
             'patch_cp_is_human', 'patch_cursor_ground_z', 'patch_disable_mouse_move_execute',
