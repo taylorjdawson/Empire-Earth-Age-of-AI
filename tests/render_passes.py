@@ -40,7 +40,8 @@ for name in ('patch_units_ground_pass', 'patch_units_pick_rect', 'patch_units_pi
              'patch_water_splash_draw', 'patch_particle2d_draw', 'patch_particle3d_draw'):
     assert name not in calls, name
 for name in ('native_wall_finish', 'native_wall_indices', 'native_wall_vertices'):
-    assert calls[name] == {'ws_skirt_make', 'wx_make'} and name not in external, name
+    assert calls[name] == {'ws_skirt_make'} and name not in external, name
+assert {'wx_make', 'wx_caps', 'patch_acquire', 'graphics_lock'}.isdisjoint(calls)
 cpp = (ROOT / 'openee64/api/render_passes.cpp').read_text()
 labels = (ROOT / 'openee64/api/gen/next.h').read_text()
 names = re.findall(r'AGE_NEXT_(\w+)', cpp)
@@ -72,8 +73,10 @@ with tempfile.TemporaryDirectory() as temp:
     apply = method('GETransformation.cpp', 'void GETransformation::Apply(const GETransformation&')
     (out / 'stock.inc').write_text(apply + stock)
     owner = ENGINE / 'src/Empire Earth/Data Pre-Loading Thread/EEGraphicObject.cpp'
-    load = owner.read_text().split('long EEGraphicObject::LoadMedia()', 1)[1].split('\n}', 1)[0]
-    (out / 'media.inc').write_text('long EEGraphicObject::LoadMedia()' + load + '\n}')
+    source = owner.read_text()
+    methods = ['GEModel* EEGraphicObject::AcquireMediaModel', 'long EEGraphicObject::LoadMedia()',
+               'long EEGraphicObject::UnloadMedia()']
+    (out / 'media.inc').write_text(''.join(sig + source.split(sig, 1)[1].split('\n}', 1)[0] + '\n}\n' for sig in methods))
     for name in ('render_passes', 'media_owner'):
         exe = out / name
         subprocess.run(['clang++', '-std=c++17', '-ffp-contract=off', '-fsanitize=address,undefined',
