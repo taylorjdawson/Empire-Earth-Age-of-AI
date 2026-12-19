@@ -72,6 +72,8 @@ struct SESoundManager {
     std::vector<Category*> mCategories;
     long SetMaxChannels(unsigned long n) { mChannels.resize(n); return -7; }
 } *gSoundManager;
+static long (*sNext_music_folder)(SEConductor*, const UWideString&) =
+    [](SEConductor* c, const UWideString& folder) { return c->SetMusicFolder(folder); };
 #include "adapters.inc"
 
 enum { MIXER_SET_CHANNEL_SAMPLE, MIXER_PLAY_CHANNEL, MIXER_SET_SAMPLE_VOLUME };

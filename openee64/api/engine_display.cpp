@@ -524,7 +524,17 @@ EETagPointList* EEGetDamageTagPoints(EEGraphicObject* inObject, unsigned long in
 extern "C" float (*sNext_camera_range)(long)
     __asm__(EE_MOD_DECORATED("?EEGetCameraRange@@YAMJ@Z$next", AGE_NEXT_camera_range));
 
-// camera.c writes the mod's working values, including a temporary zoom for a screenshot.
+// camera.c writes the mod's working values. Only RenderTo's own thread uses the map range.
+static thread_local bool mapCapture;
+static float captureEye, captureRear;
+extern "C" void native_camera_capture(float eye, float rear)
+{
+    if (std::isfinite(eye) && eye < 0 && std::isfinite(rear) && rear > 0) {
+        captureEye = eye;
+        captureRear = rear;
+    }
+}
+
 // The renderer and camera use only the published values. Zero leaves a field to the next mod.
 static float cameraEye, cameraRear, cameraFov;
 static std::atomic<float> publishedEye{0}, publishedRear{0}, publishedLift{0}, publishedFov{0};
@@ -562,18 +572,40 @@ extern "C" void native_camera_publish(void)
 float EEGetCameraRange(long inKind)
 {
     float value = 0;
+    // RenderTo restores gOrthographicView *before* its last SetZoom / Update.
+    if (mapCapture && gOrthographicView) {
+        if (inKind == kCameraRangeEye) return captureEye;
+        if (inKind == kCameraRangeRear) return captureRear;
+    }
     switch (inKind) {
     case kCameraRangeEye: value = publishedEye.load(); break;
     case kCameraRangeRear: value = publishedRear.load(); break;
     case kCameraRangeLift: value = publishedLift.load(); break;
     case kCameraRangeFov:
         // EECameraControl::Update reads FOV after the blend advances and before rear clipping.
-        if (cameraUpdate)
+        if (cameraUpdate && !mapCapture)
             cameraUpdate();
         value = publishedFov.load();
         break;
     }
     return value != 0 ? value : sNext_camera_range(inKind);
+}
+
+// over: EEGraphics::RenderTo
+extern "C" void (*sNext_capture)(EEGraphics*, EEScreenCapture*)
+    __asm__(EE_MOD_DECORATED("?RenderTo@EEGraphics@@UEAAXPEAUEEScreenCapture@@@Z$next", AGE_NEXT_capture));
+
+void EEGraphics::RenderTo(EEScreenCapture* capture)
+{
+    // The requester owns the native long, surface and completion event. SaveScreenShot
+    // still signals that event. A nested screen capture inherits its caller's view.
+    struct Restore {
+        bool previous = mapCapture;
+        ~Restore() { mapCapture = previous; }
+    } restore;
+    if (capture && capture->mWidth != -1 && captureEye != 0)
+        mapCapture = true;
+    sNext_capture(this, capture);
 }
 
 // Render collection. The inputs include plain matrix buffers and copies of

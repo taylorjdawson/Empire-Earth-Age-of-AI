@@ -59,6 +59,7 @@ struct EEUserInterface {
     unsigned long width, height;
 } ui, *gUserInterface = &ui;
 
+static bool gOrthographicView;
 #include "adapters.inc"
 #include "constants.inc"
 

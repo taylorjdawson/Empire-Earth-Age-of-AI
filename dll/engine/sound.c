@@ -10,6 +10,7 @@
 internal int g_sound_log;
 internal uint32_t g_snd_req[SND_IDS], g_snd_drop[SND_IDS], g_snd_req_total, g_snd_drop_total, g_snd_zero_vol;
 internal uint32_t g_mix_set_fail[16], g_mix_play_fail[16], g_mix_set_total;
+#ifndef EE_MOD_NATIVE
 internal snd_play_fn g_snd_play, g_snd_playref;
 typedef int (__cdecl *mix_set_fn)(int, void *);
 typedef int (__cdecl *mix_play_fn)(int);
@@ -24,6 +25,8 @@ internal int snd_status(int ch) {
     if (!v || !g_ail_status || ch < 0 || v + ch * 8 >= ve) return -1;
     return g_ail_status(*(void **)(v + ch * 8));
 }
+
+#endif
 
 // Why the manager dropped a play (Low-Level Engine.dll's SESoundManager, thiscall(sm, id), exported by name - each
 // build has them elsewhere): the sound's copies in use and its copies, its category's channels in use and maximum,
@@ -52,6 +55,34 @@ internal void snd_count(void *sm, uint32_t id, float vol, int failed) {
     else if (cused >= cmax) { g_drop_cat++; g_cat_drop[cat & 63]++; }
     else g_drop_chan++;
 }
+#ifdef EE_MOD_NATIVE
+// Called only by the tick. No sample, node, string or log pointer crosses from the mixer.
+internal void sound_collect(void) {
+    unsigned count, lost;
+    const sound_event *events = native_sound_take(&count, &lost);
+    if (lost) log_locked("# sound: %u diagnostic events lost (busy or full)\n", lost);
+    for (unsigned i = 0; i < count; i++) {
+        const sound_event *e = events + i;
+        if (e->operation == SOUND_PLAY || e->operation == SOUND_REFERENCE) {
+            // Out-of-table ids still count in the totals. Native has no Miles query imports.
+            snd_count(NULL, e->index < SND_IDS ? (uint32_t)e->index : SND_IDS, e->volume, e->result != 0);
+            if (g_sound_log >= 2)
+                log_locked("# snd: %s id %lu vol %.3f pan %.2f pitch %.2f loop %d -> %s\n",
+                           e->operation == SOUND_PLAY ? "play" : "playref", e->index, e->volume, e->pan,
+                           e->pitch, e->looping, e->result ? "failed" : "ok");
+        } else {
+            if (e->operation == MIX_ASSIGN) {
+                g_mix_set_total++;
+                if (e->result) g_mix_set_fail[e->result & 15]++;
+            } else if (e->operation == MIX_START && e->result) g_mix_play_fail[e->result & 15]++;
+            if (g_sound_log >= 2)
+                log_locked("# snd: mixer %s channel %lu vol %.3f -> %ld\n",
+                           e->operation == MIX_ASSIGN ? "assign" : e->operation == MIX_START ? "start" : "volume",
+                           e->index, e->volume, e->result);
+        }
+    }
+}
+#else
 internal uint32_t __thiscall hook_snd_play(void *sm, uint32_t id, float vol, float pan, float pitch, int queue,
                                          void *name) {
     uint32_t r = g_snd_play(sm, id, vol, pan, pitch, queue, name);
@@ -106,15 +137,28 @@ internal int sound_mix_hooks(ee_mixer *mx) {
     return 1;
 }
 
+#endif
+
 // Called from the AI tick: hooks once the sound manager exists, then logs the counts once a game minute.
 internal void sound_tick(uint32_t now) {
     static int hooked;
     static uint32_t last;
-    if (!g_sound_log || !g_log) return;
-    ee_sound_mgr *sm = sound_manager();
-    if (!sm) return;
+    ee_sound_mgr *sm = g_sound_log && g_log ? sound_manager() : NULL;
+    if (!sm) {
+#ifdef EE_MOD_NATIVE
+        if (hooked) {
+            native_sound_watch(0);
+            hooked = 0;
+        }
+#endif
+        return;
+    }
     if (!hooked) {
         hooked = 1;
+#ifdef EE_MOD_NATIVE
+        native_sound_watch(g_sound_log);
+        native_sound_lock(sm);
+#else
         int a = patch_snd_play(hook_snd_play, &g_snd_play);
 #ifdef _WIN32   // (Linux and macOS: no Low-Level Engine.dll exporting the manager's queries - why a drop, unknown)
         HMODULE lle = GetModuleHandleA(LLE_DLL);
@@ -122,10 +166,17 @@ internal void sound_tick(uint32_t now) {
         for (int i = 0; lle && i < SM_QUERIES; i++) q += (g_sm_query[i] = (sm_query_fn)(void *)GetProcAddress(lle, k_sm_query[i])) != NULL;
         if (q != SM_QUERIES) memset(g_sm_query, 0, sizeof g_sm_query);
 #endif
+#endif
         ee_sound_cat **cv = sound_mgr_get_cats_begin(sm), **ce = sound_mgr_get_cats_end(sm);
         for (int i = 0; cv && cv + i < ce; i++)   // categories: share, max channels, in use, priority
             if (cv[i]) fprintf(g_log, "# sound: category %d: %.2f of the channels = %d, in use %d, priority %d\n", i,
                                sound_cat_get_share(cv[i]), sound_cat_get_max(cv[i]), sound_cat_get_used(cv[i]), sound_cat_get_priority(cv[i]));
+#ifdef EE_MOD_NATIVE
+        ee_mixer *mx = sound_mgr_get_mixer(sm);
+        unsigned long maximum = mx ? native_mixer_limit(mx) : 0, rate = mx ? native_mixer_rate(mx) : 0;
+        native_sound_unlock(sm);
+        if (mx) fprintf(g_log, "# sound: native mixer maximum %lu, output %lu Hz\n", maximum, rate);
+#else
         int b = patch_snd_playref(hook_snd_playref, &g_snd_playref);
         if (!a || !b) fprintf(g_log, "# sound: play hooks %d/2 - FAILED (exe differs)\n", a + b);
         ee_mixer *mx = sound_mgr_get_mixer(sm);
@@ -137,11 +188,15 @@ internal void sound_tick(uint32_t now) {
             if (mss) g_ail_status = (int (__stdcall *)(void *))GetProcAddress(mss, "_AIL_sample_status@4");
 #endif
         }
+#endif
         fprintf(g_log, "# sound: log on, %u channels, why a play was dropped: %s\n", sound_mgr_get_channels(sm),
                 g_sm_query[0] ? "known" : "not known (the manager's queries not exported)");
         last = now;
         return;
     }
+#ifdef EE_MOD_NATIVE
+    sound_collect();
+#endif
     if (now - last < 60000) return;
     last = now;
     char top[512] = "";
@@ -158,18 +213,24 @@ internal void sound_tick(uint32_t now) {
     }
     uint32_t set_fail = 0;
     for (int i = 0; i < 16; i++) set_fail += g_mix_set_fail[i];
+#ifdef EE_MOD_NATIVE
+    uint32_t play_fail = 0;   // Includes SPIM's no-sample (3).
+    for (int i = 0; i < 16; i++) play_fail += g_mix_play_fail[i];
+#else
+    uint32_t play_fail = g_mix_play_fail[0] + g_mix_play_fail[1] + g_mix_play_fail[2] + g_mix_play_fail[10];
     char cats[256] = "";
     int co = 0;
     for (int i = 0; i < 64; i++) if (g_cat_drop[i]) co += snprintf(cats + co, sizeof cats - co, " %d:%u", i, g_cat_drop[i]);
     fprintf(g_log, "# sound: %.1f min: audible drops: sound's copies all busy %u, category full %u (%s ), no channel %u\n",
             now / 60000.0, g_drop_copies, g_drop_cat, cats, g_drop_chan);
+#endif
     fprintf(g_log, "# sound: %.1f min, %u channels: %u plays, %u dropped (%u at volume 0); mixer refused %u of %u"
                    " (busy %u, sample on another channel %u), start failed %u; most dropped (id:dropped/asked):%s\n",
             now / 60000.0, sound_mgr_get_channels(sm), g_snd_req_total, g_snd_drop_total, g_snd_zero_vol,
-            set_fail, g_mix_set_total, g_mix_set_fail[5], g_mix_set_fail[13], g_mix_play_fail[0] + g_mix_play_fail[1]
-            + g_mix_play_fail[2] + g_mix_play_fail[10], top);
+            set_fail, g_mix_set_total, g_mix_set_fail[5], g_mix_set_fail[13], play_fail, top);
 }
 
+#ifndef EE_MOD_NATIVE
 // CHANNEL FIX (ageofai.ini [sound] sound_clamp_channels, default on). The options slider "Max Number Of Sounds" goes to 200%:
 // channels = round(percent x the mixer's maximum), so 200% asks for 32 while the Miles mixer creates at most its
 // maximum (16 on Windows since Vista, see above). The manager then plays on channels 16..31 that don't exist: the
@@ -227,6 +288,8 @@ internal void mix_rate_loaded(uintptr_t base) {
     log_locked("# sound: mixed at %u Hz%s\n", now, ok || now == hz ? "" : " - NOT changed (set by another mod, or the mixer's code differs)");
 }
 
+#endif
+
 // THE MUSIC'S FOLDER (a player's crash, 2026-11-23: Art of Conquest stopped at every start - "Empire Earth.cpp (1956) :
 // Verification failure (theResult == keseOK)", a breakpoint in Low-Level Engine's ESVerify). AoC plays the music of the
 // original game's install, the folder made of its registry values (engine_sound.call_set_music_folder), and stops when
@@ -256,6 +319,16 @@ internal int32_t __thiscall hook_set_music_folder(void *conductor, const void *f
 }
 
 internal void sound_install(void) {
+#ifdef EE_MOD_NATIVE
+    native_sound_clamp(g_set.sound_clamp_channels);
+    int music = patch_set_music_folder(hook_set_music_folder);
+    if (g_log) {
+        fprintf(g_log, "# sound: clamp_channels=%d, music folder hook %d, channel limit from host config\n",
+                g_set.sound_clamp_channels, music);
+        if (g_set.sound_sample_rate)
+            fprintf(g_log, "# sound: sample_rate unsupported by native mixer, output rate selected by device\n");
+    }
+#else
     g_clamp_channels = g_set.sound_clamp_channels;
     g_sound_channels = g_set.sound_channels;
     int ok = patch_snd_set_max_channels(hook_set_max_channels, &g_set_max_ch);
@@ -263,6 +336,7 @@ internal void sound_install(void) {
     if (g_log) fprintf(g_log, "# sound: clamp_channels=%d channels=%d (hooks %d/2)\n", g_clamp_channels, g_sound_channels, ok);
     if (g_set.sound_sample_rate && !on_module_load("Miles Sound System Mixer.dll", mix_rate_loaded))
         if (g_log) fprintf(g_log, "# sound: sample_rate - module loads not watchable, the mixer stays at 22050 Hz\n");
+#endif
     // ageofai.ini [sound] sound_log = 1 (counts once a minute) | 2 (every play) - diagnostics in normal play too
     g_sound_log = g_set.sound_log;
 }
@@ -278,6 +352,15 @@ internal void cmd_sndstate(char *out, const char *args) {
     (void)args;
     ee_sound_mgr *sm = sound_manager();
     if (!sm) { REPLY("error: no sound manager\n"); return; }
+#ifdef EE_MOD_NATIVE
+    native_sound_lock(sm);
+    ee_mixer *mx = sound_mgr_get_mixer(sm);
+    REPLY("setting %.2f, ", sound_percent());
+    if (mx) REPLY("mixer maximum %lu, mixer channels %lu, output %lu Hz, ", native_mixer_limit(mx),
+                  native_mixer_channels(mx), native_mixer_rate(mx));
+    else REPLY("no mixer, ");
+    REPLY("channels %u, paused %d:", sound_mgr_get_channels(sm), sound_paused_count(sm));
+#else
     uint8_t *me = NULL, *mv = g_mss_mixer ? mix_channels(g_mss_mixer, &me) : NULL;
     REPLY("setting %.2f (0x9193B8), mixer maximum %d, ", sound_percent(),
           g_mss_mixer ? mix_max_channels(g_mss_mixer) : -1);
@@ -286,15 +369,24 @@ internal void cmd_sndstate(char *out, const char *args) {
     REPLY("handles missing %d, ", nulls);
     REPLY("channels %u, mixer channels %d, paused %d:", sound_mgr_get_channels(sm), mv ? (int)((me - mv) / 8) : -1,
           sound_paused_count(sm));
+#endif
     ee_sound_node **slots = sound_mgr_get_slots(sm);
     for (uint32_t i = 0; slots && i < sound_mgr_get_channels(sm); i++) {
         ee_sound_node *n = slots[i]; ee_sample *smp = n ? sound_node_get_sample(n) : NULL;
+#ifdef EE_MOD_NATIVE
+        if (n) REPLY(" [%u: id %d node ch %d sample ch %d SPIM status %ld]", i, sound_node_get_id(n),
+                     sound_node_get_channel(n), smp ? sample_get_channel(smp) : -9, mx ? native_mixer_status(mx, i) : -1L);
+#else
         if (n) REPLY(" [%u: id %d node ch %d sample ch %d status %d]", i, sound_node_get_id(n), sound_node_get_channel(n),
                      smp ? sample_get_channel(smp) : -9, snd_status((int)i));
+#endif
     }
     ee_sound_cat **cv = sound_mgr_get_cats_begin(sm), **ce = sound_mgr_get_cats_end(sm);
     for (int i = 0; cv && cv + i < ce; i++)
         if (cv[i] && sound_cat_get_used(cv[i])) REPLY(" cat %d %d/%d", i, sound_cat_get_used(cv[i]), sound_cat_get_max(cv[i]));
+#ifdef EE_MOD_NATIVE
+    native_sound_unlock(sm);
+#endif
     REPLY("\n");
 }
 internal void cmd_sndchan(char *out, const char *args) {
