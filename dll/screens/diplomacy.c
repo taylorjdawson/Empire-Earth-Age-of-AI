@@ -366,6 +366,7 @@ internal void ds_pane_clamp(struct ds_pane *p) {
 }
 // scrolled to px at once (no glide)
 internal void ds_pane_set(struct ds_pane *p, float px) { p->pos = p->to = px; }
+#ifndef EE_MOD_NATIVE
 // THE COLUMNS CUT AT THEIR EDGES: what a column holds draws through a copy of its class's vtable made for that column,
 // whose draw_polygons and draw_text cut the drawing to the column's frame (game/api/ui.c g_ui_clip) around the class's
 // own - a row scrolled half out shows its half, up to the frame's border. Without a renderer that cuts (g_ui_clip.able:
@@ -374,13 +375,19 @@ internal void ds_pane_set(struct ds_pane *p, float px) { p->pos = p->to = px; }
 struct ds_vt { int pane; void **orig; void *vt[UI_VT_ROOM]; ui_control_draw_polygons_fn polys; ui_control_draw_text_fn text; };
 internal struct ds_vt g_ds_vt[12];
 internal int g_ds_vt_n;
+#endif
 internal float ds_pane_cut_top(const struct ds_pane *p) { return p->top - ds_px(DS_PAD - 2); }
 internal float ds_pane_cut_bottom(const struct ds_pane *p) { return p->bottom + ds_px(DS_PAD - 2); }
 // a row from t to b shown in the column: inside it - with a renderer that cuts, any part
 internal int ds_pane_shows(const struct ds_pane *p, float t, float b) {
+#ifdef EE_MOD_NATIVE
+    return b > ds_pane_cut_top(p) && t < ds_pane_cut_bottom(p);
+#else
     float lo = ds_pane_cut_top(p) - ds_px(0.5f), hi = ds_pane_cut_bottom(p) + ds_px(0.5f);
     return g_ui_clip.able ? b > lo + ds_px(0.5f) && t < hi - ds_px(0.5f) : t >= lo && b <= hi;
+#endif
 }
+#ifndef EE_MOD_NATIVE
 internal struct ds_vt *ds_vt_of(const ee_ui_control *c) {
     void **v = *(void ***)c;
     for (int i = 0; i < g_ds_vt_n; i++)
@@ -392,19 +399,32 @@ internal void ds_cut(int k) {
     float s = ds_px(DS_PAD - 2);
     ui_clip_set(p->x0 - s, ds_pane_cut_top(p), p->x1 + s, ds_pane_cut_bottom(p));
 }
+#endif
 // under the amount's box (THE AMOUNT'S BOX): what the timeline holds there is not drawn while it is open - the texts
 // are drawn after the backgrounds, a line of the talk would stand in the box
-internal int ds_under_amt(const ee_ui_control *c, const struct ds_vt *e) {
+internal int ds_under_amt(const ee_ui_control *c, int pane) {
     const float *rc = g_ds.amt.rc;
-    if (!g_ds.amt.open || e->pane != DS_P_CHAT) return 0;
+    if (!g_ds.amt.open || pane != DS_P_CHAT) return 0;
     float top = ui_control_get_top(c), bottom = ui_control_get_bottom(c);
     if (bottom - top < ds_px(4)) top -= ds_px(DS_UNDER);   // (the line under a word: gone with its word, whose foot it is)
     return ui_control_get_right(c) > rc[0] && ui_control_get_left(c) < rc[2] && bottom > rc[1] && top < rc[3];
 }
+#ifdef EE_MOD_NATIVE
+// Set window bounds on the UI thread. A hidden control must still consume
+// its draw count, so give it an empty clip instead of skipping DrawTextA.
+internal int ds_cut_in(ee_ui_control *c, int k) {
+    if (!c) return 1;
+    const struct ds_pane *p = &g_ds.pane[k];
+    float s = ds_px(DS_PAD - 2);
+    if (ds_under_amt(c, k)) native_ui_pane_clip(c, 0, 0, 0, 0);
+    else native_ui_pane_clip(c, p->x0 - s, p->top - s, p->x1 + s, p->bottom + s);
+    return 1;
+}
+#else
 internal int __thiscall ds_draw_polygons(ee_ui_control *c) {
     struct ds_vt *e = ds_vt_of(c);
     if (!e) return 0;
-    if (ds_under_amt(c, e)) return 1;
+    if (ds_under_amt(c, e->pane)) return 1;
     ds_cut(e->pane);
     int r = e->polys(c);
     ui_clip_off();
@@ -413,7 +433,7 @@ internal int __thiscall ds_draw_polygons(ee_ui_control *c) {
 internal int __thiscall ds_draw_text(ee_ui_control *c) {
     struct ds_vt *e = ds_vt_of(c);
     if (!e) return 0;
-    if (ds_under_amt(c, e)) return 1;
+    if (ds_under_amt(c, e->pane)) return 1;
     ds_cut(e->pane);
     int r = e->text(c);
     ui_clip_off();
@@ -438,6 +458,32 @@ internal int ds_cut_in(ee_ui_control *c, int k) {
     }
     *(void ***)c = e->vt + 1;
     return 1;
+}
+#endif
+// Retail registers all controls once. Native bounds follow each layout
+// change, including the timeline when the amount editor opens or closes.
+internal int ds_cut_controls(int pane) {
+    int cut = 1;
+    if (pane == DS_PANES || pane == DS_P_ROWS) {
+        for (int i = 0; i < DS_ROWS; i++) {
+            cut &= ds_cut_in(g_ds.row[i].button, DS_P_ROWS);
+            for (int c = 0; c < DS_COLS; c++) cut &= ds_cut_in(g_ds.row[i].cell[c], DS_P_ROWS);
+        }
+    }
+    if (pane == DS_PANES || pane == DS_P_CHAT) {
+        for (int i = 0; i < DS_CHAT; i++) cut &= ds_cut_in(g_ds.chat[i], DS_P_CHAT);
+        ee_ui_control *in_tl[4] = { g_ds.card, g_ds.in_accept, g_ds.in_reject, g_ds.in_counter };
+        for (int i = 0; i < 4; i++) cut &= ds_cut_in(in_tl[i], DS_P_CHAT);
+        for (int s = 0; s < DS_OFFER; s++) {
+            ee_ui_control *lc[7] = { g_ds.tr[s].who, g_ds.tr[s].res, g_ds.tr[s].amt, g_ds.tr[s].del, g_ds.tr[s].ul[0], g_ds.tr[s].ul[1], g_ds.tr[s].ul[2] };
+            for (int i = 0; i < 7; i++) cut &= ds_cut_in(lc[i], DS_P_CHAT);
+            for (int i = 0; i < DS_SEGS; i++) cut &= ds_cut_in(g_ds.tr[s].txt[i], DS_P_CHAT);
+        }
+    }
+    if (pane == DS_PANES || pane == DS_P_ITEMS) {
+        for (int i = 0; i < DS_PAL; i++) cut &= ds_cut_in(g_ds.pal[i], DS_P_ITEMS);
+    }
+    return cut;
 }
 // a column's frame placed (left, top, right, bottom in the window's pixels)
 internal void ds_frame_put(int k, float left, float top, float right, float bottom) {
@@ -518,6 +564,9 @@ internal void ds_place_rows(void) {
     }
     g_ds.sel_placed = g_ds.sel;
     ds_pane_bar(DS_P_ROWS);
+#ifdef EE_MOD_NATIVE
+    ds_cut_controls(DS_P_ROWS);
+#endif
 }
 
 internal int ds_tribute(int kind) { return kind == TI_TRIBUTE; }
@@ -602,6 +651,9 @@ internal void ds_place_items(void) {
     }
 #undef DS_IN
     ds_pane_bar(DS_P_ITEMS);
+#ifdef EE_MOD_NATIVE
+    ds_cut_controls(DS_P_ITEMS);
+#endif
     ds_items_frame(!g_ds.sel || g_ds.sel == own_player());
 }
 
@@ -1030,6 +1082,9 @@ internal void ds_tl_place(void) {
     } else ds_hide(g_ds.card);   // (in the frames' group, not hidden with the card's)
     g_ds.chat_n = lines;
     ds_pane_bar(DS_P_CHAT);
+#ifdef EE_MOD_NATIVE
+    ds_cut_controls(DS_P_CHAT);
+#endif
 }
 
 // the line written sent to the player selected (Send, Enter): your chat's recipients set to it alone, the line, the
@@ -1102,6 +1157,9 @@ internal void ds_amt_hide(void) {
     g_ds.amt.open = g_ds.amt.focus = 0;
     if (!g_ds.form) return;
     for (unsigned g = DS_G_SHADE; g <= DS_G_POPUP; g++) ui_form_group_hide(g_ds.form, g, 1);
+#ifdef EE_MOD_NATIVE
+    if (g_ds.w) ds_cut_controls(DS_P_CHAT);
+#endif
 }
 internal void ds_amt_close(void) {
     if (!g_ds.amt.open) return;
@@ -1156,6 +1214,9 @@ internal void ds_amt_open(int i) {
     ds_amt_box_set(0, it->amount);
     ds_amt_box_set(1, ds_amt_cost(it->by, it->amount));
     for (unsigned g = DS_G_SHADE; g <= DS_G_POPUP; g++) ui_form_group_hide(g_ds.form, g, 0);
+#ifdef EE_MOD_NATIVE
+    if (g_ds.w) ds_cut_controls(DS_P_CHAT);
+#endif
     g_ds.amt.focus = 1;   // the keyboard to the amount received, once the click's button is up (ds_amt_update)
 }
 // every frame while it is open: closed when its item is gone; the keyboard to its first box, the caret after its
@@ -2167,22 +2228,10 @@ internal int ds_make(void) {
     g_ds.form = f, g_ds.title = title, g_ds.close = close;
     if (!ds_make_players(f, &index) || !ds_make_conversation(f, &index) || !ds_make_items(f, &index)) return 0;
     if (!ds_make_amt(f, &index)) return 0;   // (after all the columns hold: its panel's background drawn over theirs)
-    // what the columns hold drawn cut to them (THE COLUMNS CUT AT THEIR EDGES)
-    int cut = 1;
-    for (int i = 0; i < DS_ROWS; i++) {
-        cut &= ds_cut_in(g_ds.row[i].button, DS_P_ROWS);
-        for (int c = 0; c < DS_COLS; c++) cut &= ds_cut_in(g_ds.row[i].cell[c], DS_P_ROWS);
-    }
-    for (int i = 0; i < DS_CHAT; i++) cut &= ds_cut_in(g_ds.chat[i], DS_P_CHAT);
-    ee_ui_control *in_tl[4] = { g_ds.card, g_ds.in_accept, g_ds.in_reject, g_ds.in_counter };
-    for (int i = 0; i < 4; i++) cut &= ds_cut_in(in_tl[i], DS_P_CHAT);
-    for (int s = 0; s < DS_OFFER; s++) {
-        ee_ui_control *lc[7] = { g_ds.tr[s].who, g_ds.tr[s].res, g_ds.tr[s].amt, g_ds.tr[s].del, g_ds.tr[s].ul[0], g_ds.tr[s].ul[1], g_ds.tr[s].ul[2] };
-        for (int i = 0; i < 7; i++) cut &= ds_cut_in(lc[i], DS_P_CHAT);
-        for (int i = 0; i < DS_SEGS; i++) cut &= ds_cut_in(g_ds.tr[s].txt[i], DS_P_CHAT);
-    }
-    for (int i = 0; i < DS_PAL; i++) cut &= ds_cut_in(g_ds.pal[i], DS_P_ITEMS);
+#ifndef EE_MOD_NATIVE
+    int cut = ds_cut_controls(DS_PANES);
     if (!cut && g_log) log_locked("# diplomacy screen: not every column's control is cut at its edges (no room for another vtable)\n");
+#endif
     // the columns' scroll bars of the game's pictures (the UI manager's, copies scaled to the bar: ds_pics_scale): the
     // arrows and the ball flat buttons with their pictures (an arrow's pressed one while held, as the game's), the ball
     // over its track (made before it: the pictures and backgrounds are drawn in the order made, unlike the texts) - a

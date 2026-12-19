@@ -665,6 +665,13 @@ extern "C" void ui_control_set_rectangle(ee_ui_control *ui_control, void *rect)
     layer::obj<UIControl>(ui_control)->SetRectangle(controlRectangle(static_cast<const float*>(rect)));
 }
 
+// Half-open window edges, rounded as the retail scissor does. The engine
+// copies these bounds with the control before rendering either pass.
+extern "C" void native_ui_pane_clip(ee_ui_control *control, float left, float top, float right, float bottom)
+{
+    layer::obj<UIControl>(control)->SetPaneClip({ceilf(left), ceilf(top), ceilf(right), ceilf(bottom), true});
+}
+
 // UI database row numbers from spec/game/ui.cs. The engine owns the shared fonts.
 extern "C" ee_font *ui_font_numbers(unsigned long height)
 {
