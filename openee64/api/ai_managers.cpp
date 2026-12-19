@@ -60,6 +60,7 @@
 #include "ee/EEWheel.h"
 #include "ee/EEUGAttackUnit.h"
 #include "ee/EEDatabaseTables.h"
+#include "ee/EEModManager.h"
 #include "ee/EEUCBuilding.h"
 #include "ee/EEUCGate.h"
 #include "ee/EECPWallManager.h"
@@ -480,6 +481,88 @@ extern "C" uint8_t *unit_mgr_type_list(ee_unit_mgr *unit_mgr, int type)
     return reinterpret_cast<uint8_t *>(layer::obj<EECPUnitManager>(unit_mgr)->GetUnits(layer::as<long>(type)));
 }
 
+// patch_train_town selects producers for the mod's negative town ID only. FindNearestTown
+// has no override entry. Keep ordinary requests on the game's StartProduction chain.
+extern "C" int native_economy_aoc()
+{
+    return gModManager.FindActive("unearthed.aoc") != NULL;
+}
+
+extern "C" ee_town *native_training_town()
+{
+    // The retail byte buffer cannot hold an EETown with native vectors and pointers.
+    static EETown theTown(NULL, 0);
+    return layer::as<ee_town *>(&theTown);
+}
+extern "C" void town_set_id(ee_town *o, int id)
+{
+    layer::obj<EETown>(o)->mTownID = id;
+}
+extern "C" ee_town *unit_town(ee_unit *unit)
+{
+    return layer::as<ee_town *>(layer::obj<EEComplexUnit>(unit)->FindNearestTown());
+}
+
+extern "C" { typedef ee_town *(*train_town_hook)(ee_unit *); }
+static train_town_hook sHook_train_town;
+extern "C" int patch_train_town(train_town_hook h)
+{
+    if (!h || (sHook_train_town && h != sHook_train_town))
+        return 0;
+    sHook_train_town = h;
+    return 1;
+}
+
+// After the C budget and substitution checks, use the final technology's producers.
+// Keep the game's maker order, queue sort, round robin and waiting counters. No
+// continent fallback for a pin that lost its last eligible producer.
+static bool TrainPinned(EECPUnitManager* manager, const EECPUMRequest& request, long& made)
+{
+    made = 0;
+    const unsigned long type = request.mUnitClass;
+    if (!request.mCount || type >= gUnitClassTableSize || !gUnitClassTable[type] ||
+        !manager->mPlayer || !manager->mPlayer->mTechnologies)
+        return false;
+    const long tech = gUnitClassTable[type]->mTechnology;
+    EETechTreeNode* node = manager->mPlayer->mTechnologies->Get(tech);
+    if (!node || !node->mData)
+        return false;
+    std::vector<EEComplexUnit*> producers;
+    for (unsigned long i = 0; i < node->mData->mUnitClasses.size(); ++i) {
+        const unsigned long maker = node->GetUnitClass(i);
+        if (maker >= gUnitClassTableSize || !gUnitClassTable[maker] || !gUnitClassTable[maker]->IsBuilding())
+            continue;
+        auto* units = manager->GetUnits(maker);
+        if (!units)
+            continue;
+        for (EEComplexUnit* unit : *units) {
+            if (unit && unit->mIsBuilt && sHook_train_town(layer::as<ee_unit *>(unit)) == native_training_town())
+                producers.push_back(unit);
+        }
+    }
+    if (producers.empty())
+        return false;
+    if (native_economy_aoc() && !producers.front()->GetUnitClass()->IsLandBuilding()) {
+        producers.erase(std::remove_if(producers.begin(), producers.end(),
+            [](EEComplexUnit* unit) { return !unit->mCargoRoom; }), producers.end());
+        if (producers.empty())
+            return false;
+    }
+    USort(producers.begin(), producers.end(), [](EEComplexUnit* a, EEComplexUnit* b) {
+        return a->GetBuildQueueSize() < b->GetBuildQueueSize();
+    });
+    for (unsigned long i = 0; i < request.mCount; ++i)
+        producers[i % producers.size()]->QueueResearch(tech, false);
+    auto& waiting = manager->mWaitingCounts[type];
+    if (request.mCount <= waiting)
+        waiting -= request.mCount;
+    made = static_cast<long>(request.mCount);
+    if (made <= manager->mNumWaiting)
+        manager->mNumWaiting -= made;
+    manager->mNumInProduction += made;
+    return true;
+}
+
 // "the original" his train code calls (the function underneath); b: his unsigned for the count started, or 0
 extern "C" uintptr_t unit_mgr_train(ee_unit_mgr *unit_mgr, int *req, uintptr_t b)
 {
@@ -490,7 +573,12 @@ extern "C" uintptr_t unit_mgr_train(ee_unit_mgr *unit_mgr, int *req, uintptr_t b
     theRequest.mContinent = static_cast<unsigned short>(req[3]);
     unsigned* theCount = reinterpret_cast<unsigned*>(b);
     long theMade = theCount != NULL ? static_cast<long>(*theCount) : 0;
-    bool theResult = sNext_train_units(layer::obj<EECPUnitManager>(unit_mgr), theRequest, theMade);
+    EECPUnitManager* manager = layer::obj<EECPUnitManager>(unit_mgr);
+    const bool pinned = sHook_train_town && theRequest.mTownID < 0 &&
+        theRequest.mTownID == layer::obj<EETown>(native_training_town())->mTownID;
+    if (pinned && req[1] < 0)
+        theRequest.mCount = 0;
+    bool theResult = pinned ? TrainPinned(manager, theRequest, theMade) : sNext_train_units(manager, theRequest, theMade);
     req[0] = static_cast<int>(theRequest.mUnitClass);
     req[1] = static_cast<int>(theRequest.mCount);
     req[2] = static_cast<int>(theRequest.mTownID);
