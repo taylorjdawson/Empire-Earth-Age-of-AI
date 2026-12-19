@@ -188,6 +188,10 @@ for the offline mission fixture. The AI sortie still needs a game test.
 On the Mac branch the [damage display adapter](handoffs/a2-damage.md) checks the native model
 and tag map in C++. The 32-bit tree walk stays on the retail path.
 
+The [Mac integration report](handoffs/a2-integration.md) tracks the current arm64 calls and required host.
+Its subgroup lifetime check supersedes the retail queue hook. The original port notes below
+describe a different build.
+
 ## Not yet
 
 - The test pipe's commands (`dll/test/`, the control pipe off by default) still read some containers in the 32-bit

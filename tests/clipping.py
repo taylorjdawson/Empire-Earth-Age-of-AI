@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[1]
 engine = Path(os.environ['OPENEE64'])
 api = root / 'openee64/api'
 ui = (api / 'ui.cpp').read_text()
-control = (engine / 'include/lle/UIControl.h').read_text()
+control = (engine / 'src/Low-Level Engine/User Interface/UIControl.cpp').read_text()
 source = (root / 'dll/screens/diplomacy.c').read_text(encoding='latin-1')
 generated = (api / 'gen/game_api.h').read_text()
 missing = (api / 'gen/missing.h').read_text()
@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as folder:
                         for key in ['PAD', 'UNDER', 'ROWS', 'PAL', 'OFFER', 'SEGS', 'CHAT'])
     (tmp / 'panes.inc').write_text(constants + section(source, 'enum { DS_P_ROWS', '\n')
                                    + section(source, 'enum { DS_DOT', '\n') + section(source, 'struct ds_pane {', '\n};'))
-    (tmp / 'control.inc').write_text(section(control, 'void SetPaneClip(', '\n    }'))
+    (tmp / 'control.inc').write_text(section(control, 'void UIControl::SetPaneClip(').replace('UIControl::', ''))
     (tmp / 'clip.inc').write_text(section(ui, 'extern "C" void native_ui_pane_clip(')
                                   + ''.join(section((api / 'gen/ui.cpp').read_text(),
                                                     'extern "C" float ui_control_get_' + edge + '(', '\n')

@@ -708,7 +708,11 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #include "engine/drawlist.c"
 #include "engine/collect.c"
 #include "engine/sight.c"
+// The paired Mac host checks both attack subgroup queues before releasing
+// the last reference. The retail hook only has a pointer after the pop.
+#if !defined(EE_MOD_NATIVE) || !defined(__APPLE__)
 #include "engine/asg_queue.c"
+#endif
 #include "engine/foundation_check.c"   // a foundation whose tech its player's tree lacks: not looked at again (a crash)
 #include "engine/offmap.c"
 #include "engine/reload.c"
@@ -1129,7 +1133,9 @@ internal void install(HMODULE self) {
     if (g_rd_on) shadow_reach_install();   // the own renderer's shadows: casters off the screen in the larger draw list
     sight_install();
     if (sim) {   // the simulation's crash fixes
+#if !defined(EE_MOD_NATIVE) || !defined(__APPLE__)
         asg_queue_install();
+#endif
         foundation_check_install();
         offmap_install();
     }

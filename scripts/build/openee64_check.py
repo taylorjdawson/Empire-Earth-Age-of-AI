@@ -74,6 +74,25 @@ def manual_fallbacks(calls, targets, demangle):
     return failed
 
 
+SUBGROUP_POP = '_ZN20EECPPersonnelRequest16PopSurvivingUnitEv'
+PANE_SETTER = '_ZN9UIControl11SetPaneClipERK10UIPaneClip'
+RETAIL_DRAW = {'ui_control_vtable_copy', 'ui_vt_draw_polygons', 'ui_vt_draw_text'}
+
+
+def pane_gaps(calls, exported):
+    """Trace native placement through the host setter, including amount editor changes."""
+    required = {
+        'ds_cut_controls': {'ds_place_rows', 'ds_place_items', 'ds_tl_place', 'ds_amt_open', 'ds_amt_hide'},
+        'ds_cut_in': {'ds_cut_controls'},
+        'native_ui_pane_clip': {'ds_cut_in'},
+        PANE_SETTER: {'native_ui_pane_clip'},
+    }
+    broken = {name for name, sites in required.items() if not sites.issubset(calls.get(name, ()))}
+    if PANE_SETTER not in exported:
+        broken.add(PANE_SETTER)
+    return broken | RETAIL_DRAW.intersection(calls)
+
+
 def check(texts, plat, folder):
     import override_texts
     override_texts.use_itanium()
@@ -95,12 +114,19 @@ def check(texts, plat, folder):
                                      'patch_gathered_resource', 'player_stock_add', 'player_get_tribute_fee',
                                      'patch_formation_goals', 'native_launch_attack_group', 'patch_idle_unload',
                                      'patch_ferry_gatherers', 'patch_carrier_idle', 'native_training_town',
-                                     'native_economy_aoc', 'native_discard_repair_goal'},
+                                     'native_economy_aoc', 'native_discard_repair_goal', 'native_ui_pane_clip',
+                                     'native_diplomacy_edit', 'native_scroll_size', 'native_scroll_destroy',
+                                     'native_draw_bars', 'native_clear_draw_bars', 'native_shadow_key',
+                                     'native_select_unit_record', 'native_select_tree_record', 'native_tree_at',
+                                     'native_tree_list', 'native_tree_delete'},
         'no marked definition': requested - targets,
         'unresolved $next': labels - overrides,
         'missing $next': overrides - labels,
         'ABI conflict': {f'{n}: {s}' for n, s in conflicts.items()},
         'unbound adapters': pending,
+        'missing native subgroup lifetime guard': {SUBGROUP_POP} - set(plat.exported),
+        'retail subgroup calls': {'game_asg_queue_pop', 'patch_asg_queue_pop'} & calls.keys(),
+        'incomplete pane clipping': pane_gaps(calls, plat.exported),
         'zero bodies called': missing & calls.keys(),
         'failed installers called': left & calls.keys(),
         'missing native paths': manual_fallbacks(calls, targets, override_texts.demangled),

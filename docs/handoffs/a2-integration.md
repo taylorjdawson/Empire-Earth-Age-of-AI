@@ -2,8 +2,8 @@
 
 [OpenEE64 #7](https://github.com/taylorjdawson/OpenEE64/issues/7) · [Exact pair and host setup](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
 
-This checkpoint combines the four branches based on AI `c9274230` with
-engine `a15081308a142f1abcd308e1e9b656cc068763d8`. The module cannot link
+This checkpoint combines the four work areas and editor input based on AI `8b9f2ddf` with
+engine `e8ed25ed311cd0720500e5a4fe81b6bafb102d8b`. The module cannot link
 yet. The pinned classic build remains separate.
 
 ## Reproduce
@@ -18,15 +18,19 @@ for t in gather_credit exit_credit escape_sort
 do
     "$PY" -IB "$OPENEE64/tests/mods/$t.py" --check-target || exit 1
 done
-"$PY" -IB "$OPENEE64/tests/mods/ai_entries.py"
+for t in ai_entries pane_clip subgroup
+do
+    "$PY" -IB "$OPENEE64/tests/mods/$t.py" || exit 1
+done
 "$PY" -IB scripts/build/gen_openee64.py
-"$PY" -IB tests/test_openee64.py -v
+A2_ENGINE_CALLS=1 "$PY" -IB tests/test_openee64.py -v
 for t in visibility range_sort damage_display
 do
     "$PY" -IB "tests/$t.py" --check-target || exit 1
 done
 "$PY" -IB tests/exit_credit.py --generated
-for t in carriers combat diplomacy economy target_search \
+for t in clipping diplomacy_edit simulation camera_audio draw_records editor_input \
+         carriers combat diplomacy economy target_search \
          population_timer hero_goals override_callers attack_group formation_slots \
          override_audit transport ui_adapters space_terrain treaty_income
 do
@@ -39,18 +43,18 @@ done
 "$PY" -IB scripts/build/openee64_posix.py "$OPENEE64" "$OPENEE64_TARGET" 2 --check
 ```
 
-The host accounting and export checks, ten binding tests without skips,
-nineteen offline fixtures and four repository checks passed. The last command
+The host accounting and export checks, twelve binding tests without skips,
+25 offline fixtures and four repository checks passed. The last command
 exited 1 before link. A compiler error or a missing control is a different failure.
 
 | arm64 check | Previous | Combined |
 | --- | ---: | ---: |
-| Matching override references | 122/122 | 127/127 |
+| Matching override references | 127/127 | 127/127 |
 | ABI conflicts | 0 | 0 |
 | Marked targets without a definition | 0 | 0 |
-| Unbound UI adapters | 1 | 1 |
-| Called functions with generated placeholder bodies | 547 | 544 |
-| Called installers that report failure | 174 | 170 |
+| Unbound UI adapters | 1 | 0 |
+| Called functions with generated placeholder bodies | 544 | 460 |
+| Called installers that report failure | 170 | 168 |
 
 The historical reader groups both ResearchNode overloads together and flags
 the name as ambiguous. The control checks the exact symbols, requires the
@@ -64,9 +68,34 @@ and goal tracking. A negative test removes each connection in turn.
 The compiled source spans 55 translation units. Direct calls include test
 and optional code and do not measure what runs during a match.
 
-## Seven direct AI calls
+## Pane clipping and engine work
 
-The paired build preserves the previous 517 host entries and 410 native
+- [Diplomacy](a2-clipping.md) uses copied pane bounds for rows, chat and
+  item controls. The native edit subclass handles Enter. The strict check
+  follows all five layout callbacks to the host setter and rejects retail
+  draw-table calls. The host changed the UIControl layout. Rebuild the
+  engine, expansion and AI together. Synthetic checks cover clipped text,
+  bitmap quads and restoring nested bounds. Verify real drawing later.
+- [Simulation](a2-simulation.md) covers build saves, map placement,
+  cargo and terrain. The combined host resolves the queue problem left
+  open on that branch. Both air and ground attack groups use
+  `EECPPersonnelRequest::PopSurvivingUnit`. After area removal the queue
+  returns a unit only when another owner holds it. The host fixture compares
+  survivors to `06aca7e7` and tests last-owner cases separately. The Mac
+  module requires that symbol instead of installing the retail queue hook.
+  This changes simulation in this candidate even without the module.
+- [Camera and audio](a2-camera-audio.md) cover camera and scroll access,
+  terrain heights, window dimensions, sound queues and music folder calls.
+  [Editor input](a2-editor-input.md) covers unit selection, picked references,
+  halting and palette row access.
+- [Rendering](a2-draw-records.md) uses native record sizes, health bars,
+  selection lists, full-width texture keys and owned tree storage. The Mac
+  private tree renderer stays disabled. A standalone SDK link probe checks
+  the new array operators without linking any game or mod code.
+
+## Previous seven direct AI calls
+
+The previous checkpoint preserved 517 host entries and 410 native
 AoC overrides. Five new engine entries support four groups of changes.
 The control checks the actual installers, definitions and next labels,
 and fails if either class of direct AI gap returns.
@@ -111,19 +140,25 @@ the combined counts and the shared action dispatch.
 
 ## Next split
 
-The inventory counts distinct direct targets by source directory. A shared
-target can appear in multiple rows. No direct calls from `dll/ai` remain
-to either generated placeholders or unavailable installers, down from
-three and four. Indirect calls and runtime behavior still need validation.
+Set `A2_ENGINE_CALLS=1` as above for one line per outstanding engine
+target. Each line includes its owner and every direct caller, even outside
+the engine. The area totals below count a shared name once. The wider
+directory totals can overlap. The control rejects an unassigned source.
 
-1. Finish [typed pane clipping](a2-ui-adapters.md) for
-   `ui_control_vtable_copy`, the last unbound adapter.
-2. Split engine callers by feature and audit dependencies from gameplay.
-   The engine directory has 341 placeholder targets and 145 failed installers.
-3. Audit the test directory's 179 and 11. Keep optional code in the check
-   until there is evidence for its treatment. Cover the remaining screen,
-   game, voice and startup calls too.
+| Area | Placeholders before → now | Failed installers before → now | Next work |
+| --- | ---: | ---: | --- |
+| clipping | 104 → 94 | 56 → 56 | Separate editor and graph adapters from the diplomacy screen. Use typed storage for graph series. |
+| simulation | 56 → 43 | 31 → 29 | Add a simulation entry after random map registration and sorting. Verify map identity before LAN. |
+| camera-audio | 52 → 19 | 30 → 30 | Check camera range and editor layout, then use typed mixer events for sound. |
+| draw-records | 129 → 104 | 28 → 28 | Start with the shared sort maps, transform and opacity callers. Avoid raw vector access. |
+| Total | 341 → 260 | 145 → 143 | 403 distinct engine targets remain. |
 
-No game, module load, live save/reload or LAN trial ran. Validate the first
-AI scan, memory after reload and equal-angle ordering on two peers once
-the strict check passes and the module loads.
+The 19 screen placeholders and one failed diplomacy button installer
+require separate attention. Start with form and label creation and event
+registration, then verify chat delivery. The test directory has 175
+placeholder targets and 11 failed installers. Keep optional callers in
+the check. The AI directory remains at zero in both categories.
+
+The strict check still blocks linking. No game, module load, live
+save/reload, rendering, sound or LAN trial ran. Keep the installed classic
+build separate and use matching peers for any future simulation trials.

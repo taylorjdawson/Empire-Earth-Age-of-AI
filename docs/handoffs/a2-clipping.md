@@ -3,8 +3,9 @@
 Engine `1127a6b` on `a1508130` pairs with AI `cbdedc89` on
 `8b9f2ddf` and the keyboard follow-up here. Rebuild the engine and all
 consumers together. The pending and copied clip fields change the layout
-of UIControl and derived classes. Integration is moving SetPaneClip out
-of line and adapting the setter fixture to require the matching host.
+of UIControl and derived classes. [Integration](a2-integration.md) moved SetPaneClip out of line.
+Use the integrated host for the current fixture. The commands below
+describe the isolated branch before integration.
 
 ## Drawing and input
 

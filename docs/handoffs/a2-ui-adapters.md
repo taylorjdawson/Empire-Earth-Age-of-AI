@@ -44,20 +44,9 @@ editor callbacks are unverified.
 ASan/UBSan and all four repository checks passed. The strict audit exited
 1 with 569 called zero bodies, down from 578. All other counts above held.
 
-## Blocking work
+## Follow-up
 
-Keep `ui_control_vtable_copy` unbound. Its only caller, `ds_cut_in`, copies a
-fixed number of retail slots, replaces two draw entries and writes the
-result back to the control. The native C++ ABI cannot promise those slots,
-prefix or table length. The adjacent `ui_vt_draw_polygons` and
-`ui_vt_draw_text` accessors are also missing. The mod's clip state is consumed
-by the retail rendering and text paths. A native implementation needs a
-typed drawing path that clips polygons and text per pane, suppresses content
-under the amount editor and restores the previous clip after drawing.
-Test it with scrolled rows, chat and items before removing the gate.
-
-The custom screen still needs native construction for `ui_form_new`,
-`text_label_new` and `edit_box_line_new`. Editor mouse handling also
-uses `edit_box_vtable_copy` and `edit_box_vtable_mouse_up`, which remain
-missing. An offline adapter pass cannot establish that a screen opens
-or renders.
+The [combined pane path](a2-integration.md#pane-clipping-and-engine-work)
+supersedes the retail table copy for diplomacy. The custom form, labels,
+manager access and messaging remain incomplete. The separate editor tools
+still need native mouse handling.
