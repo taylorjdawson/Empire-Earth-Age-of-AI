@@ -3,9 +3,10 @@
 
 ## Apple Silicon fork
 
-The native Mac port is experimental and still stops before linking. Classic
-OpenEE64 1.0.7 uses the original AI. The instructions below describe the
-upstream mod. This fork keeps the Mac work on a separate branch.
+This branch follows upstream gameplay source. The experimental Apple Silicon
+port lives on a separate branch and needs a matching OpenEE64 engine. The
+linked pairing guide describes the tested checkpoints. A source sync alone
+does not upgrade a Mac installation. Classic OpenEE64 1.0.7 uses the original AI.
 
 [Mac port source](https://github.com/taylorjdawson/Empire-Earth-Age-of-AI/tree/codex/a2-integration)
 | [Matching engine and tests](https://github.com/taylorjdawson/OpenEE64/blob/develop/docs/age-of-ai/PAIRING.md)
