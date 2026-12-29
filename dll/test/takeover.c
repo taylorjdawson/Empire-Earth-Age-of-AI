@@ -62,7 +62,7 @@ internal void takeover_tick(ee_player *pl) {
     // at minute 63: "the handed over player itself still follows tme and will never age up"), and the game limit
     const struct ai_cfg *c = cfg_of(pl);
     if (c->pacing == PACE_FOLLOW || c->pop_follow) {
-        unsigned i = (unsigned)g_ho_ai & 15;
+        unsigned i = pslot(g_ho_ai);
         struct ai_cfg k = *c;
         if (k.pacing == PACE_FOLLOW) k.pacing = PACE_RUSH;
         k.pop_follow = 0;
@@ -77,11 +77,11 @@ internal int ho_carried(ee_unit *u, ee_player *h) {
     ee_unit *ph = unit_get_physics(u), *box = (ee_unit *)unit_get_holder(ph ? ph : u);
     return box && unit_get_owner(box) == h;
 }
-// a colour another player has - the human handed over (skip) not counted
+// a colour close to another player's - the human handed over (skip) not counted
 internal int ho_colour_taken(const float *k, unsigned skip) {
     for (unsigned i = 1; k && i < game_player_count(); i++) {
         const float *q = i != skip && game_players()[i] ? (const float *)player_color_at(game_players()[i]) : NULL;
-        if (q && q[0] == k[0] && q[1] == k[1] && q[2] == k[2]) return 1;
+        if (q && color_apart(q, k) < COLOR_CLOSE) return 1;
     }
     return !k;
 }
@@ -93,7 +93,7 @@ internal void cmd_handover(char *out, const char *args) {
     ee_player *h = hi < n ? game_players()[hi] : NULL;
     ee_map *map = game_map();
     if (!h || !map || player_get_out(h) || g_ho_human >= 0) { REPLY("error: no human player to hand over (or done already)\n"); return; }
-    if (n >= 16) { REPLY("error: no free player slot\n"); return; }
+    if (n >= PLAYER_SLOTS) { REPLY("error: no free player slot\n"); return; }
     int pick = who[0] ? persona_find(who) : -1;
     if (who[0] && pick < 0) { REPLY("error: no personality '%s'\n", who); return; }
     // ITS PERSONALITY first (the one named, else one as at a game start: the least used so far), then ITS COLOUR as the
@@ -171,14 +171,17 @@ internal void cmd_handover(char *out, const char *args) {
     // ITS STANCES: allied with a player the human is allied with both ways - unless that one is at war with another of
     // the human's allies: each set_stance joins the two players' alliance groups, and allied with two at war with each
     // other its group took them both in - one alliance left, the standard victory ended the game at the next step (the
-    // first test: the test runner's human is allied with every AI). Else at war, both ways
+    // first test: the test runner's human is allied with every AI). At peace with whom the human is at peace (until
+    // 2026-12-27 a peace came over as an alliance: the stand-in was everyone's ally, and nobody could go to war with anybody).
+    // Else at war, both ways
     for (unsigned j = 1; j < n; j++) {
         ee_player *pj = j == hi ? NULL : game_players()[j];
         if (!pj) continue;
-        int ally = !player_get_stance(h, (int)j) && !player_get_stance(pj, (int)hi);
+        int ally = allied_with((int)hi, (int)j);
+        if (relation_of((int)hi, (int)j) == REL_NEUTRAL && relation_of((int)j, (int)hi) == REL_NEUTRAL) { relation_pair((int)n, (int)j, REL_NEUTRAL); continue; }
         for (unsigned k = 1; k < n && ally; k++) {
             ee_player *pk = k == hi || k == j ? NULL : game_players()[k];
-            if (pk && !player_get_stance(h, (int)k) && !player_get_stance(pk, (int)hi) && (player_get_stance(pj, (int)k) || player_get_stance(pk, (int)j))) ally = 0;
+            if (pk && allied_with((int)hi, (int)k) && (player_get_stance(pj, (int)k) || player_get_stance(pk, (int)j))) ally = 0;
         }
         if (ally) relation_pair((int)n, (int)j, REL_ALLIED);   // (both ways: the game's call alone would be a request)
         else relation_war((int)n, (int)j);
@@ -218,12 +221,12 @@ internal void cmd_handover(char *out, const char *args) {
     ai_turns_refresh();
     // THE HUMAN: an observer, kept in
     g_ho_human = (int)hi; g_ho_ai = (int)n;
-    for (int j = 1; j < 16; j++) {   // who had capitulated to the human is its stand-in's vassal - an enemy of it: nobody's
+    for (int j = 1; j < PLAYER_SLOTS; j++) {   // who had capitulated to the human is its stand-in's vassal - an enemy of it: nobody's
         if (g_lord[j] == (int)hi) { g_lord[j] = allied_with((int)n, j) ? (int)n : 0; if (g_log) log_locked("# takeover: P%d, the human's vassal, is now P%d's\n", j, g_lord[j]); }
     }
     player_set_explore_all(h, 1);
     player_set_civ_chosen(h, 1);   // the skirmish's civ dialog no more: the observer has no civ to choose (the player 2026-11-16: "mark it checked with the handover")
-    if (pick >= 0) { g_persona_assigned[n & 15] = 1; persona_apply(p, n, pick); }   // marked: its first turn assigns none
+    if (pick >= 0) { g_persona_assigned[pslot((int)n)] = 1; persona_apply(p, n, pick); }   // marked: its first turn assigns none
     takeover_tick(p);   // its pacing before its first turn (that turn's epoch plan had it held by follow)
     char gm[REPLY_CAP];
     gm[0] = 0;

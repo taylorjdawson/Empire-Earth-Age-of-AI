@@ -37,7 +37,9 @@
 // the game's numbers and are silent with it - what proves itself here is brought over piece by piece.
 #define WK_EVERY 3000
 #define WK_MOVES 2
-#define WK_XFER 2     // citizens given another territory a look
+#define WK_XFER 2     // citizens given another territory a look ...
+#define WK_XFER_IDLE 20   // ... and one more for each so many idle: a crowd let go at one place (build.c A CROWD AT ONE FOUNDATION) had 800
+                      // idle with 500 places free elsewhere, 182 of them moved in 5 minutes
 #define WK_XFER_T 12  // territories looked at for one
 #define WK_T 4096     // territories at most
 // a look's citizens: as many as its walk over the player's units takes (768 until 2026-11-21: the citizens past the
@@ -56,31 +58,33 @@ internal struct wk_st {
     int need_c[7];   // THE POOL: the citizens each resource needs (wk_needs' count and a margin, a mine's no more than its places)
     int target, t_mines, t_fw; uint32_t target_t;   // THE CITIZENS WANTED: the target, its miners and its food and wood citizens, when
     int mine_short;   // MINES SHORT: citizens the shares want at the mines beyond all their places (build.c: claims and mines before the savings)
+    int mine_short_of[7];   // ... by resource (landclaim.c)
     int have[7], want[7], places[7], idle, busy, n, food_short, by_need, crowd, crowd_bush;   // food_short: citizens wanted on food that found no site at the last look; crowd: of the idle, those beyond an animal's WK_HUNTERS; crowd_bush: those beyond a bush's WK_PATCH
     unsigned assigned, moved, pulled, none[7];   // none: no site found for a citizen wanted on that resource; pulled: looks a citizen's site lay under an enemy tower
     unsigned xfers, retreats;   // ITS TERRITORY: citizens given another territory for a site, given one it holds because theirs may not be worked
     unsigned delivering, load_lost;   // ITS LOAD FIRST: moves held while the citizen carries a load; loads lost (idle, none of its resource)
     int nh; struct wk_home home[WK_CITS];
-} g_wk[16];
+} g_wk[PLAYER_SLOTS];
 internal struct { struct wk_site mine[WK_MINES], bush[WK_BUSHES]; int nm, nb; unsigned cap; } g_wks;   // a look's sites
-internal struct { uint32_t t; int ter, n; } g_wkfree[16];   // TRAINED WHERE WANTED: the territory with the most free work places, how many, when
+internal struct rm_round g_wks_way[WK_MINES];   // the look's mines: the player's walking regions round each (game/reachmap.c ROUND A BUILDING)
+internal struct { uint32_t t; int ter, n; } g_wkfree[PLAYER_SLOTS];   // TRAINED WHERE WANTED: the territory with the most free work places, how many, when
 // the enemy defences it has explored (buildings stay known once seen), every 5 s; wk_danger: a tile in the reach of one
-#define WK_DEFS 384
-internal struct { uint32_t t; int n; short x[WK_DEFS], y[WK_DEFS]; float r[WK_DEFS]; } g_wkd[16];
+internal struct { uint32_t t; int n; struct { short x, y; float r; } *d; } g_wkd[PLAYER_SLOTS];
 internal void wk_defences(ee_player *pl, unsigned idx, uint32_t now) {
     if (g_wkd[idx].t && now >= g_wkd[idx].t && now - g_wkd[idx].t < 5000) return;
     g_wkd[idx].t = now ? now : 1;
     int n = 0;
-    for (struct grid_it it = grid_it_all(1); n < WK_DEFS && grid_it_next(&it); ) {
+    for (struct grid_it it = grid_it_all(1); grid_it_next(&it); ) {
         float r, a;
         if (!unit_alive(it.u) || !is_enemy(pl, unit_get_owner(it.u)) || !defence_stats(it.u, &r, &a) || !seen_by(it.u, pl)) continue;   // the enemy defences it has seen (in sight or remembered)
-        g_wkd[idx].x[n] = (short)unit_get_x(it.u); g_wkd[idx].y[n] = (short)unit_get_y(it.u); g_wkd[idx].r[n++] = r + 2.0f;
+        if (!list_room(g_wkd[idx].d, n + 1)) break;
+        g_wkd[idx].d[n].x = (short)unit_get_x(it.u); g_wkd[idx].d[n].y = (short)unit_get_y(it.u); g_wkd[idx].d[n++].r = r + 2.0f;
     }
     g_wkd[idx].n = n;
 }
 internal int wk_danger(unsigned idx, ivec2 p) {
-    for (int k = 0; k < g_wkd[idx & 15].n; k++) {
-        float dx = (float)(p.x - g_wkd[idx & 15].x[k]), dy = (float)(p.y - g_wkd[idx & 15].y[k]), r = g_wkd[idx & 15].r[k];
+    for (int k = 0; k < g_wkd[pslot(idx)].n; k++) {
+        float dx = (float)(p.x - g_wkd[pslot(idx)].d[k].x), dy = (float)(p.y - g_wkd[pslot(idx)].d[k].y), r = g_wkd[pslot(idx)].d[k].r;
         if (dx * dx + dy * dy <= r * r) return 1;
     }
     return 0;
@@ -143,9 +147,9 @@ internal void wk_across_build(void) {
 // citizens, 25 of its 31 idle and 13,000 food in the bank from minute 22 to 45. A transport of its own on the map counts
 // as what it can train
 internal int wk_crosses(unsigned idx) {
-    static struct { uint32_t t; int by; } c[16];
+    static struct { uint32_t t; int by; } c[PLAYER_SLOTS];
     uint32_t now = game_time();
-    idx &= 15;
+    idx = pslot(idx);
     if (c[idx].t && now >= c[idx].t && now - c[idx].t < 5000) return c[idx].by;
     ee_player *pl = player_at(idx);
     c[idx].t = now ? now : 1;
@@ -171,6 +175,15 @@ internal int wk_across_held(struct tv_st *s, unsigned r) {
     }
     return 0;
 }
+// THE FIRST AGES' GROUND (build.c FOOD FIRST): before farms a quiet territory with a building of its and nobody else's
+// is as good as held: its citizens work it and what lies beside it, so each Settlement by berries or a herd opens the
+// ground round it. Not in the Copper Age any more: the far ones met the neighbours' citizens and towers (twice the dead
+// by minute 60; a start in the Copper Age had 101 citizens for 112 at minute 40)
+internal int wk_foothold(struct tv_st *s, unsigned r) {
+    if (s->t[r].bld < 1 || s->t[r].ebld || s->t[r].state != TV_QUIET) return 0;
+    ee_player *pl = game_player((int)(s - g_tv));
+    return pl && current_epoch(pl) < FARM_EPOCH;
+}
 // what a site's distance is multiplied by, by its territory: 1 backland, 2 a front it holds; beside one it holds
 // (WITHIN REASON, below) 3 one it has a building in, 6 one nobody has a building in; across the water from one it holds
 // (ACROSS THE WATER) 5 and 10, beside such a one over its land (ACROSS, INLAND) 10 and 20; 0: not to be worked (water, being lost, another's, far from everything of its)
@@ -186,10 +199,11 @@ internal int wk_cost(struct tv_st *s, unsigned r) {
     // does not hold is worked only beside one it holds, with no enemy soldier seen in it and no building of another's -
     // a building of its own there changes the price, not that.
     if (s->t[r].ebld || s->t[r].state != TV_QUIET) return 0;
+    if (wk_foothold(s, r)) return 3;
     int held = 0, across = 0;
     for (int k = 0; k < g_ter.t[r].nbn && !held; k++) {
         unsigned o = g_ter.nb[g_ter.t[r].nb0 + k].to;
-        held = o < (unsigned)s->n && !g_ter.t[o].water && s->t[o].role != TVR_NONE && s->t[o].state != TV_UNSAFE;
+        held = o < (unsigned)s->n && !g_ter.t[o].water && ((s->t[o].role != TVR_NONE && s->t[o].state != TV_UNSAFE) || wk_foothold(s, o));
     }
     if (!held && wk_across_held(s, r)) held = across = 1;   // ACROSS THE WATER
     // ACROSS, INLAND ([ai_base] expand_across_inland, on since 2026-11-20 by the player's call ("just turn them on now"); the player 2026-11-20, his P3 on Large Islands:
@@ -216,7 +230,7 @@ internal int wk_cost(struct tv_st *s, unsigned r) {
     if (s->t[r].ebld || s->t[r].abld) return 0;   // somebody lives there: no ground to walk into or settle (an AI's Settlement and tower by a mine in its neighbour's home shot that neighbour's citizens at their work: 34 to 52 of an AI's dead in 40 minutes)
     return across ? 10 * across : 6;
 }
-internal int wk_workable(unsigned idx, ivec2 p) { return wk_cost(&g_tv[idx & 15], ter_near(p.x, p.y)) > 0; }   // garrison.c: a place its citizens may go to
+internal int wk_workable(unsigned idx, ivec2 p) { return wk_cost(&g_tv[pslot(idx)], ter_near(p.x, p.y)) > 0; }   // garrison.c: a place its citizens may go to
 // a site at p: its territory's wk_cost, 0 by an ally's town building (territories.c AN ALLY'S MINES)
 internal int wk_site_cost(struct tv_st *s, unsigned idx, ivec2 p) { return tv_ally_site(idx, p) ? 0 : wk_cost(s, ter_near(p.x, p.y)); }
 internal int wk_beside(ivec2 a, ivec2 b) {   // garrison.c: the same territory, or two side by side
@@ -249,11 +263,15 @@ internal struct wk_need {
     int in[WK_WIN][7], out[WK_WIN][7], inc0[7], stock0[7], acc[7], sum_in[7], sum_out[7];
     int cit[WK_WIN], cit0;   // THE CITIZENS WANTED: the citizens ordered by the minute (their food is no steady need)
     float cm[WK_WIN][7], per_cit[7], need[7], steady[7];   // steady: the need without the food of the citizens still to come (THE CITIZENS WANTED)
-} g_wn[16];
+    int plenty[7];   // the bank from which half of it is needed only
+    int above[7];    // the bank beyond what is held back (THE MINES BEFORE WOOD)
+} g_wn[PLAYER_SLOTS];
+// the bank of r from which it needs half of it only - as good as never while the needs are not known yet
+internal int wk_plenty(unsigned idx, int r) { struct wk_need *q = &g_wn[pslot(idx)]; return q->n >= 3 ? q->plenty[r] : 1000000000; }
 #define WK_BUILDERS 4      // THE CITIZENS WANTED: builders beyond the twentieth
 // THE CITIZENS WANTED for citizens.c: the target of a look within the last 15 s, -1 none (the needs not known yet)
 internal int wk_citizen_target(unsigned idx, int *mines, int *fw) {
-    struct wk_st *w = &g_wk[idx & 15];
+    struct wk_st *w = &g_wk[pslot(idx)];
     uint32_t now = game_time();
     if (!w->target_t || now < w->target_t || now - w->target_t > 15000) return -1;
     *mines = w->t_mines; *fw = w->t_fw;
@@ -261,6 +279,46 @@ internal int wk_citizen_target(unsigned idx, int *mines, int *fw) {
 }
 internal int creep_mode(unsigned idx);   // creep.c THE MODE: a stalemate
 internal int wk_food_places(ee_player *pl, ee_resource_mgr *rm);   // IN A STALEMATE, below
+// THE NEEDS EVENED OUT (2026-12-19): the need jumps with the bank (a half more under 150, half of it over plenty, a fifth
+// over far more), and each jump sent citizens from one resource to another and back: 15 changes of work a minute, each a
+// walk with empty hands. The shares follow the need's average of the last WK_EVEN. Measured with THE PATCHES FIRST's end
+// at the farms, gigantic maps, 4 AIs, seeds 811-816, 150 minutes: changes of work halved (1099 to 543 and 1025 to 559
+// by minute 140); Plains: 13% more gold and iron income at minute 120, the army worth 5% more at 148; Continental
+// level. Head-to-head (12 games each, seeds 841-846, seats swapped): soldiers level (-2 (13), -2 (11), large +9 (11)),
+// kills +6 (24), +48 (16), +57 (38), buildings razed +12 (13), +19 (16), +23 (21)
+#define WK_EVEN 120000
+internal struct { uint32_t t; float v[7]; } g_wkeven[PLAYER_SLOTS];
+internal void wk_even(unsigned idx, uint32_t now, float cits[7]) {
+    uint32_t t = g_wkeven[idx].t;
+    float a = !t || now < t || now - t > WK_EVEN / 2 ? 1.0f : (float)(now - t) / (float)WK_EVEN;
+    g_wkeven[idx].t = now ? now : 1;
+    for (int r = 2; r < 7; r++) cits[r] = g_wkeven[idx].v[r] += (cits[r] - g_wkeven[idx].v[r]) * a;
+}
+// THE MINES BEFORE WOOD (the player 2026-12-20: "the buildings it wants to build are important, but the mines are more so,
+// with the 300 pop your testing the ai should easely have enough citezens to fill all mines and have spare for wood and
+// food"; "also increse the amount banked, there a units that cost 700 gold and iron, being able to buy stuff like that in
+// bursts is valuable"): from the Copper Age, g_min_workforce citizens there, the free places at the gold and iron mines
+// are filled off the wood cutters - food keeps what it had -, half the citizens at the mines at most. Not for good: past
+// WK_BURST of the dearest soldier it can train in the bank (beyond what is held back; gold and iron alike, the next
+// type may cost the other) a metal's places empty again, down to its need at twice that. Before, the shares by need
+// alone had 41 citizens at 63 places: metal that lay there for a minute took its miners away, and the wood's need is
+// what was spent, which the buildings always are. Taken off food and wood alike it left the food at nothing a fifth of the time
+// Measured with bunker.c's ROOM FOR THE ARMY without its share (head-to-head, 2 AIs of 4 with both, seeds 861-866, seats swapped,
+// 12 games a map; with - without): soldiers gigantic Continental +8 (se 8), gigantic Plains +47 (20), large
+// Continental -1 (18); razed +9 (12), +28 (21), -2 (24); alive level, -0.08 (0.06), -0.04 (0.07)
+#define WK_BURST 10
+internal int ap_mix_ok(int t);   // army.c
+internal int wk_burst(ee_player *pl, unsigned idx, uint32_t now) {   // the gold or iron of WK_BURST of the dearest
+    static struct { uint32_t t; int most; } c[PLAYER_SLOTS];
+    if (!c[idx].t || now < c[idx].t || now - c[idx].t >= 30000) {
+        c[idx].t = now ? now : 1; c[idx].most = 0;
+        for (int t = 0; t < G_TYPES_N; t++) {
+            if (!ap_mix_ok(t) || !can_build(pl, t)) continue;
+            for (int r = 5; r < 7; r++) { int p = unit_cost(pl, t, r); if (p > c[idx].most) c[idx].most = p; }
+        }
+    }
+    return c[idx].most * WK_BURST;
+}
 internal int wk_needs(ee_player *pl, ee_resource_mgr *rm, unsigned idx, struct wk_st *w, uint32_t now, float cits[7]) {
     struct wk_need *q = &g_wn[idx];
     if (!q->t || now < q->t) {
@@ -292,6 +350,7 @@ internal int wk_needs(ee_player *pl, ee_resource_mgr *rm, unsigned idx, struct w
     prio_creep(pl, 0, reserve);      // ... the tower creep's next tower in a stalemate (creep.c THE STONE)
     prio_towers(pl, 0, reserve);     // ... the defence tower due (defence.c THE TOWERS DUE)
     prio_ring(pl, 0, reserve);       // ... the town ring's open pieces (ringfit.c COMMITTED)
+    prio_wonder(pl, 0, reserve);     // ... the Wonders it builds now (wonder_build.c)
     // THE ARMY'S APPETITE (the player 2026-11-15: "the ai just barely order units right now, even with full bank it just
     // sits on it" - his game at minute 70: 5 to 13 of 120-300 citizens each on gold and iron, the epoch's saving held
     // all of it, 34 soldiers): what was spent says nothing of what the army would spend - a soldier costs gold or
@@ -329,9 +388,12 @@ internal int wk_needs(ee_player *pl, ee_resource_mgr *rm, unsigned idx, struct w
         if (player_get_stock(pl, r) - reserve[r] > WK_ARMY_BANK)
             army[r] = 0;   // enough of it lies there: another resource is what its soldiers wait for
         if (r > 2 && need < army[r]) need = army[r];
+        float plenty = 1500.0f + 5.0f * spend;
+        q->plenty[r] = (int)plenty;
+        q->above[r] = player_get_stock(pl, r) - reserve[r];
         float k = player_get_stock(pl, r) < 150 ? 1.5f
                 : (float)player_get_stock(pl, r) > 4000.0f + 15.0f * spend ? 0.2f
-                : (float)player_get_stock(pl, r) > 1500.0f + 5.0f * spend ? 0.5f : 1.0f;
+                : (float)player_get_stock(pl, r) > plenty ? 0.5f : 1.0f;
         need *= k;
         q->steady[r] = steady * k;
         q->need[r] = need; total += need;
@@ -412,26 +474,37 @@ internal int wk_tree_on(int x, int y, unsigned land) {
     for (int k = 0; k < 9; k++) if (k != 4 && area_id(iv2(x + k % 3 - 1, y + k / 3 - 1), 2) == land) return 1;
     return 0;
 }
+// ... and a tile beside it in the citizen's own walking region (reg: game/reachmap.c's for its owner p, -1 not known:
+// any). The land is the game's whole landmass: a tree on the edge of a clearing inside a forest, its free side in the
+// clearing, is on it too (the player's 264-minute save, 2026-12-25: P5 sent its woodcutters by the dozen to one such
+// tree 4 tiles from them through the forest; each one's route search failed, and it was sent there again - some 2400
+// such failed searches a game minute)
+internal int wk_tree_reached(int p, int x, int y, int reg) {
+    if (reg < 0) return 1;
+    for (int k = 0; k < 9; k++) if (k != 4 && rm_region_of(p, x + k % 3 - 1, y + k / 3 - 1) == reg) return 1;
+    return 0;
+}
 // ... and the turn's answers: some 17 looks a turn in his save, most of them for the tree nearest a territory's middle
 // (wk_find, build.c), each over up to 81 x 81 tiles. An answer is kept for the turn with what it was found by: the
 // territory view's last look (tv_tick, which alone changes what wk_cost reads) and the map's territories' build, the
 // enemy defences' look (wk_danger) - the same question asked again while those stand gets the same tree.
 #define WK_MEMO 64
-internal struct { uint32_t turn, tick, tver, wkd; struct tv_st *s; ee_player *pl; ivec2 p; int reach, ter; unsigned land; ee_unit *tree; } g_wkm[WK_MEMO];
-internal ee_unit *wk_tree_look(ee_player *pl, struct tv_st *s, ivec2 p, int reach, int ter, unsigned land);
-internal ee_unit *wk_tree(ee_player *pl, struct tv_st *s, ivec2 p, int reach, int ter, unsigned land) {
-    if (!(g_ai_turn & 1)) return wk_tree_look(pl, s, p, reach, ter, land);
-    unsigned idx = (unsigned)player_get_index(pl) & 15, h = ((unsigned)p.x * 73856093u ^ (unsigned)p.y * 19349663u ^ (unsigned)ter * 83492791u ^ land ^ idx * 2654435761u) % WK_MEMO;
+internal struct { uint32_t turn, tick, tver, wkd; struct tv_st *s; ee_player *pl; ivec2 p; int reach, ter, reg; unsigned land; ee_unit *tree; } g_wkm[WK_MEMO];
+internal ee_unit *wk_tree_look(ee_player *pl, struct tv_st *s, ivec2 p, int reach, int ter, unsigned land, int reg);
+// reg: the walking region of the citizen it is for (wk_tree_reached), -1 none (a look from a territory's middle)
+internal ee_unit *wk_tree(ee_player *pl, struct tv_st *s, ivec2 p, int reach, int ter, unsigned land, int reg) {
+    if (!(g_ai_turn & 1)) return wk_tree_look(pl, s, p, reach, ter, land, reg);
+    unsigned idx = pslot(player_get_index(pl)), h = ((unsigned)p.x * 73856093u ^ (unsigned)p.y * 19349663u ^ (unsigned)ter * 83492791u ^ land ^ idx * 2654435761u ^ (unsigned)reg * 40503u) % WK_MEMO;
     typeof(&g_wkm[0]) m = &g_wkm[h];
     if (m->turn == g_ai_turn && m->tick == s->tick && m->tver == g_ter.version && m->wkd == g_wkd[idx].t && m->s == s && m->pl == pl &&
-        m->p.x == p.x && m->p.y == p.y && m->reach == reach && m->ter == ter && m->land == land)
+        m->p.x == p.x && m->p.y == p.y && m->reach == reach && m->ter == ter && m->land == land && m->reg == reg)
         return m->tree;
-    ee_unit *t = wk_tree_look(pl, s, p, reach, ter, land);
+    ee_unit *t = wk_tree_look(pl, s, p, reach, ter, land, reg);
     m->turn = g_ai_turn; m->tick = s->tick; m->tver = g_ter.version; m->wkd = g_wkd[idx].t; m->s = s; m->pl = pl;
-    m->p = p; m->reach = reach; m->ter = ter; m->land = land; m->tree = t;
+    m->p = p; m->reach = reach; m->ter = ter; m->land = land; m->reg = reg; m->tree = t;
     return t;
 }
-internal ee_unit *wk_tree_look(ee_player *pl, struct tv_st *s, ivec2 p, int reach, int ter, unsigned land) {
+internal ee_unit *wk_tree_look(ee_player *pl, struct tv_st *s, ivec2 p, int reach, int ter, unsigned land, int reg) {
     ee_map *map = game_map();
     int size = map ? (int)map_get_size(map) : 0;
     ee_unit *best = NULL;
@@ -446,9 +519,9 @@ internal ee_unit *wk_tree_look(ee_player *pl, struct tv_st *s, ivec2 p, int reac
                 if (ter >= 0 && (int)ter_near(x, y) != ter) continue;   // ITS TERRITORY
                 if (land && !wk_tree_on(x, y, land)) continue;   // ITS LAND
                 int c = wk_cost(s, ter_near(x, y));
-                if (!c || !explored_by(u, pl) || wk_danger((unsigned)player_get_index(pl) & 15, iv2(x, y))) continue;   // not under an enemy tower it has seen
+                if (!c || !explored_by(u, pl) || wk_danger(pslot(player_get_index(pl)), iv2(x, y))) continue;   // not under an enemy tower it has seen
                 float dd = (float)((x - p.x) * (x - p.x) + (y - p.y) * (y - p.y)) * (float)(c * c);
-                if (!best || dd < bd) { best = u; bd = dd; }
+                if ((!best || dd < bd) && !overrun_at(pl, iv2(x, y)) && wk_tree_reached(player_get_index(pl), x, y, reg)) { best = u; bd = dd; }
             }
     return best;
 }
@@ -598,7 +671,8 @@ internal ee_unit *__thiscall hook_citizen_next_resource(ee_unit_type *td, ee_uni
     if (!n || !unit_alive(n)) return n;
     ee_player *pl = unit_get_owner(u);
     int pi = pl ? player_get_index(pl) : 0;
-    if (pi <= 0 || pi >= 16 || !g_players[pi] || is_vanilla_idx(pi)) return n;   // a mod's player only
+    if (pi <= 0 || pi >= PLAYER_SLOTS || !g_players[pi] || is_vanilla_idx(pi)) return n;   // a mod's player only
+    if (overrun_at(pl, unit_get_tile(n))) return NULL;   // attack.c WHERE THE FLIGHT TAKES THEM FROM: nor the tree beside the enemy
     ee_unit_type *nt = unit_get_type_data(n);
     ee_player *o = unit_get_owner(n);
     if (!nt || !o || player_get_index(o) != 0 || unit_type_get_family(nt) != KIND_ANIMAL) return n;
@@ -622,10 +696,10 @@ internal ee_unit *wk_animal(ee_player *pl, ee_resource_mgr *rm, ee_unit *cu, int
 internal unsigned g_wkh_to[3];   // stopped hunters sent to an animal, a bush, a tree (the log)
 internal void wk_hunters_check(ee_player *pl, ee_resource_mgr *rm) {
     int herds = g_herd_keep && !(current_epoch(pl) >= FARM_EPOCH && end_epoch() >= FARM_EPOCH);
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     int fresh = 0;
     // A CROWD ON ONE ANIMAL: its hunters counted first, by gather and by attack (site_gatherers knows the gathering only)
-    static struct { ee_unit *a; int n; } prey_n[WK_PREY];
+    static struct { ee_unit *a; int n; } *prey_n;
     int np = 0;
     FOR_PLAYER_UNITS(u, pl) {
         ee_unit_type *td = unit_get_type_data(u);
@@ -634,7 +708,7 @@ internal void wk_hunters_check(ee_player *pl, ee_resource_mgr *rm) {
         if (!prey) continue;
         int k = 0;
         while (k < np && prey_n[k].a != prey) k++;
-        if (k == np) { if (np == WK_PREY) continue; prey_n[np].a = prey; prey_n[np++].n = 0; }
+        if (k == np) { if (!list_room(prey_n, np + 1)) continue; prey_n[np].a = prey; prey_n[np++].n = 0; }
         prey_n[k].n++;
     }
     FOR_PLAYER_UNITS(u, pl) {
@@ -653,7 +727,7 @@ internal void wk_hunters_check(ee_player *pl, ee_resource_mgr *rm) {
         ee_unit *to = ter >= 0 ? wk_animal(pl, rm, u, ter) : NULL;
         if (to == prey) to = NULL;
         if (!to && (to = food_bush(pl, rm, u, 60 * 60))) k = 1;
-        if (!to && ter >= 0 && g_tv[idx].n && (to = wk_tree(pl, &g_tv[idx], p, 40, ter, area_id(p, 2)))) k = 2;
+        if (!to && ter >= 0 && g_tv[idx].n && (to = wk_tree(pl, &g_tv[idx], p, 40, ter, area_id(p, 2), rm_region_of(player_get_index(pl), p.x, p.y)))) k = 2;
         if (!to) continue;   // nothing to give it: it goes on
         resource_mgr_assign(rm, u, to);
         if (k == 1) aim_add(idx, to);   // sites.c A BUSH THE SAME: the next search sees it at once
@@ -674,7 +748,7 @@ internal void wk_animals(ee_player *pl, ee_resource_mgr *rm) {
     ee_civ_mgr *cm = resource_mgr_get_owner(rm);
     void *bm = cm ? civ_mgr_get_build_mgr(cm) : NULL;
     if (!bm) return;
-    unsigned pi = (unsigned)player_get_index(pl) & 15;
+    unsigned pi = pslot(player_get_index(pl));
     drops_cached(pl);
     int reach2 = g_hunt_range * g_hunt_range;
     for (int i = 0; i < g_drops[pi].n; i++) {
@@ -720,18 +794,20 @@ internal int wk_food_places(ee_player *pl, ee_resource_mgr *rm) {
 internal ee_unit *wk_find(ee_player *pl, ee_resource_mgr *rm, struct tv_st *s, ee_unit *cu, ivec2 p, unsigned land, int r, int ter, int home, int *mk, int *bk) {
     *mk = *bk = -1;
     float bd = 0;
+    int reg = rm_region_of(player_get_index(pl), p.x, p.y);   // its walking region: a site it can't walk to is none for it
     if (r >= 4) {
         for (int k = 0; k < g_wks.nm; k++) {
             struct wk_site *m = &g_wks.mine[k];
             if (m->res != r || m->terr != ter || m->n >= g_wks.cap || site_gatherers(m->u) >= g_wks.cap) continue;
             ivec2 q = unit_get_tile(m->u);
             if (land && area_id(q, 2) && area_id(q, 2) != land) continue;
+            if (!rm_round_has(&g_wks_way[k], reg)) continue;   // closed in by buildings, walls or a forest for it
             float d = (float)ivec2_dist2(p, q);
             if (*mk < 0 || d < bd) { *mk = k; bd = d; }
         }
         return *mk >= 0 ? g_wks.mine[*mk].u : NULL;
     }
-    if (r == 3) return ter == home ? wk_tree(pl, s, p, 60, ter, land) : wk_tree(pl, s, g_ter.t[ter].c, 40, ter, land);
+    if (r == 3) return ter == home ? wk_tree(pl, s, p, 60, ter, land, reg) : wk_tree(pl, s, g_ter.t[ter].c, 40, ter, land, reg);
     for (int k = 0; k < g_wks.nb; k++) {   // a field (a farmer; cost 0: before any bush), a bush (WK_PATCH of its citizens at most)
         struct wk_site *b = &g_wks.bush[k];
         if (b->terr != ter || b->n >= b->cap || (b->cap > 1 && unit_get_amount(b->u) <= 0)) continue;
@@ -784,10 +860,10 @@ internal int wk_reach(struct tv_st *s, int home, short *out, int max) {
 #define WK_TREE_PLACES 8
 #define WK_TREE_EVERY 60000
 struct wk_land { unsigned land; int free, spare, wood, idle; ivec2 at; };
-internal struct { uint32_t t; int n; struct { unsigned land; int ter; } e[64]; } g_wkt[16];   // the territories with a tree, at the last minute's look
-internal struct { uint32_t t; int n; struct wk_land l[WK_LANDS]; } g_wkl[16];
+internal struct { uint32_t t; int n; struct { unsigned land; int ter; } e[64]; } g_wkt[PLAYER_SLOTS];   // the territories with a tree, at the last minute's look
+internal struct { uint32_t t; int n; struct wk_land l[WK_LANDS]; } g_wkl[PLAYER_SLOTS];
 internal struct wk_land *wk_land_at(unsigned idx, unsigned land) {
-    typeof(&g_wkl[0]) L = &g_wkl[idx & 15];
+    typeof(&g_wkl[0]) L = &g_wkl[pslot(idx)];
     int k = 0;
     while (k < L->n && L->l[k].land != land) k++;
     if (k == L->n) { if (k == WK_LANDS) return NULL; memset(&L->l[k], 0, sizeof L->l[k]); L->l[k].land = land; L->n++; }
@@ -799,7 +875,7 @@ internal int wk_ferry_pick(ee_player *pl, unsigned land, ivec2 toward, ee_unit *
     static ee_unit *c[WK_CITS];
     static int d[WK_CITS];
     int nc = 0, got = 0, over[7];
-    struct wk_st *w = &g_wk[player_get_index(pl) & 15];
+    struct wk_st *w = &g_wk[pslot(player_get_index(pl))];
     for (int r = 0; r < 7; r++) over[r] = w->want[3] > w->have[3] ? w->have[r] - w->want[r] : 0;   // WOOD ACROSS
     FOR_PLAYER_UNITS(u, pl) {
         if (nc >= WK_CITS) break;
@@ -829,8 +905,8 @@ internal int wk_ferry_pick(ee_player *pl, unsigned land, ivec2 toward, ee_unit *
 // (still loaded: the look tries again) or when it takes another order meanwhile
 #define WK_DROPS 128
 #define WK_DROP_WAIT 60000
-internal struct { int n; struct { int id, site; uint32_t t; uint8_t r; } e[WK_DROPS]; } g_wkdrop[16];
-internal unsigned g_wkd_sent[16], g_wkd_moved[16], g_wkd_lapsed[16], g_wkd_full[16];   // the log
+internal struct { int n; struct { int id, site; uint32_t t; uint8_t r; } e[WK_DROPS]; } g_wkdrop[PLAYER_SLOTS];
+internal unsigned g_wkd_sent[PLAYER_SLOTS], g_wkd_moved[PLAYER_SLOTS], g_wkd_lapsed[PLAYER_SLOTS], g_wkd_full[PLAYER_SLOTS];   // the log
 internal int wk_drop_at(unsigned idx, int id) {
     for (int k = 0; k < g_wkdrop[idx].n; k++) if (g_wkdrop[idx].e[k].id == id) return k;
     return -1;
@@ -863,10 +939,10 @@ internal void wk_drops_check(ee_player *pl, ee_resource_mgr *rm, unsigned idx, u
     D->n = m;
 }
 internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
-    static struct wk_cit cit[WK_CITS];
+    static struct wk_cit *cit;
     struct wk_site *mine = g_wks.mine, *bush = g_wks.bush;
     static struct wk_home nhome[WK_CITS];
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct wk_st *w = &g_wk[idx];
     struct tv_st *s = &g_tv[idx];
     if (now < w->t) { memset(w, 0, sizeof *w); g_wkdrop[idx].n = 0; g_wkd_sent[idx] = g_wkd_moved[idx] = g_wkd_lapsed[idx] = g_wkd_full[idx] = 0; }
@@ -897,7 +973,7 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
         struct wk_site *e = r == 2 ? (nb < WK_BUSHES ? &bush[nb++] : NULL) : (nm < WK_MINES ? &mine[nm++] : NULL);
         if (!e) continue;
         e->u = u; e->terr = (uint16_t)tr; e->res = (uint8_t)r; e->n = 0; e->cost = (uint8_t)c; e->cap = WK_PATCH;
-        if (r >= 4) w->places[r] += (int)cap;
+        if (r >= 4) { w->places[r] += (int)cap; rm_round_unit(&g_wks_way[e - mine], player_get_index(pl), u); }
     }
     {   // its finished fields: a farmer each (build.c lays them; none under raiders, as the old field pass had it)
         ee_civ_mgr *cm = player_get_civ_mgr(pl);
@@ -909,7 +985,7 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
             if (!st || !unit_alive(f) || !unit_is_built(f) || !unit_on_map(f) || !field_farmed(field_type(fk))) continue;   // a Robotic Farm farms itself (roles.c)
             unsigned tr = ter_near(unit_get_x(f), unit_get_y(f));
             int c = wk_cost(s, tr);
-            if (!c || raiders_near(pl, unit_get_tile(f), 6) || wk_danger(idx, unit_get_tile(f))) continue;
+            if (!c || raiders_near(pl, unit_get_tile(f), 6) || overrun_at(pl, unit_get_tile(f)) || wk_danger(idx, unit_get_tile(f))) continue;
             bush[nb].u = f; bush[nb].terr = (uint16_t)tr; bush[nb].res = 2; bush[nb].n = 0; bush[nb].cost = 0; bush[nb++].cap = 1;   // cost 0: a field before any bush
         }
         }
@@ -957,7 +1033,7 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
         // counted those walking (8 on one patch in the player's game, 2026-11-29) goes off again
         for (int k = 0; r == 2 && site && k < nb; k++)
             if (bush[k].u == site) { if (bush[k].cap > 1 && bush[k].n >= bush[k].cap) { r = 0; site = NULL; w->crowd_bush++; } break; }
-        if (nc >= WK_CITS) { w->busy++; continue; }
+        if (!list_room(cit, nc + 1)) { w->busy++; continue; }
         cit[nc].u = u; cit[nc].site = site; cit[nc].home = (short)home; cit[nc].hk = (short)hk; cit[nc++].res = (uint8_t)r;
         if (r) w->have[r]++; else w->idle++;
         for (int k = 0; r >= 4 && k < nm; k++) if (mine[k].u == site) { if (mine[k].n < 255) mine[k].n++; break; }
@@ -978,10 +1054,13 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
     w->n = nc;
     w->food_short = 0;
     w->mine_short = 0;
+    memset(w->mine_short_of, 0, sizeof w->mine_short_of);
     if (!nc) return;
     {   // the shares: by what it needs - at first the plain rule, pushed towards what the bank lacks -, the mines' cut to their places
         float wt[7] = { 0 }, sum = 0, cut = 0;
         w->by_need = wk_needs(pl, rm, idx, w, now, wt);
+        if (w->by_need) wk_even(idx, now, wt);
+        int farms = w->by_need && current_epoch(pl) >= FARM_EPOCH;   // THE PATCHES FIRST: no more than the need, never off the mines
         for (int r = 2; r < 7; r++) {
             int bank = player_get_stock(pl, r);
             float k = 600.0f / ((float)(bank > 0 ? bank : 0) + 300.0f);
@@ -1014,7 +1093,7 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
         int left = nc;
         for (int r = 4; r < 7; r++) {
             int n = (int)((float)nc * wt[r] / sum + 0.5f);
-            if (n > w->places[r]) { cut += (float)(n - w->places[r]); n = w->places[r]; }
+            if (n > w->places[r]) { w->mine_short_of[r] = n - w->places[r]; cut += (float)(n - w->places[r]); n = w->places[r]; }
             w->want[r] = n; left -= n;
         }
         // MINES SHORT (the player 2026-12-09: "the ai is still starving for resoucess, so waiting on walls or soilders when
@@ -1022,6 +1101,18 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
         // no site for gold 376 times so far): what the shares wanted at the mines beyond their places
         w->mine_short = (int)(cut + 0.5f);
         if (left < 0) left = 0;
+        int food = (int)((float)left * wt[2] / (wt[2] + wt[3]) + 0.5f);   // before the mines take theirs
+        int burst = farms && nc >= g_min_workforce ? wk_burst(pl, idx, now) : 0;
+        if (burst > 0) {   // THE MINES BEFORE WOOD
+            int add[7] = { 0 }, sum_a = 0, room = nc / 2 - w->want[4] - w->want[5] - w->want[6];
+            for (int r = 5; r < 7; r++) {
+                float f = 2.0f - (float)g_wn[idx].above[r] / (float)burst;
+                add[r] = (int)((float)(w->places[r] - w->want[r]) * (f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f) + 0.5f);
+                sum_a += add[r];
+            }
+            if (room < 0) room = 0;
+            for (int r = 5; r < 7 && sum_a; r++) { int n = sum_a > room ? add[r] * room / sum_a : add[r]; w->want[r] += n; left -= n; }
+        }
         // THE MINES FIRST ([ai_base] mine_places_first (gone 2026-11-27: always on); the player 2026-11-22, his game at minute 157: both AIs short of gold
         // and iron, 26 and 34 thousand food in the bank, P3's gold mines worked by 0 to 4 of 6 - its iron needed 145
         // citizens for 36 places, and the cut went to food and wood): food and wood keep what they need (need_c), the
@@ -1050,6 +1141,7 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
             }
         }
         w->want[2] = (int)((float)left * wt[2] / (wt[2] + wt[3]) + 0.5f);
+        if (farms && w->want[2] < food) w->want[2] = food < left ? food : left;   // THE MINES BEFORE WOOD
         w->want[3] = left - w->want[2];
         // THE PATCHES FIRST (the player 2026-11-14: "the ai has a very slow start right now - the ai should focus a bit more on
         // the natural food resource patches early on, trying to fill them up with 6 citezens all time before anething
@@ -1062,7 +1154,15 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
         if (fplaces > nc) fplaces = nc;
         if (player_get_stock(pl, 2) >= WK_PATCH_BANK) fplaces = 0;
         int wood_keep = nc / 4 > 3 ? nc / 4 : 3;
-        for (int r = 3; r < 7 && w->want[2] < fplaces; r++) {
+        // ONCE IT FARMS the rule is for no more places than food needs, and nobody leaves a mine for them (the player 2026-12-19, of
+        // filling the mines before anything else: "Should be the case already, something went wrong?"): each finished field counts as a
+        // place, up to 88 on Plains, so every time the food fell under WK_PATCH_BANK most miners were called to the
+        // fields, and back a minute later
+        if (farms) {
+            if (fplaces > w->need_c[2]) fplaces = w->need_c[2];
+            if (wood_keep > w->need_c[3]) wood_keep = w->need_c[3];
+        }
+        for (int r = 3; r < (farms ? 4 : 7) && w->want[2] < fplaces; r++) {
             int spare = r == 3 ? w->want[r] - wood_keep : w->want[r];
             int take = fplaces - w->want[2] < spare ? fplaces - w->want[2] : spare;
             if (take <= 0) continue;
@@ -1070,7 +1170,10 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
         }
     }
     int moves = 0, xfers = 0;
+    float mx, my;
+    int overrun = muster_rally(idx, &mx, &my);
     g_wka.built = 0;   // the look's animals anew
+    int xfer_max = WK_XFER + w->idle / WK_XFER_IDLE;
     for (int pass = 0; pass < 2; pass++)   // the idle ones first, then those of a resource over its share
         for (int i = 0; i < nc; i++) {
             struct wk_cit *c = &cit[i];
@@ -1096,7 +1199,7 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
                 // ITS TERRITORY: a site at home; none there: another territory, while the look has changes left
                 int mk = -1, bk = -1, home = c->home;
                 ee_unit *site = home >= 0 && home < s->n ? wk_find(pl, rm, s, c->u, p, land, r, home, home, &mk, &bk) : NULL;
-                if (!site && xfers < WK_XFER && home >= 0 && home < s->n) {
+                if (!site && xfers < xfer_max && home >= 0 && home < s->n) {
                     short to[WK_XFER_T];
                     int tn = wk_reach(s, home, to, WK_XFER_T);
                     for (int k = 0; k < tn && !site; k++) {
@@ -1105,6 +1208,10 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
                         c->home = to[k]; xfers++; w->xfers++;
                         if (c->hk >= 0) w->home[c->hk].ter = to[k];
                     }
+                }
+                if (site && overrun) {   // WHERE THE FLIGHT TAKES THEM FROM (attack.c): nor by a way past the enemy
+                    ivec2 q = unit_get_tile(site);
+                    if (path_raided(pl, p.x, p.y, q.x, q.y)) site = NULL;
                 }
                 if (!site) { w->none[r]++; w->food_short += r == 2; continue; }
                 ee_goal *cg = unit_get_goal(c->u);
@@ -1163,7 +1270,7 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
                 T->t = now ? now : 1; T->n = 0;
                 for (int r = 0; r < s->n && T->n < 64; r++) {
                     if (g_ter.t[r].water || !wk_cost(s, (unsigned)r)) continue;
-                    ee_unit *tree = wk_tree(pl, s, g_ter.t[r].c, 24, r, 0);
+                    ee_unit *tree = wk_tree(pl, s, g_ter.t[r].c, 24, r, 0, -1);
                     if (!tree) continue;
                     T->e[T->n].land = area_id(unit_get_tile(tree), 2); T->e[T->n++].ter = r;
                 }
@@ -1213,28 +1320,33 @@ internal void work_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
 }
 // ... the territory with the most free work places at its last look and how many (0: none; not while it does not run)
 internal int work_free_places(unsigned idx, int *ter) {
-    uint32_t now = game_time(), t = g_wkfree[idx & 15].t;
-    *ter = g_wkfree[idx & 15].ter;
-    return t && now >= t && now - t <= 4 * WK_EVERY && *ter >= 0 ? g_wkfree[idx & 15].n : 0;
+    uint32_t now = game_time(), t = g_wkfree[pslot(idx)].t;
+    *ter = g_wkfree[pslot(idx)].ter;
+    return t && now >= t && now - t <= 4 * WK_EVERY && *ter >= 0 ? g_wkfree[pslot(idx)].n : 0;
 }
 // the citizens it found without work at its last look, -1 while it does not run (the game's computer player on)
 internal int work_idle(unsigned idx) {
-    struct wk_st *w = &g_wk[idx & 15];
+    struct wk_st *w = &g_wk[pslot(idx)];
     uint32_t now = game_time();
     return w->t && now >= w->t && now - w->t <= 4 * WK_EVERY ? w->idle : -1;
 }
 // the drop-offs by serial, the trees' and the lands' tables too: work_tick's time-went-back reset never fires once g_wk
 // is cleared, so a load found the last game's serials (another object behind one) and territory numbers of another map
 internal void work_new_game(void) {
-    memset(g_wk, 0, sizeof g_wk); memset(g_wn, 0, sizeof g_wn); memset(g_wkd, 0, sizeof g_wkd); memset(g_wkfree, 0, sizeof g_wkfree);
+    memset(g_wk, 0, sizeof g_wk); memset(g_wn, 0, sizeof g_wn); memset(g_wkeven, 0, sizeof g_wkeven); for (int i = 0; i < PLAYER_SLOTS; i++) { list_free(g_wkd[i].d); g_wkd[i].n = 0; g_wkd[i].t = 0; } memset(g_wkfree, 0, sizeof g_wkfree);
     memset(g_wkdrop, 0, sizeof g_wkdrop); memset(g_wkd_sent, 0, sizeof g_wkd_sent); memset(g_wkd_moved, 0, sizeof g_wkd_moved);
     memset(g_wkd_lapsed, 0, sizeof g_wkd_lapsed); memset(g_wkd_full, 0, sizeof g_wkd_full); memset(g_wkt, 0, sizeof g_wkt); memset(g_wkl, 0, sizeof g_wkl);
+}
+// what one more citizen brings a minute: on food or on wood, the less (0: not known yet)
+internal float wk_brings(unsigned idx) {
+    struct wk_need *q = &g_wn[pslot(idx)];
+    return q->n < 3 ? 0 : q->per_cit[2] < q->per_cit[3] ? q->per_cit[2] : q->per_cit[3];
 }
 // THE POOL for bunker.c's shelf: the citizens beyond what its resources need - sp[2], sp[3] those of them on food and
 // on wood (the ones a fortress may take), the return their sum; under 0: that many citizens short of the need (the
 // stashed are wanted back). 0 while the shares do not go by need yet or work.c has not looked for 30 s.
 internal int wk_pool(unsigned idx, int sp[7]) {
-    struct wk_st *w = &g_wk[idx & 15];
+    struct wk_st *w = &g_wk[pslot(idx)];
     uint32_t now = game_time();
     for (int r = 0; r < 7; r++) sp[r] = 0;
     if (!w->by_need || !w->t || now < w->t || now - w->t > 30000) return 0;

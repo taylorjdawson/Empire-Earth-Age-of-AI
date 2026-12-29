@@ -185,8 +185,6 @@
 #define CR_CREW_EXPOSED 6   // ... and in a tower's reach (the last enemy buildings under its towers: 9 citizens left and 9000 stone never went for them)
 #define CR_SCOUT_WAIT 180000   // a scout's walk to one place at most
 #define CR_SCOUT_AGAIN 300000  // a place looked at this recently is not scouted
-#define CR_OWN 1024
-#define CR_CAND 512
 internal struct cr_st {
     uint32_t t, start_t, end_t, laid_t, stood_t, log_t; int hp_stood;   // hp_stood: the target's hp when its first tower stood
     ee_unit *target; int tid, ttype, tower, exposed, lays; ivec2 tp;   // tower: the target is a defence; exposed: its spot in the target's reach; lays: foundations laid
@@ -199,7 +197,7 @@ internal struct cr_st {
     uint32_t rich_t; uint8_t mode, can, wood, prophets;   // THE MODE: rich_t since when the food comes in at CR_FOOD_BACK (0: it doesn't), can: a tower it can build, wood: wood to train soldiers with (ITS SOLDIERS), prophets: an enemy prophet known (THE STONE)
     uint32_t sl_t; unsigned slingers, ranges; ee_unit *range; int range_id;   // THE SLINGERS: the last order, soldiers ordered so far; the building for them laid (so far, the last)
     ee_unit *scout; int scout_id; uint32_t scout_t; ivec2 scout_to; unsigned scouted;   // THE SCOUT: one citizen out to find the enemy's buildings   // fed_t: the last look with the food at CR_FOOD_LOW or no stalemate (0: none yet); crew0: the crew at the start
-} g_cr[16];
+} g_cr[PLAYER_SLOTS];
 internal int bd_send(ee_player *pl, ee_unit *cit, ee_unit *building);   // build.c
 internal int bd_pays(ee_player *pl, int type, const int *com);
 // a unit of the creep's list still that unit (its serial: the address of one freed may be another's by now), its,
@@ -242,12 +240,12 @@ internal void cr_end(unsigned idx, struct cr_st *c, uint32_t now, const char *wh
                           idx, now / 60000.0, c->ttype, c->tp.x, c->tp.y, why ? "dropped:" : "done: its target is gone", (now - c->start_t) / 60000.0, c->ntow,
                           c->started, c->down, c->dropped);
     if (why && g_log) log_locked("# creep: P%u   why: %s\n", idx, why);
-    // dropped: its towers going up removed, refunded (vf24 (0, 0, 0), as towns.c removes a town's) - a foundation left
+    // dropped: its towers going up taken up, refunded (world.c foundation_take_up) - a foundation left
     // in another's land drew build.c's builders to it
     for (int k = 0; why && k < c->ntow; k++)
-        if (unit_same(c->tow[k], c->tow_id[k]) && !unit_is_built(c->tow[k])) unit_destroy(c->tow[k], 0, 0, 0);
+        if (unit_same(c->tow[k], c->tow_id[k]) && !unit_is_built(c->tow[k])) foundation_take_up(c->tow[k]);
     if (why && unit_same(c->temple, c->temple_id) && unit_alive(c->temple) && !unit_is_built(c->temple))
-        unit_destroy(c->temple, 0, 0, 0);
+        foundation_take_up(c->temple);
     c->temple = NULL; c->temple_id = 0; c->temple_t = 0;
     c->target = NULL; c->ntow = 0; c->ncrew = 0; c->end_t = now ? now : 1;
 }
@@ -547,7 +545,7 @@ internal void cr_retreat(ee_player *pl, struct cr_st *c, ee_build_mgr *bm) {
 }
 internal void reach_unbuilt(ee_player *pl, unsigned idx, struct cr_st *c);   // below
 internal void creep_tick(ee_player *pl, uint32_t now) {
-    unsigned idx = pl ? (unsigned)player_get_index(pl) & 15 : 0;
+    unsigned idx = pl ? pslot(player_get_index(pl)) : 0;
     struct cr_st *c = &g_cr[idx];
     if (!pl || GAME_AI(idx)) return;
     if (now < c->t) memset(c, 0, sizeof *c);
@@ -714,18 +712,18 @@ internal void creep_tick(ee_player *pl, uint32_t now) {
     // a new creep
     if (!ttype || !can_build(pl, ttype) || (c->end_t && now >= c->end_t && now - c->end_t < CR_AGAIN) || !c->mode) return;
     if (prio_refuses(pl, ttype) || !bd_pays(pl, ttype, g_bd_com[idx]) || workforce(pl) < CR_CREW_LOW) return;   // no min_workforce kept back: without food the economy only piles up stone (two AIs sat 400 minutes on 30000-54000 of it, 42 and 49 at work, min_workforce 40)
-    static ivec2 own[CR_OWN];
-    static struct { ee_unit *u; int d; } cand[CR_CAND];
+    static ivec2 *own;
+    static struct { ee_unit *u; int d; } *cand;
     int nown = 0, ncand = 0;
     FOR_PLAYER_UNITS(u, pl) {
-        if (nown >= CR_OWN) break;
+        if (!list_room(own, nown + 1)) break;
         ee_unit_type *td = unit_get_type_data(u);
         if (!td || !unit_alive(u) || !unit_on_map(u)) continue;
         int fam = unit_type_get_class_id(td);
         if ((class_is_building(fam)) && !is_wall(unit_type_get_id(td)) && unit_is_built(u)) own[nown++] = unit_get_tile(u);
     }
     if (!nown) return;
-    for (struct grid_it it = grid_it_all(1); grid_it_next(&it) && ncand < CR_CAND; ) {
+    for (struct grid_it it = grid_it_all(1); grid_it_next(&it) && list_room(cand, ncand + 1); ) {
         ee_unit *u = it.u;
         ee_player *o = unit_get_owner(u);
         int fam = it.td ? unit_type_get_class_id(it.td) : -1;
@@ -738,10 +736,10 @@ internal void creep_tick(ee_player *pl, uint32_t now) {
         cand[ncand].u = u; cand[ncand++].d = d;
     }
     // the crew's citizens: the free ones (gathering or idle), by their work (THE CREW'S CITIZENS)
-    static struct cr_free free_[2048];
+    static struct cr_free *free_;
     int nfree = 0;
     FOR_PLAYER_UNITS(u, pl) {
-        if (nfree >= 2048) break;
+        if (!list_room(free_, nfree + 1)) break;
         ee_unit_type *td = unit_get_type_data(u);
         if (!td || !is_citizen_type(unit_type_get_id(td)) || !(citizen_free(u, 0) || citizen_free(u, 1)) || cr_on_food(u)) continue;   // A CITIZEN ON FOOD stays
         free_[nfree].u = u; free_[nfree].p = unit_get_tile(u); free_[nfree++].rank = 0;
@@ -796,21 +794,21 @@ internal void creep_tick(ee_player *pl, uint32_t now) {
     }
 }
 // stations.c: THE MODE is on and a tower can be built - no push; a creep on - its crew's place, for its soldiers
-internal int creep_mode(unsigned idx) { const struct cr_st *c = &g_cr[idx & 15]; return c->mode && c->can && !GAME_AI(idx & 15); }
+internal int creep_mode(unsigned idx) { const struct cr_st *c = &g_cr[pslot(idx)]; return c->mode && c->can && !GAME_AI(pslot(idx)); }
 // THE STONE (the player 2026-11-29: "do the remaining citezens atleast go back to stone until they have enough for a
 // tower?" - they did not: work.c shares its citizens by what it needs, and a creep's price was none of that; an AI with
 // 5 citizens and 75 stone kept them on wood and gold, one with 3 ended 12 short of a tower): in the mode the priority
 // list's row "creep" holds the next tower's price, and a Temple's while an enemy prophet is known - work.c needs what
 // the bank has not got of it, so its citizens go to stone for it. Buildings may use it (the creep's own tower is one)
 internal void creep_hold(ee_player *pl, int r[7]) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     const struct cr_st *c = &g_cr[idx];
     int tt = cr_tower(pl);
     if (!creep_mode(idx) || !tt) return;
     for (int k = 2; k < 7; k++) r[k] += unit_cost(pl, tt, k) + (c->prophets && can_build(pl, UT(B_TEMPLE)) ? unit_cost(pl, UT(B_TEMPLE), k) : 0);
 }
-internal int creep_wood(unsigned idx) { const struct cr_st *c = &g_cr[idx & 15]; return creep_mode(idx) && c->wood; }
-internal int creep_guard(unsigned idx, ivec2 *at) { const struct cr_st *c = &g_cr[idx & 15]; if (!creep_mode(idx) || !c->target) return 0; *at = c->behind; return 1; }
+internal int creep_wood(unsigned idx) { const struct cr_st *c = &g_cr[pslot(idx)]; return creep_mode(idx) && c->wood; }
+internal int creep_guard(unsigned idx, ivec2 *at) { const struct cr_st *c = &g_cr[pslot(idx)]; if (!creep_mode(idx) || !c->target) return 0; *at = c->behind; return 1; }
 // NOT UNDER AN ENEMY'S GUNS: no building of the AI where a defence of an enemy it knows (threat_refresh: seen, or
 // remembered) takes it on by itself - within that defence's range + CR_OUT middle to middle (THE OUTER BORDER), a
 // building larger than a tower by its half more. Before, build.c laid a Settlement by a mine 3 tiles from an enemy
@@ -825,15 +823,15 @@ internal const struct defence *in_reach(unsigned idx, int type, int x, int y) {
     float half = (float)(unit_type_get_size(td) - 2) * 0.5f;
     for (int i = 0; i < TOWER_LINE_N; i++) if (ut_has(g_ut[k_tower_line[i]]) && g_ut[k_tower_line[i]] == type) half = 0.0f;   // a tower middle to middle, as the creep measures its spot
     if (half < 0.0f) half = 0.0f;
-    for (int k = 0; k < g_threat[idx & 15].n; k++) {
-        const struct defence *d = &g_threat[idx & 15].d[k];
+    for (int k = 0; k < g_threat[pslot(idx)].n; k++) {
+        const struct defence *d = &g_threat[pslot(idx)].d[k];
         float r = d->range + CR_OUT + half, dx = (float)(x - d->x), dy = (float)(y - d->y);
         if (dx * dx + dy * dy < r * r) return d;
     }
     return NULL;
 }
-internal unsigned g_reach_refused[16], g_reach_removed[16];
-internal uint32_t g_reach_logged[16];
+internal unsigned g_reach_refused[PLAYER_SLOTS], g_reach_removed[PLAYER_SLOTS];
+internal uint32_t g_reach_logged[PLAYER_SLOTS];
 internal void reach_log(unsigned idx, const char *what, int type, int x, int y, const struct defence *d) {
     uint32_t now = game_time();
     if (!g_log || (g_reach_logged[idx] && now >= g_reach_logged[idx] && now - g_reach_logged[idx] < 60000)) return;   // the first a minute
@@ -842,7 +840,7 @@ internal void reach_log(unsigned idx, const char *what, int type, int x, int y, 
                idx, now / 60000.0, type, x, y, what, d->type, d->x, d->y, (double)d->range, g_reach_refused[idx], g_reach_removed[idx]);
 }
 internal int lay_in_reach(ee_player *pl, int type, int x, int y) {
-    unsigned idx = pl ? (unsigned)player_get_index(pl) & 15 : 0;
+    unsigned idx = pl ? pslot(player_get_index(pl)) : 0;
     if (!pl || GAME_AI(idx)) return 0;
     threat_refresh(pl, game_time());
     const struct defence *d = in_reach(idx, type, x, y);
@@ -867,7 +865,7 @@ internal void reach_unbuilt(ee_player *pl, unsigned idx, struct cr_st *c) {
         ee_unit_type *td = unit_get_type_data(hit[k]);
         int type = unit_type_get_id(td), x = unit_get_x(hit[k]), y = unit_get_y(hit[k]);
         const struct defence *d = in_reach(idx, type, x, y);
-        unit_destroy(hit[k], 0, 0, 0);   // refunded (vf24 (0, 0, 0), as towns.c takes up a town's unbuilt)
+        foundation_take_up(hit[k]);
         g_reach_removed[idx]++;
         if (d) reach_log(idx, "taken up again", type, x, y, d);
     }

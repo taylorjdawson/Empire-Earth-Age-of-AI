@@ -15,9 +15,9 @@
 struct text_key { const char *key, *ph; };
 // k_sys: the system lines the player reads (mod/system.eeai)
 internal const struct text_key k_sys[] = {
-    { "now_enemy", "" }, { "now_ally", "" }, { "now_neutral", "" }, { "vassal_ask_lord", "" }, { "diplo_vassal", "" }, { "first_contact", "" },
+    { "now_enemy", "" }, { "now_ally", "" }, { "now_neutral", "" }, { "now_vassal", "" }, { "now_lord", "" }, { "vassal_ask_lord", "" }, { "vassal_truce", "" }, { "peace_mediated", "" }, { "mediated_broken", "" }, { "vassal_war", "names" }, { "vassal_peace", "names" }, { "diplo_vassal", "" }, { "first_contact", "" }, { "offer_by_stance", "" },
     { "block_peace", "ally" }, { "block_unity", "ally" }, { "veto_own", "ally" }, { "veto_block", "ally" },
-    { "alliance_offer", "wait_minutes" }, { "capitulation", "tribute" }, { "peace_offer", "" }, { "vassal_demand", "" }, { "vassal_demand_share", "share" }, { "tribute_sent", "tribute" }, { "spoils_share", "tribute" }, { "spoils_resented", "" },
+    { "alliance_offer", "" }, { "capitulation", "tribute" }, { "peace_offer", "" }, { "protection_offer", "" }, { "protection_offer_share", "share" }, { "vassal_demand", "" }, { "vassal_demand_share", "share" }, { "tribute_sent", "tribute" }, { "spoils_share", "tribute" }, { "spoils_resented", "" },
     { "victory_vassals", "" }, { "victory_none", "" }, { "victory_not_yet", "names" }, { "chat_unread", "" },
     { "chat_unanswered", "" }, { "chat_filtered", "" }, { "chat_nobody", "" }, { "chat_who", "names" },
     { "chat_down", "url" }, { "chat_busy", "" }, { "llm_down", "url error" }, { "llm_failed", "error" },
@@ -137,18 +137,19 @@ internal const char *x_code_placeholders(const char *file, const char *sec, cons
     if (!strcmp(sec, "lines")) return " tribute tribute_total ";   // a personality's line (line_ctx_init)
     return all;
 }
-// the names the code guarantees for a key (g_x_host.has): lord where only a vassal's texts are said (diplo.c: is_vassal;
+// the names the code guarantees for a key (g_x_host.has; !them: nobody there): lord where only a vassal's texts are said (diplo.c: is_vassal;
 // diplo_vassal the diplomacy screen's vassal rows)
 internal const char *x_code_has(const char *file, const char *sec, const char *key) {
     (void)file;
-    if (!strcmp(sec, "system") && (!strcmp(key, "vassal_ask_lord") || !strcmp(key, "diplo_vassal"))) return " lord ";
+    if (!*sec && !strcmp(key, "on_second()")) return " !them ";   // of no one (persona.c ON_SECOND)
+    if (!strcmp(sec, "system") && (!strcmp(key, "vassal_ask_lord") || !strcmp(key, "vassal_war") || !strcmp(key, "vassal_peace") || !strcmp(key, "diplo_vassal"))) return " lord ";
     if (!strcmp(sec, "prompt") && !strcmp(key, "terms_vassal")) return " lord ";
     if (!os_strcmpi(file, "language.eeai") && !strcmp(sec, "vassal_of")) return " lord ";   // used in diplo_vassal only
     return NULL;
 }
 // LANGUAGE.EEAI (base/words.c): a record per word, its entries the languages. The game's language's text or, while that
 // isn't there, the English goes to word() and to the system lines' and personalities' names, word.vassal (those take
-// expressions, so "Vassal of {lord}" is filled where such a name is used; {1} {2} are word_fill_w's).
+// expressions, so "Vassal of {lord}" is filled where such a name is used; {1} {2} are word_fill's).
 // A word may be another's instead of a record of its own - map_forest_size = size: that word in every language,
 // translated once where one word serves several places (a plain noun; a value that agrees with its noun - Small,
 // Strong - stays a record per place, its translations differ by the noun's gender). Inside the file the words are its
@@ -270,12 +271,12 @@ internal void texts_forget(void) {
     memset(g_word_en, 0, sizeof g_word_en);
     memset(g_word_alias_line, 0, sizeof g_word_alias_line);
 }
+#endif
 internal void prompt_free(struct persona *p) {
     for (int i = 0; p->prompt && i < N_TPL; i++) free(p->prompt[i]);
     free(p->prompt);
     p->prompt = NULL;
 }
-#endif
 internal void texts_load(void) {
     if (g_texts_loaded) return;
     g_texts_loaded = 1;
@@ -447,8 +448,8 @@ internal void texts_corpus(char *out, const char *path) {
     g_corpus = os_fopen(path, "wb");
     if (!g_corpus) { REPLY("error: cannot write %s\n", path); return; }
     int np = nplayers(), n0 = 0;
-    void *pls[16];
-    for (int j = 1; j < np && j < 16; j++) pls[j] = player_at(j);
+    void *pls[PLAYER_SLOTS];
+    for (int j = 1; j < np && j < PLAYER_SLOTS; j++) pls[j] = player_at(j);
     char tag[200];
     for (int pi = -1; pi < g_npersonas; pi++) {   // mod/computer.eeai, then the personalities
         struct persona *p = pi < 0 ? &g_computer : &g_personas[pi];
@@ -457,14 +458,14 @@ internal void texts_corpus(char *out, const char *path) {
         corpus_eval(tag, p->color, NULL, NULL, NULL, &p->vars, 0, 1);
         for (int k = 0; k < p->nstyle; k++) { os_sprintf(tag, "%s style %s", pf, p->style_key[k]); corpus_eval(tag, p->style_val[k], NULL, NULL, NULL, &p->vars, 1, 1); }
         ee_player *ai = NULL;   // its lines read its own fields, whoever speaks them (persona.c THE CORPUS'S INSTANCE)
-        for (int a = 1; a < np && a < 16 && !ai; a++) if (g_players[a] && pls[a]) ai = pls[a];
+        for (int a = 1; a < np && a < PLAYER_SLOTS && !ai; a++) if (g_players[a] && pls[a]) ai = pls[a];
         persona_corpus_as(p, ai);
-        for (int a = 1; a < np && a < 16; a++) {
+        for (int a = 1; a < np && a < PLAYER_SLOTS; a++) {
             if (!g_players[a] || !pls[a]) continue;
-            for (int b = 1; b < np && b < 16; b++) {
+            for (int b = 1; b < np && b < PLAYER_SLOTS; b++) {
                 if (b == a || !pls[b]) continue;
                 ee_player *third = NULL;
-                for (int t = 1; t < np && t < 16 && !third; t++) if (t != a && t != b && pls[t]) third = pls[t];
+                for (int t = 1; t < np && t < PLAYER_SLOTS && !third; t++) if (t != a && t != b && pls[t]) third = pls[t];
                 for (int k = 0; k < L_N; k++) {
                     snprintf(tag, sizeof tag, "%s P%d>P%d line %s", pf, a, b, k_lines[k].key);
                     corpus_eval(tag, p->line[k], pls[a], pls[b], third, &p->vars, 0, 0);
@@ -483,12 +484,12 @@ internal void texts_corpus(char *out, const char *path) {
         }
     }
     persona_corpus_as(NULL, NULL);   // what each AI says next: with its own fields
-    for (int a = 1; a < np && a < 16; a++) {   // what each AI would say: the line chosen (its source, the situation)
+    for (int a = 1; a < np && a < PLAYER_SLOTS; a++) {   // what each AI would say: the line chosen (its source, the situation)
         if (!g_players[a] || !pls[a]) continue;
-        for (int b = 1; b < np && b < 16; b++) {
+        for (int b = 1; b < np && b < PLAYER_SLOTS; b++) {
             if (b == a || !pls[b]) continue;
             ee_player *third = NULL;
-            for (int t = 1; t < np && t < 16 && !third; t++) if (t != a && t != b && pls[t]) third = pls[t];
+            for (int t = 1; t < np && t < PLAYER_SLOTS && !third; t++) if (t != a && t != b && pls[t]) third = pls[t];
             for (int k = 0; k < L_N; k++) {
                 uint32_t r0 = g_rnd, g0 = g_rnd_game;
                 g_rnd = 0x13579BDFu; g_rnd_game = 0x2468ACE0u;
@@ -508,12 +509,12 @@ internal void texts_corpus(char *out, const char *path) {
             }
         }
     }
-    for (int a = 1; a < np && a < 16; a++) {
+    for (int a = 1; a < np && a < PLAYER_SLOTS; a++) {
         if (!g_players[a] || !pls[a]) continue;
-        for (int b = 1; b < np && b < 16; b++) {
+        for (int b = 1; b < np && b < PLAYER_SLOTS; b++) {
             if (b == a || !pls[b]) continue;
             ee_player *third = NULL;
-            for (int t = 1; t < np && t < 16 && !third; t++) if (t != a && t != b && pls[t]) third = pls[t];
+            for (int t = 1; t < np && t < PLAYER_SLOTS && !third; t++) if (t != a && t != b && pls[t]) third = pls[t];
             for (int k = 0; k < g_vars_sys.n; k++) {
                 if (strchr(g_vars_sys.key[k], '(')) continue;
                 snprintf(tag, sizeof tag, "mod/system P%d>P%d vars %s", a, b, g_vars_sys.key[k]);

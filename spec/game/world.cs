@@ -1,3 +1,32 @@
+/// the game's one manager of the area effects - what a building or a unit gives those round it: healing, morale,
+/// immunity to calamities (a Temple's, kind 3) and to conversion, cloaking. Every 2 game seconds (0x663DBD, AoC
+/// 0x67B634) each unit's are applied anew and the list of all of them is made again
+[c_type("ee_area_effects")]
+unsafe struct EEAEManager
+{
+    /// every live area effect (a vector of references, EEAreaEffect*)
+    [offset(0x1C), found(c)]
+    void** effects_begin;
+
+    [offset(0x20), found(c)]
+    void** effects_end;
+
+    /// the list emptied - its references given back - and filled again from every player's units
+    [address((ee)0x00663CFF, (aoc)0x0067B576)]
+    [call_site("area_effects_rebuild", (ee)0x00663DE4, (aoc)0x0067B65B)]
+    extern void rebuild();
+
+    /// whether an effect of kind covers (x, y) for the player: any_side 1 asks the effect itself first (its vf8) and
+    /// takes the other test of whose it is, the list without's effects are passed over (0 none). The 2017 update says
+    /// so in al, AoC gives the effect (NULL none). Its two callers are every reader of the list: a tile's test (the
+    /// calamities' placement preview 0x5F436F, their targets, the AI's) and the marching icons' (AoC: that and a
+    /// tile's test behind one, 0x67B527 the other)
+    [address((ee)0x00663BC8, (aoc)0x0067B3D2)]
+    [call_site("area_effects_find", (ee)0x004DCF88, (aoc)0x0067B4BF)]
+    [call_site("area_effects_find", (ee)0x00663C97, (aoc)0x0067B543)]
+    extern uint32 find(int32 kind, float32 x, float32 y, int32 player, uint32 any_side, void* without);
+}
+
 /// a unit's graphics (EEGraphicObject, its stats' gfx and its vf21's; RTTI in a running game, every unit's)
 [c_type("ee_dmg_model")]
 unsafe struct EEGraphicObject
@@ -123,6 +152,11 @@ unsafe struct ee_game_data
     [offset(0x2EC), found(c)]
     int32 unit_limit_max;
 
+    /// record 34: the Wonders' countdown in seconds (1800 in both builds' data): the victory tracker's time left
+    /// (0x52C3F9, AoC 0x5372F9) counts it from the finishing of the team's winning Wonder
+    [offset(0x3C8), found(c)]
+    int32 wonder_s;
+
     /// the lowest and highest game speed, and the step of the + and - keys (EEUIEMGChangeGameSpeed::execute, their only
     /// reader; 0.5, 2.5 and 0.5 from the game's data)
     [offset(0x4B4), found(c)]
@@ -141,6 +175,7 @@ unsafe struct ee_game_data
 }
 
 /// the simulation, [api.world_clock] (EEPhysics)
+[vtable((ee)0x0082CB5C, (aoc)0x00842304)]
 unsafe struct EEPhysics
 {
     /// the game generator
@@ -243,6 +278,28 @@ unsafe struct EEPhysics
     [address((ee)0x00546C63, (aoc)0x00553082)]
     extern void step();
 
+    /// vf5: the world's write lock taken (TSReadWriteLock::WriteLock on the world's lock; the AoC decompilation:
+    /// EEPhysics::Lock) - the simulation's loop takes it round its steps and its idle
+    [slot(5)]
+    extern void @lock();
+
+    /// vf7: the simulation's idle, called by its loop while no step runs (the AoC decompilation: EEPhysics::Idle) - only
+    /// with the free camera on (game.free_camera: the scenario editor): under the world's write lock drain_input and
+    /// step_end. Its drain reads the communications (game.server) unchecked, so the editor's simulation uses them
+    /// between steps too (engine/clear_game.c)
+    [slot(7), address((ee)0x00546C3B, (aoc)0x0055305A)]
+    [vtable_site("physics_idle")]
+    extern void idle();
+
+    /// vf10: the world's write lock let go (the AoC decompilation: EEPhysics::Unlock)
+    [slot(10)]
+    extern void unlock();
+
+    /// the queued tick messages run (the AoC decompilation: EEPhysics::DrainInput): a tick message's players' inputs,
+    /// and the communications' counters (game.server +0x10 ...) bumped without a check that they exist
+    [address((ee)0x005470B0, (aoc)0x0055355C)]
+    extern void drain_input();
+
     /// a step's day/night cycle and the sky's light (step calls it each step): with day_cycle set the time of day moves
     /// on (day_carry), then the world's +0xB78 drifts by a random step (step_ms x 0.005) and goes to the engine's light
     /// (AoC the same code). Its only call is step's, where a step runs (not a paused game's): the call site is where a
@@ -293,6 +350,11 @@ unsafe struct EEWorld
     /// it) bound by it
     [offset(0xCC), found(c)]
     uint32 players_n;
+
+    /// the Wonders for victory of the game's setup, 0 none: 0x52C3A0 (AoC 0x5372A6) asks whether a team's finished
+    /// Wonders are that many (with the standard victory on: victory_check)
+    [offset(0xB88), found(c)]
+    int32 wonders_to_win;
 
     /// the players' count the game started with (the world's setup 0x52E7C8 sets it from the game state's +0x4F0, both
     /// builds): a save's players block (0x53EE8A, AoC the same offset) records it, and the load (0x53E2A3) takes the
@@ -427,9 +489,9 @@ unsafe struct EEWorld
 
     /// vf5: a unit's place in the world's x-sorted unit list after a move - thiscall(world, its handle: +0x30 the
     /// unit); out of the list (0x60xxxx unlink), the list walked from its old neighbours by the unit's tile x, linked in
-    /// again (0x628D34). A tile x past every unit's ends the walk with no node and the link reads NULL+8 (the
-    /// player's crash at 594.7 min, Empire Earth.exe+228D6F under a holder's unload; asg_queue.c: the same address
-    /// when a unit given back twice broke the list)
+    /// again (0x628D34). A unit out of the list (its node {NULL, NULL}) has no neighbour to start from and the link
+    /// reads NULL+8 (Empire Earth.exe+228D6F under a holder's unload; engine/offmap.c list_relink; asg_queue.c: the
+    /// same address when a unit given back twice broke the list)
     [slot(5), address((ee)0x005310B3, (aoc)0x0053C105)]
     [vtable_site("world_resort")]
     extern void resort(EEUnit* handle);

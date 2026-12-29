@@ -6,9 +6,10 @@
 // ground as it is: the cheapest set of tiles that, walled, cuts every walk from the town to the land around.
 // The window: FIT_W tiles round the base point. Outside: the ground further than FIT_FAR tiles from every building of
 // the town, and the ground nearer an enemy building it has seen than the town (two towns' rings never cross).
-// Inside for certain: the town (defence.c TOWNS BY WORTH: its buildings joined by short gaps, not its towers) and the mines its
-// citizens work by it, the way a citizen walks from the base point to each of them, and the open ground within
-// FIT_MARGIN steps of those (room to walk and to build: no piece is planned nearer). A tile's price: a wall piece
+// Inside for certain: the town (defence.c TOWNS BY WORTH: its buildings joined by short gaps, not its towers, not those
+// among another player's: THE MIXED BORDER, fit_window), a trusted ally's buildings joined to it alike (A TRUSTED
+// ALLY'S TOWN BESIDE IT, fit_window) and the mines its citizens work by it, the way a citizen walks from the base point
+// to each of them, and the open ground within FIT_MARGIN steps of those (room to walk and to build: no piece is planned nearer). A tile's price: a wall piece
 // FIT_WALL where one can stand, and a quarter more for every FIT_WALL tiles from the town (a neck far out only when
 // it is that much shorter); a tree FIT_TREE percent of a piece - no piece can stand there, it closes the line until
 // it is cut down (the piece laid then), but not to everyone: the player 2026-11-27, of the first version's half a
@@ -177,22 +178,22 @@ internal struct fit_plan {
     int hx, hy; uint8_t held_in[FIT_N / 8 + 1];   // the window it was made in and the tiles of it the line holds in, a bit each
     int nmine; int16_t mx[32], my[32];   // ONE PLAN (defence.c): the mines' tiles it holds in, at the last look - one a mine, about
     int st_runs, st_checks, st_price, st_bends[2], st_lone[2], st_no[6];   // STRAIGHT LINES at the last plan: stretches pulled straight, checks of the cut, the price added; bends and lone ones (posts) before and after
-} g_fit[16][RING_N];   // a town ring's slot each (defence.c TOWNS BY WORTH)
+} g_fit[PLAYER_SLOTS][RING_N];   // a town ring's slot each (defence.c TOWNS BY WORTH)
 internal void fit_ordered(unsigned idx, int slot, uint32_t now) {
-    struct fit_plan *fp = &g_fit[idx & 15][slot];
+    struct fit_plan *fp = &g_fit[pslot(idx)][slot];
     fp->run_t = now ? now : 1;
     if (!fp->begun_t) fp->begun_t = fp->run_t;
 }   // defence.c encl_lay: a run of the town ring
-internal int fit_begun(unsigned idx, int slot) { return g_fit[idx & 15][slot].run_t != 0; }
+internal int fit_begun(unsigned idx, int slot) { return g_fit[pslot(idx)][slot].run_t != 0; }
 internal int fit_mine_in(unsigned idx, int slot, int x, int y) {   // ONE PLAN: a mine by x, y (its middle) held in by the plan
-    const struct fit_plan *fp = &g_fit[idx & 15][slot];
+    const struct fit_plan *fp = &g_fit[pslot(idx)][slot];
     for (int i = 0; fp->n && i < fp->nmine; i++) if (abs(fp->mx[i] - x) <= 3 && abs(fp->my[i] - y) <= 3) return 1;
     return 0;
 }
-internal int fit_ungated(unsigned idx, int slot) { return g_fit[idx & 15][slot].ungated; }   // ITS GATES FROM THE START: ways without a gate - not laid
-internal int fit_chosen(unsigned idx, int slot) { return g_fit[idx & 15][slot].run_t || g_fit[idx & 15][slot].wait_t; }
-internal void fit_waits(unsigned idx, int slot, uint32_t now) { if (!g_fit[idx & 15][slot].wait_t) g_fit[idx & 15][slot].wait_t = now ? now : 1; }   // defence.c encl_walls: the ring that waits for its stone
-internal void fit_clear(unsigned idx, int slot) { memset(&g_fit[idx & 15][slot], 0, sizeof g_fit[0][0]); }   // its town gone: no plan
+internal int fit_ungated(unsigned idx, int slot) { return g_fit[pslot(idx)][slot].ungated; }   // ITS GATES FROM THE START: ways without a gate - not laid
+internal int fit_chosen(unsigned idx, int slot) { return g_fit[pslot(idx)][slot].run_t || g_fit[pslot(idx)][slot].wait_t; }
+internal void fit_waits(unsigned idx, int slot, uint32_t now) { if (!g_fit[pslot(idx)][slot].wait_t) g_fit[pslot(idx)][slot].wait_t = now ? now : 1; }   // defence.c encl_walls: the ring that waits for its stone
+internal void fit_clear(unsigned idx, int slot) { memset(&g_fit[pslot(idx)][slot], 0, sizeof g_fit[0][0]); }   // its town gone: no plan
 internal struct {
     int x0, y0, start, wade, wade_wall;   // wade: its open tiles under shallow water; those a wall may stand on
     uint8_t cls[FIT_N], dt[FIT_N], de[FIT_N], dm[FIT_N]; uint16_t f[FIT_N]; float hgt[FIT_N];   // dt, de, dm: tiles to the town's nearest building, to the nearest enemy building seen, to its nearest mine inside (255: none)
@@ -873,7 +874,7 @@ internal int fit_gate_near(const struct fit_plan *fp, int x, int y) {
     for (int g = 0; g < fp->ngate; g++) if (ivec2_dist2(iv2(fp->gate[g].x, fp->gate[g].y), iv2(x, y)) < a2) return 1;
     for (int p = 0; p < fp->npin; p++) if (ivec2_dist2(iv2(fp->pin[p].x, fp->pin[p].y), iv2(x, y)) < a2) return 1;
     for (int s = 0; fp->pl && s < RING_N; s++) {
-        const struct fit_plan *o = &g_fit[player_get_index(fp->pl) & 15][s];
+        const struct fit_plan *o = &g_fit[pslot(player_get_index(fp->pl))][s];
         if (o == fp || !o->n || o->pl != fp->pl) continue;
         for (int g = 0; g < o->ngate; g++) {
             int lx = o->gate[g].x - g_fitw.x0, ly = o->gate[g].y - g_fitw.y0;
@@ -902,7 +903,7 @@ internal int fit_gates(ee_player *pl, struct fit_plan *fp, struct encl_scan *s, 
     // GATES APART: a gate its other towns' plans have where this line runs too (its five tiles on the cut) is this
     // plan's as well - the ways go through it, and fit_gate_near keeps a second one from beside it
     for (int t = 0; fp->pl && t < RING_N; t++) {
-        const struct fit_plan *o = &g_fit[player_get_index(fp->pl) & 15][t];
+        const struct fit_plan *o = &g_fit[pslot(player_get_index(fp->pl))][t];
         if (o == fp || !o->n || o->pl != fp->pl) continue;
         for (int g = 0; g < o->ngate && fp->ngate < FIT_GATES; g++) {
             int ux = k_gate_step[o->gate[g].dir][0], uy = k_gate_step[o->gate[g].dir][1], on = 1, have = 0;
@@ -1073,7 +1074,44 @@ internal void fit_coast(const struct encl_scan *s, int n) {
         else if (g_fitw.isl[i] == FI_LAND) g_fitw.f[i] |= FF_PROT;
     }
 }
-internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, struct encl_scan *s, ivec2 b, ee_map *map, int n, uint32_t now, int *pheld, int *pmines) {
+internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, struct encl_scan *s, ivec2 b, ee_map *map, int n, uint32_t now, int *pheld, int *pmines, int *pally, int *pbord) {
+    // THE MIXED BORDER (the player 2026-12-25, of two neighbours at peace whose towns had grown into each other, each ring
+    // halfway to the other's buildings and so a tile or two round every house, a maze of walls side by side: "mixed areas
+    // like that are usualy borders, maybe the ai should count the as unsafe and border other tow towards them, but dont
+    // try to "protect" the border area itself"): a building of its own with another player's within RING_LINK - one the
+    // ring keeps halfway to (s->eb: an enemy's seen, an ally's not trusted, a neighbour's at peace), not a tower: a
+    // settlement's - is the border's, not the town's. Not inside for certain, nor the mines by it alone, nor the ways to it;
+    // the halfway then runs between the rest of the town and the other's, and the border's buildings lie outside it or
+    // inside as the cut falls (a gate towards them, as to any building of its beyond the line). The base point at the
+    // border: moved to the town's building nearest it that isn't; a town that is all border gets no plan.
+    static uint8_t *bord;
+    static ivec2 *fb;
+    static uint8_t *fsz;
+    int nfb = 0, nbord = 0;
+    for (int k = 0; k < s->neb; k++)   // the others' settlements by the window
+        if (s->esz[k] && abs(s->eb[k].x - b.x) <= FIT_H + RING_LINK + 16 && abs(s->eb[k].y - b.y) <= FIT_H + RING_LINK + 16 && list_room(fsz, nfb + 1)) {
+            fsz[nfb] = s->esz[k];
+            list_add(fb, nfb, s->eb[k]);
+        }
+    if (s->nb && !list_room(bord, s->nb)) return 0;
+    for (int i = 0; i < s->nb; i++) {
+        bord[i] = 0;
+        if (abs(s->b[i].x - b.x) > FIT_H || abs(s->b[i].y - b.y) > FIT_H) continue;
+        for (int k = 0; k < nfb && !bord[i]; k++) bord[i] = tn_gap(s->b[i], s->bs[i], fb[k], fsz[k]) <= RING_LINK;
+        nbord += bord[i];
+    }
+    if (nbord) {
+        int at = -1, ad = 0, core = -1, cd = 0;
+        for (int i = 0; i < s->nb; i++) {
+            if (!e->island && g_tn_cl[i] != e->cl) continue;
+            int d = tn_gap(s->b[i], s->bs[i], b, 1);
+            if (at < 0 || d < ad) { at = i; ad = d; }
+            if (!bord[i] && !s->btower[i] && abs(s->b[i].x - b.x) <= RING_SPAN && abs(s->b[i].y - b.y) <= RING_SPAN && (core < 0 || d < cd)) { core = i; cd = d; }
+        }
+        if (core < 0) { *pbord = nbord; return 0; }
+        if (at >= 0 && bord[at]) b = iv2(s->b[core].x + s->bs[core] / 2, s->b[core].y + s->bs[core] / 2);
+    }
+    *pbord = nbord;
     fit_grid(pl, e, b, map, n, now);
     if (g_fitw.start < 0) return 0;
     for (int j = 0; j < fp->n; j++)   // the kept plan's line shut, but for its gates: the town's ways inside it (fit_protect)
@@ -1088,7 +1126,50 @@ internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, stru
     for (int i = 0; i < s->nb; i++)   // the town: its town of the scan (TOWNS BY WORTH), within RING_SPAN of its anchor - an island's: its buildings on it but the docks
         in[i] = g_fitw.island ? fit_on_island(s->b[i].x, s->b[i].y) : g_tn_cl[i] == e->cl && abs(s->b[i].x - b.x) <= RING_SPAN && abs(s->b[i].y - b.y) <= RING_SPAN;   // ONE RING AN AREA: the whole joined town
     g_fitw.f[g_fitw.start] |= FF_STREET;
-    for (int i = 0; i < s->nb; i++) if (in[i]) { fit_protect(s->b[i].x, s->b[i].y, s->bs[i], 0); held++; }
+    // THE MIXED BORDER's buildings: not wrapped in below (MINES AND BUILDINGS), and in the line's way as the other's are,
+    // a piece's price - priced never, as the town's are, they stood in the outside beside a way of the town and no cut
+    // was left (the player's main town of 450 buildings: 3 plans of 3 without one). What is left of the town worth less
+    // than a ring (RING_WORTH: the player's town of 94 buildings, 4 of them not at the border): no plan.
+    static uint8_t bm[FIT_N];
+    int core = 0;
+    memset(bm, 0, sizeof bm);
+    for (int i = 0; i < s->nb; i++) if (in[i] && !bord[i]) core += s->bw[i];
+    if (nbord && core < RING_WORTH) return 0;
+    for (int i = 0; i < s->nb; i++) {
+        if (bord[i]) {
+            for (int y = s->b[i].y; y < s->b[i].y + s->bs[i]; y++)
+                for (int x = s->b[i].x; x < s->b[i].x + s->bs[i]; x++) {
+                    if (!fit_has(x, y)) continue;
+                    int j = fit_i(x, y);
+                    bm[j] = 1;
+                    if (g_fitw.f[j] & FF_BLD) g_fitw.f[j] = (uint16_t)((g_fitw.f[j] & ~FF_BLD) | FF_OTHER);
+                }
+        } else if (in[i]) { fit_protect(s->b[i].x, s->b[i].y, s->bs[i], 0); held++; }
+    }
+    {   // A TRUSTED ALLY'S TOWN BESIDE IT (the player 2026-12-23, of two allies' towns 7 tiles apart, each ring fitted round its
+        // own and running between the other's buildings, a maze of walls: "wtf is that?"): its buildings joined to the town by
+        // gaps of RING_LINK at most - an ally's building joined joins the next - are the town's here, inside for certain.
+        // Both allies then plan one ring round both towns, each on the other's pieces (SHARED BORDERS: its walls as its own).
+        // An ally not trusted yet is an enemy here: each ring halfway (defence.c encl_scan_unit, diplo.c TRUST).
+        static uint8_t *aj;
+        static int *aq;
+        int t = 0, h = 0, na = 0;
+        if (s->nab && list_room(aj, s->nab) && list_room(aq, s->nab)) {
+            for (int k = 0; k < s->nab; k++) {
+                ivec2 a = s->ab[k];
+                aj[k] = !fit_has(a.x, a.y) || abs(a.x - b.x) > RING_SPAN || abs(a.y - b.y) > RING_SPAN || (g_fitw.island && !fit_on_island(a.x, a.y));   // 1: never
+                for (int i = 0; i < s->nb && !aj[k]; i++)
+                    if (in[i] && !bord[i] && !s->btower[i] && tn_gap(s->b[i], s->bs[i], a, s->asz[k]) <= RING_LINK) { aj[k] = 2; aq[t++] = k; }
+            }
+            while (h < t) {
+                int c = aq[h++];
+                for (int k = 0; k < s->nab; k++)
+                    if (!aj[k] && tn_gap(s->ab[c], s->asz[c], s->ab[k], s->asz[k]) <= RING_LINK) { aj[k] = 2; aq[t++] = k; }
+            }
+            for (int k = 0; k < t; k++) { fit_protect(s->ab[aq[k]].x, s->ab[aq[k]].y, s->asz[aq[k]], 0); na++; }
+        }
+        *pally = na;
+    }
     void *cm = player_get_civ_mgr(pl);
     ee_resource_mgr *rm = cm ? civ_mgr_get_resource_mgr(cm) : NULL;
     for (int r = 4; rm && r < 7; r++) {   // the mines its citizens work near the town
@@ -1101,7 +1182,7 @@ internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, stru
             ee_unit_type *td = unit_get_type_data(site);
             int sz = td ? unit_type_get_size(td) : 1, x0 = unit_get_x(site), y0 = unit_get_y(site), by_town = 0;
             if (sz < 1 || sz > 16) sz = 1;
-            for (int i = 0; i < s->nb && !by_town; i++) by_town = in[i] && abs(s->b[i].x - x0) <= RING_MINE && abs(s->b[i].y - y0) <= RING_MINE;
+            for (int i = 0; i < s->nb && !by_town; i++) by_town = in[i] && !bord[i] && abs(s->b[i].x - x0) <= RING_MINE && abs(s->b[i].y - y0) <= RING_MINE;
             if (!by_town || !fit_has(x0, y0) || (g_fitw.f[fit_i(x0, y0)] & FF_PROT) || (g_fitw.island && !fit_on_island(x0, y0))) continue;
             fit_protect(x0, y0, sz, 1); mines++;
         }
@@ -1109,7 +1190,7 @@ internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, stru
     fit_spread(FF_PROT, NULL, 0, g_fitw.dt);
     int wrap = 0;
     for (int i = 0; i < FIT_N; i++)   // MINES AND BUILDINGS: the mines and its other buildings within RING_MINE of the town inside
-        if ((g_fitw.f[i] & (FF_MINE | FF_BLD)) && !(g_fitw.f[i] & FF_PROT) && g_fitw.dt[i] <= RING_MINE && (!g_fitw.island || fit_on_island(g_fitw.x0 + i % FIT_W, g_fitw.y0 + i / FIT_W))) {
+        if ((g_fitw.f[i] & (FF_MINE | FF_BLD)) && !(g_fitw.f[i] & FF_PROT) && !bm[i] && g_fitw.dt[i] <= RING_MINE && (!g_fitw.island || fit_on_island(g_fitw.x0 + i % FIT_W, g_fitw.y0 + i / FIT_W))) {
             fit_protect(g_fitw.x0 + i % FIT_W, g_fitw.y0 + i / FIT_W, 1, (g_fitw.f[i] & FF_MINE) != 0);
             wrap++;
         }
@@ -1118,10 +1199,10 @@ internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, stru
     if (wrap) fit_spread(FF_PROT, NULL, 0, g_fitw.dt);
     fit_spread(FF_MSRC, NULL, 0, g_fitw.dm);
     {   // the enemy's buildings: each line keeps halfway to them
-        static ivec2 away[2560];
-        unsigned pi = (unsigned)player_get_index(pl) & 15;
+        static ivec2 *away;
+        unsigned pi = pslot(player_get_index(pl));
         int nf = 0;
-        for (int i = 0; i < s->neb && nf < 2560; i++) away[nf++] = s->eb[i];
+        for (int i = 0; i < s->neb; i++) list_add(away, nf, s->eb[i]);
         fit_spread(0, away, nf, g_fitw.de);
         // SHARED BORDERS (the player 2026-12-02, of two of its towns' rings each drawn by the halfway between them, two
         // walls side by side: "do the shared border next"): its other ringed towns' ground is outside only behind their
@@ -1133,11 +1214,11 @@ internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, stru
         static int16_t oq[FIT_N];
         memset(g_fitw.oin, 0, FIT_N);
         int no = 0, h = 0;
-        for (int i = 0; i < s->nb && no < 2560; i++) {
+        for (int i = 0; i < s->nb; i++) {
             if (g_tn_cl[i] < 0 || g_tn_cl[i] == e->cl) continue;
             int other = 0;
             for (int r = 0; r < RING_N && !other; r++) other = r != e->slot && g_encs[pi][r].worth && g_encs[pi][r].cl == g_tn_cl[i];
-            if (other) away[no++] = s->b[i];
+            if (other) list_add(away, no, s->b[i]);
         }
         if (no) {
             fit_spread(0, away, no, g_fitw.dn);
@@ -1160,7 +1241,7 @@ internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, stru
         }
     }
     for (int r = 0; r < RING_N; r++) {   // THE FIRST BEGUN OWNS ITS GROUND
-        const unsigned pi = (unsigned)player_get_index(pl) & 15;
+        const unsigned pi = pslot(player_get_index(pl));
         const struct fit_plan *o = &g_fit[pi][r];
         if (!fit_before(pi, e, r)) continue;
         for (int i = 0; i < FIT_N; i++) if (fit_holds(o, g_fitw.x0 + i % FIT_W, g_fitw.y0 + i / FIT_W)) g_fitw.oin[i] = 1;
@@ -1172,7 +1253,7 @@ internal int fit_window(ee_player *pl, struct fit_plan *fp, struct encl *e, stru
         if ((g_fitw.isl[i] & 15) == FI_SEA || ((g_fitw.isl[i] & FI_PSINK) && g_fitw.cls[i] != FC_NONE)) g_fitw.f[i] |= FF_SNK;
     {   // COMMITTED: in an enemy tower's reach outside too - no builder goes there (encl_lay
         // skips it: an AI's line under a neighbour's tower waited 510-690 looks a game for its last pieces, then gave up)
-        unsigned pi = (unsigned)player_get_index(pl) & 15;
+        unsigned pi = pslot(player_get_index(pl));
         threat_refresh(pl, now);
         for (int i = 0; g_threat[pi].n && i < FIT_N; i++)
             if (g_fitw.cls[i] != FC_NONE && !(g_fitw.f[i] & FF_SNK) && tower_covers(pi, (float)(g_fitw.x0 + i % FIT_W), (float)(g_fitw.y0 + i / FIT_W))) g_fitw.f[i] |= FF_SNK;
@@ -1227,10 +1308,10 @@ internal void fit_plan(ee_player *pl, unsigned idx, struct encl *e, struct encl_
     struct fit_plan *fp = &g_fit[idx][e->slot];
     ee_map *map = game_map();
     LARGE_INTEGER hz, t0, t1;
-    int held = 0, mines = 0;
+    int held = 0, mines = 0, ally = 0, bord = 0;
     os_perf_freq(&hz); os_perf_count(&t0);
     if (fp->pl != pl) { memset(fp, 0, sizeof *fp); fp->pl = pl; }
-    if (!map || b.x < 0 || b.y < 0 || b.x >= n || b.y >= n || !fit_window(pl, fp, e, s, b, map, n, now, &held, &mines)) return;
+    if (!map || b.x < 0 || b.y < 0 || b.x >= n || b.y >= n || !fit_window(pl, fp, e, s, b, map, n, now, &held, &mines, &ally, &bord)) return;
     int why = !fp->plans ? 1 : fit_valid(fp);
     // ROOM TO GROW: a town past its line planned for again once it grew (by a twentieth of its worth) - a town of 104
     // buildings that no plan could hold was planned anew every look, 15-25 plans in the last 20 minutes
@@ -1245,7 +1326,7 @@ internal void fit_plan(ee_player *pl, unsigned idx, struct encl *e, struct encl_
         else fp->stalled++;
     }
     for (int r = 0; r < RING_N && !why && fp->n && !fp->run_t; r++)   // THE FIRST BEGUN OWNS ITS GROUND
-        if (fit_before(idx & 15, e, r) && g_fit[idx & 15][r].begun_t > fp->plan_t && abs(g_fit[idx & 15][r].hx - g_fitw.x0) < FIT_W && abs(g_fit[idx & 15][r].hy - g_fitw.y0) < FIT_W) why = 6;
+        if (fit_before(pslot(idx), e, r) && g_fit[pslot(idx)][r].begun_t > fp->plan_t && abs(g_fit[pslot(idx)][r].hx - g_fitw.x0) < FIT_W && abs(g_fit[pslot(idx)][r].hy - g_fitw.y0) < FIT_W) why = 6;
     if (why && fp->run_t && !fp->open) fp->closed++;
     int chosen = !why && (fp->run_t || fp->wait_t), planned = 0;   // kept being laid or waited for (else planned anew below)
     if (why || fp->margin < base) fp->margin = base;
@@ -1290,7 +1371,7 @@ internal void fit_plan(ee_player *pl, unsigned idx, struct encl *e, struct encl_
         int x = fp->x[j], y = fp->y[j];
         if (!fit_has(x, y)) continue;
         int i = fit_i(x, y), c = g_fitw.cls[i];
-        if (c != FC_OWN && fit_owned(idx & 15, e, x, y)) { owned++; continue; }   // THE FIRST BEGUN OWNS ITS GROUND: not laid
+        if (c != FC_OWN && fit_owned(pslot(idx), e, x, y)) { owned++; continue; }   // THE FIRST BEGUN OWNS ITS GROUND: not laid
         for (int dy = -1; dy <= 1; dy++)
             for (int dx = -1; dx <= 1; dx++) {
                 int bx = x + dx - e->box_x, by = y + dy - e->box_y;
@@ -1315,9 +1396,9 @@ internal void fit_plan(ee_player *pl, unsigned idx, struct encl *e, struct encl_
         int pin_gates = 0;
         for (int p = 0; p < fp->npin; p++) for (int g = 0; g < fp->ngate; g++) pin_gates += fp->gate[g].x == fp->pin[p].x && fp->gate[g].y == fp->pin[p].y;
         fp->log_t = now ? now : 1;
-        fprintf(g_log, "# ring: P%u at %.1f min: town %d at %d,%d worth %d, fitted %d steps out (%s; plan %u, %u without a cut, %u looks a plan that no longer held was kept) round %d buildings and %d mines by them - %d tiles: %d to wall, %d walled, %d under trees, %d under other things; "
+        fprintf(g_log, "# ring: P%u at %.1f min: town %d at %d,%d worth %d, fitted %d steps out (%s; plan %u, %u without a cut, %u looks a plan that no longer held was kept) round %d buildings (%d more of trusted allies, %d of its own at the mixed border left out) and %d mines by them - %d tiles: %d to wall, %d walled, %d under trees, %d under other things; "
                 "price %d; %d gates, %d of them at the %d places chosen for one (%u such made, %u with their gate standing, %u given up), %d ways left without one (so far no run of five on the line %u, not level %u, no open ground on both sides %u; through the gate beside %u); the town shut off from the land around at %u of %u looks since its walls began; %d open tiles of the window under shallow water, a wall can stand on %d; %u us (the longest %u)\n",
-                idx, now / 60000.0, e->slot, e->ax, e->ay, e->worth, fp->margin, whys[why < 7 ? why : 0], fp->plans, fp->fails, fp->held, held, mines, fp->n, fp->open, fp->stand, fp->trees, fp->objs, fp->cost, fp->ngate, pin_gates, fp->npin, fp->pins, fp->pins_done, fp->pins_lost, fp->nogate,
+                idx, now / 60000.0, e->slot, e->ax, e->ay, e->worth, fp->margin, whys[why < 7 ? why : 0], fp->plans, fp->fails, fp->held, held, ally, bord, mines, fp->n, fp->open, fp->stand, fp->trees, fp->objs, fp->cost, fp->ngate, pin_gates, fp->npin, fp->pins, fp->pins_done, fp->pins_lost, fp->nogate,
                 fp->ng_line, fp->ng_level, fp->ng_sides, fp->beside, fp->shut, fp->looks, g_fitw.wade, g_fitw.wade_wall, fp->us, fp->us_max);
         fprintf(g_log, "# ring: P%u town %d committed: %s; plans laid to their last piece %u, given up after %u min without a run %u\n", idx, e->slot,
                             !fp->open ? "laid" : fp->run_t ? "being laid" : "waits for its stone", fp->closed, FIT_STALL / 60000, fp->stalled);

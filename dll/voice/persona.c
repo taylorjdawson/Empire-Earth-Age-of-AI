@@ -10,12 +10,12 @@
 //       name = "Merchant Benedict"     the player's name in the game (replaces "Computer"; empty = keep)
 //       color = ["yellow", "lightyellow"]  favoured colours on random maps
 //       aggression = 80%               the traits 0%-100%: aggression loyalty pride greed forgiveness caution talk
-//       character = "..."              for the language model (llm.c)
+//       character => "..."             for the language model (llm.c)
 //   }
 //   rich = me.stock > 5000             a name outside the records (vars): an expression for its lines, before
 //                                      mod/system.eeai's
 //   lines = {                          English (other languages: a file of their own, at the release)
-//       war_declared => ["Variant one", opinion < -50 ? "Variant two {them}"]   any expression: one string, a list ...
+//       they_declare_war => ["Variant one", opinion < -50 ? "Variant two {them}"]   any expression: one string, a list ...
 //   }
 //   decide = {                         its decisions as expressions (persona_decide; mod/computer.eeai's the base)
 //       peace_score => opinion + ...   a number; a key it has none of: its includes', else the built-in rule
@@ -46,42 +46,95 @@ internal const char *const k_trait_keys[T_N] = { "aggression", "loyalty", "pride
 // doesn't tell them that it attacks someone else. With [general] ai_debug_chat=debug or status (debug) every line shows, marked.
 enum audience { A_ALL, A_ALLIES, A_NAME };
 internal const struct { const char *key; int chance, cooldown; enum audience aud; } k_lines[L_N] = {
-    { "greeting", 60, 0, A_ALL },             { "war_declared", 100, 20, A_NAME },     { "betrayed", 100, 20, A_NAME },
-    { "peace_accept", 100, 0, A_NAME },       { "peace_refuse", 100, 60, A_NAME },     { "alliance_offer", 100, 0, A_NAME },
-    { "offer_accepted", 100, 0, A_NAME },     { "offer_withdrawn", 100, 0, A_NAME },   { "betray", 100, 0, A_NAME },
-    { "tribute_thanks", 100, 20, A_NAME },    { "tribute_small", 100, 60, A_NAME },    { "attack", 40, 300, A_ALLIES },
-    { "under_attack", 60, 240, A_ALLIES },    { "building_lost", 25, 180, A_ALLIES },  { "epoch_up", 50, 60, A_ALL },
-    { "enemy_ahead", 40, 600, A_ALLIES },     { "winning", 40, 600, A_NAME },          { "losing", 50, 600, A_ALLIES },
-    { "desperate", 100, 0, A_ALLIES },        { "enemy_defeated", 80, 30, A_ALL },     { "ally_defeated", 80, 30, A_ALLIES },
-    { "defeated", 100, 0, A_ALL },            { "wonder_threat", 100, 60, A_ALL },     { "wonder_help", 100, 60, A_ALLIES },
-    { "wonder_nohelp", 100, 60, A_ALLIES },   { "help_land", 100, 30, A_ALLIES },      { "help_air", 100, 30, A_ALLIES },
-    { "help_naval", 100, 30, A_ALLIES },      { "help_none", 100, 30, A_ALLIES },      { "surrender", 100, 0, A_ALL },
-    { "capitulate", 100, 0, A_NAME },         { "capitulate_accepted", 100, 0, A_NAME }, { "capitulate_refused", 100, 0, A_NAME },
-    { "attack_threat", 60, 300, A_NAME },     { "all_submitted", 100, 0, A_NAME },     { "other_victory", 100, 0, A_ALL },
-    { "block_refuse", 100, 60, A_NAME },      { "block_refuse_own", 100, 60, A_NAME },  { "vassal_grumble", 100, 60, A_NAME },
-    { "ask_lord", 100, 60, A_NAME },          { "territory_taken", 60, 180, A_NAME },  { "territory_lost", 60, 180, A_NAME },
-    { "territory_held", 50, 300, A_NAME },    { "landing", 70, 300, A_NAME },          { "title", 100, 0, A_ALL },
-    { "demand_vassal", 100, 0, A_NAME },      { "demand_submit", 100, 0, A_NAME },     { "demand_defy", 100, 0, A_NAME },
-    { "demand_accepted", 100, 0, A_NAME },    { "break_peace", 100, 0, A_NAME },       { "threaten", 100, 0, A_NAME },
-    { "threat_yield", 100, 0, A_NAME },       { "threat_defy", 100, 0, A_NAME },       { "ally_ultimatum", 100, 0, A_NAME },
-    { "ally_left", 100, 0, A_NAME },          { "spoils_denied", 100, 0, A_NAME },     { "spoils_shared", 100, 0, A_NAME },
-    { "alliance_ended", 100, 0, A_NAME },     { "vassal_resents", 100, 900, A_NAME },
-    { "ally_idle", 100, 900, A_NAME },             { "trade_offer", 100, 0, A_NAME },      { "offer_spurned", 100, 0, A_NAME },
-    { "offer_settled", 100, 0, A_NAME },
+    { "greeting", 60, 0, A_ALL }, { "they_declare_war", 100, 20, A_NAME }, { "they_betray", 100, 20, A_NAME },
+    { "accept_peace", 100, 0, A_NAME }, { "refuse_peace", 100, 60, A_NAME }, { "offer_alliance", 100, 0, A_NAME },
+    { "they_accept_alliance", 100, 0, A_NAME }, { "they_ignore_offer", 100, 0, A_NAME }, { "betray", 100, 0, A_NAME },
+    { "they_send_tribute", 100, 20, A_NAME }, { "they_send_small_tribute", 100, 60, A_NAME },
+    { "attack", 40, 300, A_ALLIES }, { "under_attack", 60, 240, A_ALLIES }, { "building_lost", 25, 180, A_ALLIES },
+    { "epoch_up", 50, 60, A_ALL }, { "enemy_ahead", 40, 600, A_ALLIES }, { "winning", 40, 600, A_NAME },
+    { "losing", 50, 600, A_ALLIES }, { "desperate", 100, 0, A_ALLIES }, { "enemy_defeated", 80, 30, A_ALL },
+    { "ally_defeated", 80, 30, A_ALLIES }, { "defeated", 100, 0, A_ALL }, { "wonder_threat", 100, 60, A_ALL },
+    { "wonder_help", 100, 60, A_ALLIES }, { "wonder_nohelp", 100, 60, A_ALLIES }, { "help_land", 100, 30, A_ALLIES },
+    { "help_air", 100, 30, A_ALLIES }, { "help_naval", 100, 30, A_ALLIES }, { "help_none", 100, 30, A_ALLIES },
+    { "surrender", 100, 0, A_ALL }, { "capitulate", 100, 0, A_NAME }, { "they_accept_capitulation", 100, 0, A_NAME },
+    { "they_refuse_capitulation", 100, 0, A_NAME }, { "announce_attack", 60, 300, A_NAME },
+    { "all_submitted", 100, 0, A_NAME }, { "other_victory", 100, 0, A_ALL },
+    { "refuse_peace_their_ally", 100, 60, A_NAME }, { "refuse_peace_my_ally", 100, 60, A_NAME },
+    { "grumble_at_lord", 100, 60, A_NAME }, { "refuse_peace_as_vassal", 100, 60, A_NAME },
+    { "territory_taken", 60, 180, A_NAME }, { "territory_lost", 60, 180, A_NAME },
+    { "territory_held", 50, 300, A_NAME }, { "landing", 70, 300, A_NAME }, { "title", 100, 0, A_ALL },
+    { "demand_vassalage", 100, 0, A_NAME }, { "accept_vassalage", 100, 0, A_NAME },
+    { "refuse_vassalage", 100, 0, A_NAME }, { "they_accept_vassalage", 100, 0, A_NAME },
+    { "break_peace", 100, 0, A_NAME }, { "threaten", 100, 0, A_NAME }, { "give_in_to_threat", 100, 0, A_NAME },
+    { "defy_threat", 100, 0, A_NAME }, { "give_ultimatum", 100, 0, A_NAME },
+    { "leave_ally_over_enemy", 100, 0, A_NAME }, { "they_keep_spoils", 100, 0, A_NAME },
+    { "pass_on_spoils", 100, 0, A_NAME }, { "end_alliance", 100, 0, A_NAME }, { "resent_lord", 100, 900, A_NAME },
+    { "complain_to_ally", 100, 900, A_NAME }, { "offer_trade", 100, 0, A_NAME },
+    { "they_ally_with_enemy", 100, 0, A_NAME }, { "withdraw_offer", 100, 0, A_NAME }, { "offer_peace", 100, 0, A_NAME },
+    { "offer_protection", 100, 0, A_NAME }, { "refuse_deal_low", 100, 15, A_NAME },
+    { "refuse_deal_insulted", 100, 15, A_NAME }, { "refuse_deal_tired", 100, 30, A_NAME },
+    { "counter_offer", 100, 15, A_NAME }, { "claim_mine", 100, 0, A_NAME }, { "threaten_over_mine", 100, 0, A_NAME },
+    { "accept_alliance", 100, 0, A_NAME }, { "refuse_alliance", 100, 60, A_NAME },
+    { "ask_freedom", 100, 0, A_NAME }, { "demand_freedom", 100, 0, A_NAME }, { "they_grant_freedom", 100, 0, A_NAME },
+    { "they_refuse_freedom", 100, 0, A_NAME }, { "grant_freedom", 100, 0, A_NAME }, { "refuse_freedom", 100, 0, A_NAME },
+    { "war_as_vassal", 100, 0, A_NAME }, { "war_on_ally_as_vassal", 100, 0, A_NAME }, { "peace_as_vassal", 100, 0, A_NAME },
+    { "warn_off_vassal", 100, 0, A_NAME }, { "fight_over_vassal", 100, 0, A_NAME }, { "give_up_vassal", 100, 0, A_NAME },
+    { "accept_mediation", 100, 0, A_NAME }, { "refuse_mediation", 100, 15, A_NAME },
+    { "ask_peace_for_friend", 100, 0, A_NAME }, { "sell_peace", 100, 0, A_NAME }, { "arrange_peace", 100, 0, A_NAME },
+    { "warn_trespass", 100, 0, A_NAME }, { "threaten_over_trespass", 100, 0, A_NAME },
+    { "protest_friendly_fire", 100, 0, A_NAME }, { "protest_killed_citizens", 100, 0, A_NAME },
+    { "protest_destroyed_building", 100, 0, A_NAME }, { "excuse_buildup", 100, 0, A_NAME },
+    { "warn_of_buildup", 100, 0, A_NAME },
 };
+// THE KEYS' OLD NAMES (until 2026-12-20; the player: "some of the keys are a bit ambiguous, is the ai asking? is it
+// answering?"): a key says what the AI does, one with they_ what the other player did. A file with an old name is told the
+// new one; a save from before holds its personalities' lines and handlers under the old ones (persona_set.c). The one
+// said both ways is two now: they_accept_alliance first, the one its prompt text described.
+internal const char *const k_line_old[][2] = {
+    { "war_declared", "they_declare_war" }, { "betrayed", "they_betray" }, { "peace_accept", "accept_peace" },
+    { "peace_refuse", "refuse_peace" }, { "alliance_offer", "offer_alliance" },
+    { "offer_accepted", "they_accept_alliance" }, { "offer_accepted", "accept_alliance" },
+    { "offer_withdrawn", "they_ignore_offer" }, { "tribute_thanks", "they_send_tribute" },
+    { "tribute_small", "they_send_small_tribute" }, { "capitulate_accepted", "they_accept_capitulation" },
+    { "capitulate_refused", "they_refuse_capitulation" }, { "attack_threat", "announce_attack" },
+    { "block_refuse", "refuse_peace_their_ally" }, { "block_refuse_own", "refuse_peace_my_ally" },
+    { "vassal_grumble", "grumble_at_lord" }, { "ask_lord", "refuse_peace_as_vassal" },
+    { "demand_vassal", "demand_vassalage" }, { "demand_submit", "accept_vassalage" },
+    { "demand_defy", "refuse_vassalage" }, { "demand_accepted", "they_accept_vassalage" },
+    { "threat_yield", "give_in_to_threat" }, { "threat_defy", "defy_threat" }, { "ally_ultimatum", "give_ultimatum" },
+    { "ally_left", "leave_ally_over_enemy" }, { "spoils_denied", "they_keep_spoils" },
+    { "spoils_shared", "pass_on_spoils" }, { "alliance_ended", "end_alliance" }, { "vassal_resents", "resent_lord" },
+    { "ally_idle", "complain_to_ally" }, { "trade_offer", "offer_trade" }, { "offer_spurned", "they_ally_with_enemy" },
+    { "offer_settled", "withdraw_offer" }, { "offer_low", "refuse_deal_low" },
+    { "offer_insult", "refuse_deal_insulted" }, { "offer_tired", "refuse_deal_tired" },
+    { "offer_counter", "counter_offer" }, { "land_claim", "claim_mine" }, { "land_demand", "threaten_over_mine" },
+};
+#define N_LINE_OLD (int)(sizeof k_line_old / sizeof *k_line_old)
+internal const char *line_new_name(const char *key, size_t n) {   // the (first) new name of an old key of n characters, NULL: it is none
+    for (int i = 0; i < N_LINE_OLD; i++) if (strlen(k_line_old[i][0]) == n && !strncmp(key, k_line_old[i][0], n)) return k_line_old[i][1];
+    return NULL;
+}
+internal void line_unknown(struct tlex *l, const char *key, size_t n, const char *on) {   // told: an unknown situation - on_ a handler's
+    char why[160];
+    const char *now = line_new_name(key, n);
+    if (now && !strncmp(key, "offer_accepted", n)) snprintf(why, sizeof why, "%soffer_accepted is two now: %sthey_accept_alliance (they take the AI's offer), %saccept_alliance (the AI takes theirs)", on, on, on);
+    else if (now) snprintf(why, sizeof why, "%s%.*s is called %s%s now", on, (int)n, key, on, now);
+    else snprintf(why, sizeof why, "%s", *on ? "on_<situation>: an unknown situation (the README's lines)" : "an unknown situation");
+    tl_error(l, why);
+}
 // Who raises them: diplo.c the diplomacy, the war state and the epochs; ai/news.c the force's pushes (attack,
-// attack_threat, landing) and the territories (territory_taken, territory_lost, territory_held); THE SHOWN NAME below
+// announce_attack, landing) and the territories (territory_taken, territory_lost, territory_held); THE SHOWN NAME below
 // a new title (title). The game's computer
-// player alone raises the wonders' and the calls for help (hook_native_chat) - with it off ([ai_base] aoai_enabled = 1,
-// the default) they are never said: the mod sends an ally no help yet and builds no Wonders.
-// GAME AI ONLY: wonder_threat wonder_help wonder_nohelp help_land help_air help_naval help_none
+// player alone raises the calls for help and wonder_nohelp (hook_native_chat) - with it off ([ai_base] aoai_enabled = 1,
+// the default) they are never said: the mod sends an ally no help yet. wonder_threat, wonder_help: ai/wonders.c.
+// GAME AI ONLY: wonder_nohelp help_land help_air help_naval help_none
 
 // DECISIONS (decide): what an AI wants, worked out by diplo.c with me = the AI, them = the other player, enemy = the
 // AI's strongest enemy (none: a missing player, to be checked) - a number each, from the personality or the first of
 // its layers that has the key (mod/computer.eeai the last); a mistake (or no number) passes it to the next layer, and
 // with none left the answer is no (told once). The rules around them (who may be asked, timers, the offers) stay
 // diplo.c's.
-internal const char *const k_decide_keys[D_N] = { "peace_score", "seek_ally", "ally_score" };
+internal const char *const k_decide_keys[D_N] = { "peace_score" };
 internal int decide_key(const char *key) { int k = 0; while (k < D_N && strcmp(key, k_decide_keys[k])) k++; return k; }
 
 #define MAX_PERSONAS 32
@@ -98,7 +151,7 @@ struct persona {
     char file[40];
     char *name;   // name=: an expression - a string, or a list in order of preference (persona_name); NULL: none
     char *title, *civ;   // title=, civilization=: expressions of the game, worked out as it goes on (THE SHOWN NAME); NULL none
-    char character[300];   // character=: a few words about it for the language model (llm.c)
+    char character[600];   // character =>: a few words about it for the language model (llm.c), a text with {placeholders}
     int trait[T_N];
     char *color;   // color=: the favoured player colours, an expression - a list in order of preference (persona_colors)
     char *style_key[16], *style_val[16];   // style: ageofai.ini settings for this personality (ai_style=1) - expressions
@@ -117,6 +170,7 @@ struct persona {
     char ovr_rec[8][40];   // its own records it overrides (override colors = { ... }): its bases' members left out
     int novr;
     unsigned trait_set;   // the traits it sets itself (bit per trait): the others from its layers, else 50%
+    int gender;           // gender=: 1 gender.female, 2 gender.male - 0 none written (its layers', else none: X.gender 0, "")
     int lean[LN_N];       // its leanings (ai/settings.c THE LEANINGS) 0 to 100, as the traits
     unsigned lean_set;
     int nfield;   // its fields, name: type at its top (PERSONALITY STATE): each AI's own, starting as field_src
@@ -126,12 +180,13 @@ struct persona {
 };
 internal struct persona g_personas[MAX_PERSONAS];
 internal int g_npersonas;
-internal int g_persona_of[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
-internal int g_persona_assigned[16];
+internal uint32_t g_persona_hash;   // the files they were read from (persona_files_hash): a save's says whether they changed
+internal int g_persona_of[PLAYER_SLOTS] = { [0 ... PLAYER_SLOTS - 1] = -1 };
+internal int g_persona_assigned[PLAYER_SLOTS];
 // THE SHOWN NAME (persona_show), by player: its personality's name as chosen (with its number, without its title),
 // its title and civilization as shown, when they were last worked out
-internal char g_pname[16][48], g_ptitle[16][41], g_pciv[16][48];
-internal uint32_t g_pshow_t[16];
+internal char g_pname[PLAYER_SLOTS][48], g_ptitle[PLAYER_SLOTS][41], g_pciv[PLAYER_SLOTS][48];
+internal uint32_t g_pshow_t[PLAYER_SLOTS];
 // Only a skirmish (a random map) gives its computer players personalities by itself - a scenario's and a campaign's
 // keep their own names and say nothing of their own unless a script gives one (persona(2, "fuchs") in setup.eeai's
 // on_scenario(); the player 2026-11-16: "on default the personalities should only auto enable for skimishes, for
@@ -139,15 +194,15 @@ internal uint32_t g_pshow_t[16];
 // A saved game knows from its state file (block persona_pick): who had which, and whether the game gave them; a save
 // without it (made before) as a skirmish's.
 internal int g_persona_auto;      // AIs without one get one at random (persona_assign)
-internal int g_persona_given[16]; // by player: the personality a script or the save gave before its first update (-1 none)
+internal int g_persona_given[PLAYER_SLOTS]; // by player: the personality a script or the save gave before its first update (-1 none)
 internal int g_ai_talk = 1, g_ai_names = 1;
 internal int g_ai_style;   // [general] ai_style: 1 = the personalities' style settings apply (default 0: off)
-internal char g_persona_force[16][40];
-internal uint32_t g_talk_last[16][L_N], g_talk_any[16];
-internal uint32_t g_talk_said[16][L_N];   // the last line's hash (not the same twice when there is a choice)
-internal unsigned g_talk_lines[16];
-internal uint32_t g_attack_sent[16][16];   // [ai][target]: game time its last attack wave set out (the AI voice)
-internal uint8_t g_attack_news[16];        // [ai]: an attack launched, not told yet (persona_attack)
+internal char g_persona_force[PLAYER_SLOTS][40];
+internal uint32_t g_talk_last[PLAYER_SLOTS][L_N], g_talk_any[PLAYER_SLOTS];
+internal uint32_t g_talk_said[PLAYER_SLOTS][L_N];   // the last line's hash (not the same twice when there is a choice)
+internal unsigned g_talk_lines[PLAYER_SLOTS];
+internal uint32_t g_attack_sent[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][target]: game time its last attack wave set out (the AI voice)
+internal uint8_t g_attack_news[PLAYER_SLOTS];   // [ai]: an attack launched, not told yet (persona_attack)
 internal uint32_t g_rnd = 0x9E3779B9u;
 
 internal uint32_t rnd32(void) { g_rnd ^= g_rnd << 13; g_rnd ^= g_rnd >> 17; g_rnd ^= g_rnd << 5; return g_rnd; }
@@ -305,11 +360,6 @@ internal char *read_text_acp(const char *path) {
     return a;
 }
 
-internal const float *color_rgb(int c) {
-    uint8_t **e, **b = color_table(&e);
-    return b && c >= 0 && c < e - b && b[c] ? (const float *)(b[c] + 4) : NULL;
-}
-
 // The game's language, for the built-in German system lines (texts.c) and the colours' names: ageofai.ini [general]
 // language (a code such as de, or a name such as german), else from the game's text - the first age's name (string
 // 30145 in Language.dll; its resources are all marked 0x409 whatever the language, so the language id says nothing).
@@ -395,12 +445,19 @@ internal struct persona g_computer, g_prompt;
 internal int g_has_computer;
 internal int g_personas_only_computer;   // autotest personas=0: only computer.eeai (AIs without a personality)
 internal const enum line_kind k_must[] = {
-    L_WAR_DECLARED, L_BETRAYED, L_PEACE_ACCEPT, L_PEACE_REFUSE, L_ALLIANCE_OFFER, L_OFFER_ACCEPTED, L_OFFER_WITHDRAWN,
-    L_BETRAY, L_CAPITULATE, L_CAPITULATE_ACCEPTED, L_CAPITULATE_REFUSED, L_BLOCK_REFUSE, L_BLOCK_REFUSE_OWN, L_ASK_LORD,
-    L_ALL_SUBMITTED, L_OTHER_VICTORY, L_SURRENDER, L_DEFEATED, L_DEMAND_VASSAL, L_DEMAND_SUBMIT, L_DEMAND_DEFY,
-    L_DEMAND_ACCEPTED, L_BREAK_PEACE, L_THREATEN, L_THREAT_YIELD, L_THREAT_DEFY, L_ALLY_ULTIMATUM, L_ALLY_LEFT,
-    L_SPOILS_DENIED, L_SPOILS_SHARED, L_ALLIANCE_ENDED, L_VASSAL_RESENTS, L_ALLY_IDLE, L_TRADE_OFFER, L_OFFER_SPURNED,
-    L_OFFER_SETTLED,
+    L_THEY_DECLARE_WAR, L_THEY_BETRAY, L_ACCEPT_PEACE, L_REFUSE_PEACE, L_OFFER_ALLIANCE, L_THEY_ACCEPT_ALLIANCE,
+    L_THEY_IGNORE_OFFER, L_BETRAY, L_CAPITULATE, L_THEY_ACCEPT_CAPITULATION, L_THEY_REFUSE_CAPITULATION,
+    L_REFUSE_PEACE_THEIR_ALLY, L_REFUSE_PEACE_MY_ALLY, L_REFUSE_PEACE_AS_VASSAL, L_ALL_SUBMITTED, L_OTHER_VICTORY,
+    L_SURRENDER, L_DEFEATED, L_DEMAND_VASSALAGE, L_ACCEPT_VASSALAGE, L_REFUSE_VASSALAGE, L_THEY_ACCEPT_VASSALAGE,
+    L_BREAK_PEACE, L_THREATEN, L_GIVE_IN_TO_THREAT, L_DEFY_THREAT, L_GIVE_ULTIMATUM, L_LEAVE_ALLY_OVER_ENEMY,
+    L_THEY_KEEP_SPOILS, L_PASS_ON_SPOILS, L_END_ALLIANCE, L_RESENT_LORD, L_COMPLAIN_TO_ALLY, L_OFFER_TRADE,
+    L_THEY_ALLY_WITH_ENEMY, L_WITHDRAW_OFFER, L_OFFER_PEACE, L_OFFER_PROTECTION, L_REFUSE_DEAL_LOW,
+    L_REFUSE_DEAL_INSULTED, L_REFUSE_DEAL_TIRED, L_COUNTER_OFFER, L_CLAIM_MINE, L_THREATEN_OVER_MINE, L_ACCEPT_ALLIANCE,
+    L_REFUSE_ALLIANCE, L_ASK_FREEDOM, L_DEMAND_FREEDOM, L_THEY_GRANT_FREEDOM, L_THEY_REFUSE_FREEDOM, L_GRANT_FREEDOM,
+    L_REFUSE_FREEDOM, L_WAR_AS_VASSAL, L_WAR_ON_ALLY_AS_VASSAL, L_PEACE_AS_VASSAL,
+    L_WARN_OFF_VASSAL, L_FIGHT_OVER_VASSAL, L_GIVE_UP_VASSAL, L_ACCEPT_MEDIATION, L_REFUSE_MEDIATION, L_ASK_PEACE_FOR_FRIEND, L_SELL_PEACE,
+    L_ARRANGE_PEACE, L_WARN_TRESPASS, L_THREATEN_OVER_TRESPASS, L_PROTEST_FRIENDLY_FIRE,
+    L_PROTEST_KILLED_CITIZENS, L_PROTEST_DESTROYED_BUILDING, L_EXCUSE_BUILDUP, L_WARN_OF_BUILDUP,
 };
 internal int tpl_key(const char *key);   // texts.c: a prompt key's index, -1 none
 internal void persona_prompt_key(struct persona *p, const char *key, struct tval *v, struct tlex *l);
@@ -414,16 +471,16 @@ internal int x_code_record(const char *sec) {
 }
 // A RECORD'S ENTRY, = or => (host.h entry_arrow; the player 2026-11-22: "shouldnt title use =>" - the two must never
 // look alike, as outside the records): what the code reads once is a value, key = ... - a personality's name, colour,
-// traits and character, its style (when the AI takes it), language.eeai's words; what it works out each time it uses
-// it is key => ... - a line each time it is said, a decision at each, the priorities and a title and civilization
-// every 10 s, the system's and the prompts' texts each time they are filled. By the key, not the value: title => "Sir"
+// traits, its style (when the AI takes it), language.eeai's words; what it works out each time it uses
+// it is key => ... - a line each time it is said, a decision at each, a character each time the model is told of it, the
+// priorities and a title and civilization every 10 s, the system's and the prompts' texts each time they are filled. By the key, not the value: title => "Sir"
 // too. Every other record is the file's own (-1).
 internal int x_code_arrow(const char *file, const char *sec, const char *key) {
     static const char *const again[] = { "priorities", "decide", "lines", "prompt", "system" };
     size_t n = strcspn(sec, ".");
     if (file && !os_strcmpi(file, "language.eeai")) return 0;
     for (size_t i = 0; i < sizeof again / sizeof *again; i++) if (strlen(again[i]) == n && !strncmp(sec, again[i], n)) return 1;
-    if (n == 11 && !strncmp(sec, "personality", n)) return !strcmp(key, "title") || !strcmp(key, "civilization");
+    if (n == 11 && !strncmp(sec, "personality", n)) return !strcmp(key, "title") || !strcmp(key, "civilization") || !strcmp(key, "character");
     if (n == 5 && !strncmp(sec, "style", n)) return 0;
     return -1;
 }
@@ -432,16 +489,28 @@ internal const char *record_of_key(const char *key) {
     for (int k = 0; k < L_N; k++) if (!strcmp(key, k_lines[k].key)) return "lines";
     for (int t = 0; t < T_N; t++) if (!strcmp(key, k_trait_keys[t])) return "personality";
     for (int t = 0; t < LN_N; t++) if (!strcmp(key, k_lean_keys[t])) return "personality";
-    if (!strcmp(key, "name") || !strcmp(key, "title") || !strcmp(key, "civilization") || !strcmp(key, "character") || !strcmp(key, "color")) return "personality";
+    if (!strcmp(key, "name") || !strcmp(key, "title") || !strcmp(key, "civilization") || !strcmp(key, "character") || !strcmp(key, "color")
+        || !strcmp(key, "gender")) return "personality";
     if (decide_key(key) < D_N) return "decide";
     if (style_key(key) >= 0) return "style";
     if (tpl_key(key) >= 0) return "prompt";
     return NULL;
 }
-struct color_read { struct tlex *l; int line; };
-internal void color_check(const char *name, void *arg) {   // a colour name as written: known? (the rest at the game start)
-    struct color_read *r = arg;
-    if (color_index(name) < 0) x_error("%s:%d: unknown colour \"%s\"", r->l->file, r->line, name);
+// color = as written: a colour is one of the game's (color.red) or one of its own (rgb(), vec()) - a text or a bare
+// number where one belongs is a mistake ("red" is color.red, 2 is color.red too but says nothing); a list's items and
+// a condition's two sides each so, the rest (a name of the file's) worked out at the game start
+internal void color_check(struct tlex *l, int line, const struct xnode *n) {
+    if (!n) return;
+    if (n->k == XN_LIST) { for (int i = 0; i < n->n_items; i++) color_check(l, line, n->items[i]); return; }
+    if (n->k == XN_COND) { color_check(l, line, n->a); color_check(l, line, n->b); return; }
+    if (n->k == XN_STR) {
+        char k[48];
+        os_strcpyn(k, n->s ? n->s : "", sizeof k);
+        for (char *s = k; *s; s++) if (*s >= 'A' && *s <= 'Z') *s = (char)(*s - 'A' + 'a');
+        int c = color_index(k);
+        x_error("%s:%d: color = \"%s\" is a text - a colour is %s%s or rgb(r, g, b)", l->file, line, n->s ? n->s : "",
+                c >= 0 ? "color." : "color.<name>", c >= 0 ? k_color_names[c][0] : "");
+    } else if (n->k == XN_NUM) x_error("%s:%d: color = %g is a number - a colour is color.<name> or rgb(r, g, b)", l->file, line, n->n);
 }
 struct name_read { struct tlex *l; int n; };
 internal void name_check(const char *name, void *arg) {   // a name as written: one the game can hold (the rest when given)
@@ -457,12 +526,12 @@ internal void persona_key(void *arg, const char *sec, const char *key, struct tv
             if (xkey_is(key, p->field_name[i])) { tl_error(l, "a name of a field (name: type) too - one of them"); return; }
         if (!strncmp(key, "on_", 3)) {   // on_<situation>() { ... }: its handler - a situation's, no parameters, statements
             size_t n = strcspn(key + 3, "(");
-            int k = 0;
+            int k = 0, second = n == 6 && !strncmp(key + 3, "second", 6);   // (on_second(): persona_second)
             while (k < L_N && (strlen(k_lines[k].key) != n || strncmp(key + 3, k_lines[k].key, n))) k++;
-            if (k == L_N) { tl_error(l, "on_<situation>: an unknown situation (the README's lines)"); return; }
+            if (k == L_N && !second) { line_unknown(l, key + 3, n, "on_"); return; }
             if (strcmp(key + 3 + n, "()") || v->src[0] != X_BODY) {
                 char why[120];
-                snprintf(why, sizeof why, "a handler takes nothing and runs statements: on_%s() { ... }", k_lines[k].key);
+                snprintf(why, sizeof why, "a handler takes nothing and runs statements: on_%s() { ... }", second ? "second" : k_lines[k].key);
                 tl_error(l, why);
                 return;
             }
@@ -501,14 +570,21 @@ internal void persona_key(void *arg, const char *sec, const char *key, struct tv
             *at = os_strdup(v->src);
             return;
         }
+        if (!strcmp(key, "gender")) {   // for the lines' and the language model's words (X.gender) - and the translations'
+            int g = v->kind != TV_STRING ? !strcmp(v->src, "gender.female") ? 1 : !strcmp(v->src, "gender.male") ? 2 : 0 : 0;
+            if (!g) { tl_error(l, "gender = gender.female or gender.male (left out: none)"); return; }
+            p->gender = g;
+            return;
+        }
         if (!strcmp(key, "character")) {
             if (v->kind != TV_STRING) { tl_error(l, "a string expected (\"...\")"); return; }
+            if (strlen(v->text) >= sizeof p->character) { tl_error(l, "a character of at most 599 characters"); return; }
             os_strcpyn(p->character, v->text, sizeof p->character);
             return;
         }
         if (!strcmp(key, "color") || !strcmp(key, "colour") || !strcmp(key, "farbe")) {
-            struct color_read cr = { l, v->line };
-            x_plain_strings(v->src, color_check, &cr);
+            const struct xunit *u = x_compiled(v->src);
+            if (u->ok) color_check(l, v->line, u->root);
             free(p->color);
             p->color = os_strdup(v->src);
             return;
@@ -549,13 +625,13 @@ internal void persona_key(void *arg, const char *sec, const char *key, struct tv
         if (p->nprio < 16) { p->prio_key[p->nprio] = os_strdup(key); p->prio_val[p->nprio++] = os_strdup(v->src); }
     } else if (!strcmp(sec, "decide")) {
         int k = decide_key(key);
-        if (k == D_N) { tl_error(l, "an unknown decision (peace_score, seek_ally, ally_score)"); return; }
+        if (k == D_N) { tl_error(l, "an unknown decision (peace_score; seek_ally and ally_score are mod/computer.eeai's on_second rules now)"); return; }
         free(p->decide[k]);
         p->decide[k] = os_strdup(v->src);
     } else if (!strcmp(sec, "lines")) {
         int k = 0;
         while (k < L_N && strcmp(key, k_lines[k].key)) k++;
-        if (k == L_N) { tl_error(l, "an unknown situation"); return; }
+        if (k == L_N) { line_unknown(l, key, strlen(key), ""); return; }
         if (v->kind == TV_NUMBER) { tl_error(l, "a string or a list of them expected"); return; }
         free(p->line[k]);
         p->line[k] = os_strdup(v->src);
@@ -726,6 +802,7 @@ internal void persona_layers(struct persona *p, int depth) {
             if (!p->title && q->title) p->title = os_strdup(q->title);
             if (!p->civ && q->civ) p->civ = os_strdup(q->civ);
             if (!p->character[0]) os_strcpy(p->character, q->character);
+            if (!p->gender) p->gender = q->gender;
             if (!p->color && q->color) p->color = os_strdup(q->color);
         }
         if (!(stop & ST_STYLE))
@@ -872,7 +949,7 @@ internal void persona_view(const char *file) {
 
 internal struct persona *persona_of(ee_player *pl) {
     if (!pl) return NULL;
-    int i = g_persona_of[(unsigned)player_get_index(pl) & 15];
+    int i = g_persona_of[pslot(player_get_index(pl))];
     return i >= 0 ? &g_personas[i] : NULL;
 }
 internal int trait(ee_player *pl, enum trait t) { struct persona *p = persona_of(pl); return p ? p->trait[t] : 50; }
@@ -883,10 +960,12 @@ internal float capit_share(ee_player *pl) { return 0.2f + (float)trait(pl, T_CAU
 // A situation without a line falls back to a more general one; then the next layer (line_source).
 internal int line_fallback(int k) {
     switch (k) {
-    case L_BETRAYED: return L_WAR_DECLARED;
-    case L_ASK_LORD: return L_PEACE_REFUSE;
-    case L_BLOCK_REFUSE_OWN: return L_BLOCK_REFUSE;
-    case L_BLOCK_REFUSE: return L_PEACE_REFUSE;
+    case L_THEY_BETRAY: return L_THEY_DECLARE_WAR;
+    case L_REFUSE_PEACE_AS_VASSAL: return L_REFUSE_PEACE;
+    case L_WAR_ON_ALLY_AS_VASSAL: return L_WAR_AS_VASSAL;
+    case L_REFUSE_PEACE_MY_ALLY: return L_REFUSE_PEACE_THEIR_ALLY;
+    case L_REFUSE_PEACE_THEIR_ALLY: return L_REFUSE_PEACE;
+    case L_REFUSE_ALLIANCE: return L_REFUSE_PEACE;
     case L_SURRENDER: return L_DEFEATED;
     default: return -1;
     }
@@ -950,7 +1029,7 @@ internal void persona_priorities(ee_player *pl, unsigned idx) {
     }
 }
 internal double persona_decide(ee_player *pl, int k, ee_player *them, ee_player *enemy) {
-    static const double no[D_N] = { -100, 0, -100 };   // peace refused, no ally sought, nobody asked
+    static const double no[D_N] = { -100 };   // peace refused
     const struct persona *p = persona_of(pl);
     if (!p && g_has_computer) p = &g_computer;
     const char *tried[LAYERS_MAX + 1];
@@ -965,7 +1044,8 @@ internal double persona_decide(ee_player *pl, int k, ee_player *them, ee_player 
         struct xctx c;
         memset(&c, 0, sizeof c);
         c.pl = pl; c.other = them; c.third = enemy; c.found = 1;
-        c.vars[0] = &q->vars;
+        c.vars[0] = &p->vars;   // its names, a child's overrides too, with q's namespace and usings (line_pick)
+        c.nsr = q->vars.ns;
         c.vars[2] = &g_vars_sys;
         c.game = 1;
         struct xval x;
@@ -977,7 +1057,7 @@ internal double persona_decide(ee_player *pl, int k, ee_player *them, ee_player 
             x_error("decide %s of %s: not a number - the next layer's instead", k_decide_keys[k], q->file);
             continue;
         }
-        return k == D_SEEK_ALLY ? x.n : x.n * 100;   // a score: the language's shares, the code's points (opinion -100..100)
+        return x.n * 100;   // a score: the language's shares, the code's points (opinion -100..100)
     }
     return no[k];
 }
@@ -1007,12 +1087,17 @@ internal int persona_number(ee_player *pl, const char *expr, double *out) { retu
 internal uint32_t text_hash(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return h | 1; }
 // p's line for situation k, worked out now (out, cap bytes): its value - one of a list's items, what holds of its
 // conditions; not the text said last time (`last`, a hash) when it can be another (up to 3 tries). Returns how many
-// it was chosen from, 0 when nothing is left (or the line is no expression: logged).
-internal int line_pick(struct persona *p, int k, struct xctx *c, uint32_t last, char *out, int cap) {
+// it was chosen from, 0 when nothing is left (or the line is no expression: logged). who: the personality that
+// speaks, p itself or one built on it - its names, so that a base's line sees what a child overrides (CLASSES:
+// "override name => ..." everywhere; a family's words, fuchs.eeai's dear), worked out with p's own namespace and usings
+internal int line_pick(struct persona *p, const struct persona *who, int k, struct xctx *c, uint32_t last, char *out, int cap) {
     struct xval x;
-    c->vars[0] = &p->vars;
-    int f0 = c->failed;
-    if (!x_eval(p->line[k], c, &x)) {   // a mistake while working it out (told): nothing to say - the fallback
+    c->vars[0] = &who->vars;
+    const struct xnsref *ns = c->nsr;
+    c->nsr = p->vars.ns;
+    int f0 = c->failed, ok = x_eval(p->line[k], c, &x);
+    c->nsr = ns;
+    if (!ok) {   // a mistake while working it out (told): nothing to say - the fallback
         if (c->failed == f0) x_log_bad("a line that is no expression", p->line[k]);
         return 0;
     }
@@ -1034,7 +1119,7 @@ internal struct persona *line_source(ee_player *pl, int k, int *kk, struct xctx 
     for (int i = -1; p && i < p->nlayer && layer_counts(p, i, ST_LINES); i++) {
         struct persona *q = i < 0 ? p : p->layer[i];
         for (int t = k; t >= 0; t = line_fallback(t))
-            if (q->line[t] && (*n = line_pick(q, t, c, t == k ? last : 0, out, cap)) > 0) { *kk = t; return q; }
+            if (q->line[t] && (*n = line_pick(q, p, t, c, t == k ? last : 0, out, cap)) > 0) { *kk = t; return q; }
     }
     return NULL;
 }
@@ -1054,30 +1139,45 @@ struct pcolor { int idx; float rgb[3]; };
 internal const float *pc_rgb(const struct pcolor *c) { return c->idx >= 0 ? color_rgb(c->idx) : c->idx == -1 ? c->rgb : NULL; }
 // a script's game.setup (game_script/relations.c SETUP) - by player number, before persona_new_game plans: its
 // personality (-1 none) and colour (idx -2 none) for this game
-internal int g_setup_persona[16];
-internal struct pcolor g_setup_color[16];
-internal void persona_setup_clear(void) { for (int i = 0; i < 16; i++) { g_setup_persona[i] = -1; g_setup_color[i].idx = -2; } }
+internal int g_setup_persona[PLAYER_SLOTS];
+internal struct pcolor g_setup_color[PLAYER_SLOTS];
+internal void persona_setup_clear(void) { for (int i = 0; i < PLAYER_SLOTS; i++) { g_setup_persona[i] = -1; g_setup_color[i].idx = -2; } }
 internal int persona_find(const char *file) {   // a personality by its file's name (fuchs), -1 none
     for (int i = 0; i < g_npersonas; i++) if (!os_strcmpi(g_personas[i].file, file)) return i;
     return -1;
 }
 internal const char *persona_file_of(const char *file) { int i = persona_find(file); return i < 0 ? NULL : g_personas[i].file; }
-internal int g_plan_persona[16];   // by setup slot, planned at the game start (-1 none)
-internal struct pcolor g_plan_color[16];
-internal int g_color_human[17], g_ai_color_n, g_ai_color_k;   // for hook_player_color
-internal struct pcolor g_ai_colors[16];
+internal int g_plan_persona[PLAYERS_MAX];   // by setup slot, planned at the game start (-1 none)
+internal struct pcolor g_plan_color[PLAYERS_MAX];
+internal int g_color_human[COLOR_OWN_END], g_ai_color_n, g_ai_color_k;   // for hook_player_color (a human's own colour too)
+internal struct pcolor g_ai_colors[PLAYERS_MAX];
 internal int persona_forced(int player) {
-    if (player >= 0 && player < 16 && g_setup_persona[player] >= 0) return g_setup_persona[player];   // a script's setup's
-    for (int i = 0; i < g_npersonas && player >= 0 && player < 16 && g_persona_force[player][0]; i++)
+    if (player >= 0 && player < PLAYER_SLOTS && g_setup_persona[player] >= 0) return g_setup_persona[player];   // a script's setup's
+    for (int i = 0; i < g_npersonas && player >= 0 && player < PLAYER_SLOTS && g_persona_force[player][0]; i++)
         if (!os_strcmpi(g_personas[i].file, g_persona_force[player])) return i;
     return -1;
 }
+// p's family: the class its chain starts with under computer (fuchs.eeai, livia's and lucius's) - itself where it is
+// that class
+internal const char *persona_family(const struct persona *p) {
+    for (int i = 1; i < p->nlayer; i++) if (p->layer[i] == &g_computer) return p->layer[i - 1]->file;   // (computer has a base too)
+    return p->file;
+}
+// A personality for an AI without one: each once before any repeats, and of those the families least in this game
+// first - a family's children speak its lines, so two of them meet only when every family has one (the player
+// 2026-12-21: 4 AIs could be Temur, Tomyris and Arslan)
 internal int persona_random(void) {
-    int minuse = 1 << 30, n = 0, pick = -1;
+    int minuse = 1 << 30, minfam = 1 << 30, n = 0, pick = -1, fam[MAX_PERSONAS];
     for (int i = 0; i < g_npersonas; i++) if (g_persona_used[i] < minuse) minuse = g_persona_used[i];
-    for (int i = 0; i < g_npersonas; i++) n += g_persona_used[i] == minuse;
+    for (int i = 0; i < g_npersonas; i++) {   // its family's AIs so far
+        const char *f = persona_family(&g_personas[i]);
+        fam[i] = 0;
+        for (int j = 0; j < g_npersonas; j++) if (!os_strcmpi(f, persona_family(&g_personas[j]))) fam[i] += g_persona_used[j];
+        if (g_persona_used[i] == minuse && fam[i] < minfam) minfam = fam[i];
+    }
+    for (int i = 0; i < g_npersonas; i++) n += g_persona_used[i] == minuse && fam[i] == minfam;
     int r = rnd_game(n);
-    for (int i = 0; i < g_npersonas && pick < 0; i++) if (g_persona_used[i] == minuse && r-- == 0) pick = i;
+    for (int i = 0; i < g_npersonas && pick < 0; i++) if (g_persona_used[i] == minuse && fam[i] == minfam && r-- == 0) pick = i;
     return pick;
 }
 
@@ -1114,8 +1214,8 @@ internal int persona_colors(struct persona *p, struct pcolor *out, int cap) {
                 continue;
             }
         } else {
-            int k = it->has_s ? color_index(it->s) : -1;   // a name, or a number 1..17 (color.red, 2 - "2" is a name: none)
-            if (k < 0 && !it->has_s && it->has_n && it->n >= 1 && it->n <= 17 && it->n == (int)it->n) k = (int)it->n - 1;
+            int k = -1;   // color.red: its number 1..17 (a text is none - checked when the file was read, here one of a name's)
+            if (it->has_n && it->n >= 1 && it->n <= 17 && it->n == (int)it->n) k = (int)it->n - 1;
             pc.idx = k >= 0 ? k : -2;
         }
         if (pc.idx != -2) out[n++] = pc;
@@ -1126,21 +1226,28 @@ internal int persona_colors(struct persona *p, struct pcolor *out, int cap) {
 
 // A new game (the game start hook, before the game creates the players from the setup): forget the last game;
 // on a random map from the menu (setup +0x3D8 mode 0) pick every computer slot's personality now and give the
-// slot (+0x24) the personality's favoured colour - the first one no human and no other AI has - otherwise its own
-// colour if still free, otherwise any free one. Slots: 16 x 0x38 bytes, +0 type (1 human, 0 computer, 4 closed).
+// slot (+0x24) the personality's favoured colour - the first one that looks like no human's and no other AI's - otherwise
+// the table's furthest from them all. Slots: 16 x 0x38 bytes, +0 type (1 human, 0 computer, 4 closed).
 // Scenarios and saved games keep their colours (a saved game finds its personalities again by name).
-internal int pc_taken(const struct pcolor *c, const int *used) {   // a table colour in used, an own one planned already
-    if (c->idx >= 0) return used[c->idx];
-    for (int s = 0; s < 16; s++) {
-        const struct pcolor *o = &g_plan_color[s];
-        if (o->idx == -1 && o->rgb[0] == c->rgb[0] && o->rgb[1] == c->rgb[1] && o->rgb[2] == c->rgb[2]) return 1;
+// How far a colour is from every human's (an own one of the setup's too: game/players.c OWN COLOURS) and every AI's
+// planned so far: under COLOR_CLOSE it is taken - by its look, whether of the table or a personality's own
+internal float g_plan_human[PLAYERS_MAX][3];
+internal int g_plan_humans;
+internal float pc_apart(const float *rgb) {
+    float d = 1e9f;
+    if (!rgb) return 0;
+    for (int h = 0; h < g_plan_humans; h++) d = fminf(d, color_apart(rgb, g_plan_human[h]));
+    for (int s = 0; s < PLAYERS_MAX; s++) {
+        const float *o = g_plan_color[s].idx == -2 ? NULL : pc_rgb(&g_plan_color[s]);
+        if (o) d = fminf(d, color_apart(rgb, o));
     }
-    return 0;
+    return d;
 }
 internal void persona_state_reset(void);
 internal void persona_new_game(ee_setup *setup) {
     persona_state_reset();   // the last game's fields, and the dicts its code made
-    for (int i = 0; i < 16; i++) { g_persona_of[i] = g_plan_persona[i] = g_persona_given[i] = -1; g_plan_color[i].idx = -2; g_persona_assigned[i] = 0; }
+    for (int i = 0; i < PLAYER_SLOTS; i++) { g_persona_of[i] = g_persona_given[i] = -1; g_persona_assigned[i] = 0; }
+    for (int s = 0; s < PLAYERS_MAX; s++) { g_plan_persona[s] = -1; g_plan_color[s].idx = -2; }
     memset(g_pname, 0, sizeof g_pname); memset(g_ptitle, 0, sizeof g_ptitle); memset(g_pciv, 0, sizeof g_pciv); memset(g_pshow_t, 0, sizeof g_pshow_t);
     g_persona_auto = setup_get_mode(setup) == 0 || setup_get_mode(setup) == 2;   // a skirmish; a saved game till its state file says
     memset(g_persona_used, 0, sizeof g_persona_used);
@@ -1155,7 +1262,7 @@ internal void persona_new_game(ee_setup *setup) {
     memset(g_cfg_pl_on, 0, sizeof g_cfg_pl_on);
     memset(g_lean_on, 0, sizeof g_lean_on);   // a player without a personality leans nowhere
     int humans = 0;
-    for (int s = 0; s < 16; s++) humans += setup_slot_get_type(setup_slot_at(setup, s)) == 1;
+    for (int s = 0; s < PLAYERS_MAX; s++) humans += setup_slot_get_type(setup_slot_at(setup, s)) == 1;
     g_mp = humans > 1; g_mp_seeded = 0;
 #ifdef EE_MOD_NATIVE
     // OpenEE64: the decisions' generator from the seed the game's start message brought every PC (game_start_seed,
@@ -1168,13 +1275,17 @@ internal void persona_new_game(ee_setup *setup) {
     // multiplayer: no planning here (each PC would pick on its own, and the colours are the lobby's) - the
     // personalities are picked at the AIs' first updates from the game generator, the same on every PC
     if (!g_npersonas || setup_get_mode(setup) != 0 || g_mp || g_set.vanilla_compatible) return;   // (vanilla_compatible: the game's names and colours)
-    int used[17] = { 0 }, player = 0, player_of[16] = { 0 };
-    for (int s = 0; s < 16; s++) {
+    int player = 0, player_of[PLAYERS_MAX] = { 0 };
+    g_plan_humans = 0;
+    for (int s = 0; s < PLAYERS_MAX; s++) {
         ee_setup_slot *slot = setup_slot_at(setup, s);
         int type = setup_slot_get_type(slot), c = setup_slot_get_color(slot);
         if (type != 0 && type != 1) continue;
         player_of[s] = ++player;
-        if (type == 1) { if (c >= 0 && c < 17) used[c] = 1; continue; }
+        if (type == 1) {
+            if (color_rgb(c)) memcpy(g_plan_human[g_plan_humans++], color_rgb(c), sizeof g_plan_human[0]);
+            continue;
+        }
         if (is_vanilla_idx(player)) continue;   // a vanilla player: the game's name and colour
         int pick = persona_forced(player);
         if (pick < 0) pick = persona_random();
@@ -1182,36 +1293,41 @@ internal void persona_new_game(ee_setup *setup) {
         g_persona_used[pick]++;
         g_plan_persona[s] = pick;
     }
-    static struct pcolor fav[16][17];   // each AI's favoured colours, worked out once (chance() in them: one draw)
-    static int nfav[16];
-    for (int s = 0; s < 16; s++) nfav[s] = g_plan_persona[s] >= 0 ? persona_colors(&g_personas[g_plan_persona[s]], fav[s], 17) : 0;
-    for (int pass = 0; pass < 2; pass++)   // favoured colours first, then the AIs without (or with taken ones)
-        for (int s = 0; s < 16; s++) {
+    static struct pcolor fav[PLAYERS_MAX][17];   // each AI's favoured colours, worked out once (chance() in them: one draw)
+    static int nfav[PLAYERS_MAX];
+    for (int s = 0; s < PLAYERS_MAX; s++) nfav[s] = g_plan_persona[s] >= 0 ? persona_colors(&g_personas[g_plan_persona[s]], fav[s], 17) : 0;
+    // a script's setup's colours first, then each AI's first favourite, its others, then of the table the one furthest
+    // from all the others, the greys last: nobody's second choice takes another's first
+    for (int pass = 0; pass < 4; pass++)
+        for (int s = 0; s < PLAYERS_MAX; s++) {
             if (g_plan_persona[s] < 0 || g_plan_color[s].idx != -2) continue;
             struct persona *p = &g_personas[g_plan_persona[s]];
             struct pcolor c = { -2, { 0, 0, 0 } };
             int own = setup_slot_get_color(setup_slot_at(setup, s));
-            if (g_setup_color[player_of[s] & 15].idx != -2) c = g_setup_color[player_of[s] & 15];   // a script's setup's
-            for (int k = 0; k < nfav[s] && c.idx == -2; k++) if (!pc_taken(&fav[s][k], used)) c = fav[s][k];
-            if (c.idx == -2 && pass == 0) continue;
-            if (c.idx == -2 && own >= 0 && own < 17 && !used[own]) c.idx = own;
-            for (int k = 0; k < 16 && c.idx == -2; k++) if (!used[k]) c.idx = k;
+            if (pass == 0) c = g_setup_color[pslot(player_of[s])];
+            for (int k = 0; k < nfav[s] && c.idx == -2 && pass && (pass > 1 || !k); k++) if (pc_apart(pc_rgb(&fav[s][k])) >= COLOR_CLOSE) c = fav[s][k];
+            float most = -1;
+            for (int k = 0; k < COLOR_STEPS && pass == 3 && (c.idx == -2 || most >= 0); k++) {
+                const float *t = color_rgb(k);
+                float d = pc_apart(t);
+                if (t && t[0] == t[1] && t[1] == t[2]) d *= 0.01f;   // (a grey only when every other is taken: dull)
+                if (d > most) most = d, c.idx = k;
+            }
             if (c.idx == -2) continue;
             g_plan_color[s] = c;
             if (c.idx >= 0) {
-                used[c.idx] = 1;
                 setup_slot_set_color(setup_slot_at(setup, s), c.idx);
                 if (g_log) fprintf(g_log, "# persona: setup slot %d -> %s, colour %d (%s, was %d)\n", s, p->file, c.idx, k_color_names[c.idx][0], own);
             } else if (g_log)   // its own: the slot keeps its index (the game start ignores a computer's), the hook gives the rgb
                 fprintf(g_log, "# persona: setup slot %d -> %s, colour rgb(%.0f, %.0f, %.0f) (was %d)\n", s, p->file,
                         c.rgb[0] * 255, c.rgb[1] * 255, c.rgb[2] * 255, own);
         }
-    for (int c = 0; c < 17; c++) g_color_human[c] = 0;
+    for (int c = 0; c < COLOR_OWN_END; c++) g_color_human[c] = 0;
     g_ai_color_n = g_ai_color_k = 0;
-    for (int s = 0; s < 16; s++) {
+    for (int s = 0; s < PLAYERS_MAX; s++) {
         ee_setup_slot *slot = setup_slot_at(setup, s);
         int type = setup_slot_get_type(slot), c = setup_slot_get_color(slot);
-        if (type == 1 && c >= 0 && c < 17) g_color_human[c] = 1;
+        if (type == 1 && c >= 0 && c < COLOR_OWN_END) g_color_human[c] = 1;
         if (type == 0) g_ai_colors[g_ai_color_n++] = g_plan_color[s];
     }
 }
@@ -1219,11 +1335,12 @@ internal void persona_new_game(ee_setup *setup) {
 // The game ignores a computer slot's colour: the game start (0x52599B, random map / test play) gives humans their
 // slot's colour and every other player the next colour not taken by a human, in slot order (0x5262E4: the colour
 // table lookup 0x526B85(index) cdecl -> rgb, then 0x526B3A sets player +0x438). Here an AI's lookup returns its
-// planned colour instead - a personality's own the rgb it holds, which the game copies into the player (0x526B3A). In
+// planned colour instead - a personality's own the rgb it holds, which the game copies into the player (0x526B3A); a
+// human's index may be an own colour's (game/players.c OWN COLOURS), past 16. In
 // the game everything shows the player's rgb (3D view, diplomacy screen, chat, minimap), no index is kept: an rgb of
 // no table entry plays and is saved like any other (checked 2026-10-22).
 internal void *__cdecl hook_player_color(unsigned idx) {
-    if (!(idx < 17 && g_color_human[idx]) && g_ai_color_k < g_ai_color_n) {
+    if (!(idx < COLOR_OWN_END && g_color_human[idx]) && g_ai_color_k < g_ai_color_n) {
         struct pcolor *c = &g_ai_colors[g_ai_color_k++];
         if (c->idx == -1) return c->rgb;
         if (c->idx >= 0) idx = (unsigned)c->idx;
@@ -1237,10 +1354,11 @@ internal void *__cdecl hook_player_color(unsigned idx) {
 // first with a number, "Khan Temur II", "III" ... - several AIs of one personality (more AIs than personalities)
 internal const char *const k_name_nums[] = { "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI" };
 #define N_NAME_NUMS (int)(sizeof k_name_nums / sizeof *k_name_nums)
+_Static_assert(N_NAME_NUMS + 1 >= PLAYERS_MAX, "every player of a full game can be named after one personality");
 internal int name_taken(const char *name, const ee_player *self) {   // another player of the game is called so
     ee_player **pls = game_players();
     unsigned n = game_player_count();
-    for (unsigned i = 0; pls && i < n && i < 16; i++)   // an AI with a personality by its name, not its title
+    for (unsigned i = 0; pls && i < n && i < PLAYER_SLOTS; i++)   // an AI with a personality by its name, not its title
         if (pls[i] && pls[i] != self && !os_strcmpi(g_pname[i][0] && g_persona_of[i] >= 0 ? g_pname[i] : player_name(pls[i]), name)) return 1;
     return 0;
 }
@@ -1272,7 +1390,7 @@ internal int persona_name(struct persona *p, const ee_player *pl, char *out, int
         snprintf(out, (size_t)cap, "%s %s", first, k_name_nums[k]);
         if (!name_taken(out, pl)) return 1;
     }
-    return 1;   // (16 players at most: never all taken)
+    return 1;   // (PLAYERS_MAX players at most: never all taken)
 }
 // a loaded game finds an AI's personality by the player's name: one of the texts its name = holds anywhere (a list's,
 // a pick()'s, a choice's), or one of them with its number - after a title or not ("King Brann II": "Brann")
@@ -1305,13 +1423,13 @@ internal int persona_has_name(const struct persona *p, const char *name) {
 // the one with the player's name (a loaded game without that block), or - in a skirmish only - a random one
 internal void persona_apply(ee_player *pl, unsigned idx, int pick);
 internal void persona_assign(ee_player *pl) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     if (g_persona_assigned[idx]) return;
     g_persona_assigned[idx] = 1;
     if (!g_npersonas) return;
     int pick = persona_forced((int)idx);
     const float *rgb = (const float *)player_color_at(pl);
-    for (int s = 0; s < 16 && pick < 0; s++) {
+    for (int s = 0; s < PLAYERS_MAX && pick < 0; s++) {
         const float *c = g_plan_persona[s] >= 0 ? pc_rgb(&g_plan_color[s]) : NULL;
         if (c && c[0] == rgb[0] && c[1] == rgb[1] && c[2] == rgb[2]) { pick = g_plan_persona[s]; g_plan_persona[s] = -1; }
     }
@@ -1389,7 +1507,7 @@ internal void persona_show(ee_player *pl, unsigned idx, int say) {
 }
 internal struct pinst *pinst_of(ee_player *pl);
 internal void persona_tick(ee_player *pl, unsigned idx, uint32_t now) {   // every step of an AI with one (eeaimod.c rm_tick)
-    idx &= 15;
+    idx = pslot((int)idx);
     pinst_of(pl);   // its fields made at its first step, alike on every PC - not when a line shown here reads one
     if (g_persona_of[idx] < 0 || (g_pshow_t[idx] && now >= g_pshow_t[idx] && now - g_pshow_t[idx] < PT_EVERY)) return;
     g_pshow_t[idx] = now ? now : 1;
@@ -1398,16 +1516,19 @@ internal void persona_tick(ee_player *pl, unsigned idx, uint32_t now) {   // eve
 // player p's name without its title ("Temur" of "Khan Temur"): its personality's name - a player without one (a
 // human, an AI of the game's): its name as it is. For where room is short (the diplomacy screen's buttons)
 internal const char *persona_bare_name(int p) {
-    if (p > 0 && p < 16 && g_persona_of[p] >= 0 && g_pname[p][0]) return g_pname[p];
+    if (p > 0 && p < PLAYER_SLOTS && g_persona_of[p] >= 0 && g_pname[p][0]) return g_pname[p];
     ee_player *pl = p >= 0 ? player_at(p) : NULL;
     return pl ? player_name(pl) : "?";
 }
-internal const char *persona_title(int p) { return p > 0 && p < 16 && g_persona_of[p] >= 0 && g_ptitle[p][0] ? g_ptitle[p] : NULL; }   // X.title
+internal int persona_gender(int p) {   // X.gender: its personality's, 1 female, 2 male - 0 without one (a human, the game's own AI)
+    return p > 0 && p < PLAYER_SLOTS && g_persona_of[p] >= 0 ? g_personas[g_persona_of[p]].gender : 0;
+}
+internal const char *persona_title(int p) { return p > 0 && p < PLAYER_SLOTS && g_persona_of[p] >= 0 && g_ptitle[p][0] ? g_ptitle[p] : NULL; }   // X.title
 
 // AI pl (player idx) is personality pick from now on: its name, civilization, style (persona_assign, cmd_persona)
+internal void persona_play(ee_player *pl, unsigned idx);
 internal void persona_apply(ee_player *pl, unsigned idx, int pick) {
     g_persona_of[idx] = pick;
-    g_cfg_pl_on[idx] = 0;   // the last one's style (cmd_persona)
     struct persona *p = &g_personas[pick];
     g_pname[idx][0] = g_ptitle[idx][0] = g_pciv[idx][0] = 0;
     if (g_ai_names && persona_name(p, pl, g_pname[idx], sizeof g_pname[idx]))
@@ -1421,6 +1542,12 @@ internal void persona_apply(ee_player *pl, unsigned idx, int pick) {
         for (int t = 0; t < LN_N; t++) fprintf(g_log, " %s %d", k_lean_keys[t], p->lean[t]);
         fprintf(g_log, "\n");
     }
+    persona_play(pl, idx);
+}
+// how it plays: its personality's leanings and style (again when its file is read again: persona_set.c persona_reload_files)
+internal void persona_play(ee_player *pl, unsigned idx) {
+    struct persona *p = &g_personas[g_persona_of[idx]];
+    g_cfg_pl_on[idx] = 0;   // the last one's style (cmd_persona)
     for (int t = 0; t < LN_N; t++) g_lean[idx][t] = (float)p->lean[t] / 100.0f;   // the strategy plans' (ai/plans.c)
     g_lean_on[idx] = 1;
     // PLAY STYLE (experimental, ai_style=1): the personality's style keys on top of the difficulty's settings,
@@ -1502,7 +1629,7 @@ internal int line_heard(ee_player *pl, enum line_kind k, ee_player *other) {
     if (spectating()) return k_lines[k].aud == A_ALL;   // (the rest it reads along: persona_say_line)
     ee_player *me = local_player();
     if (!me || me == pl) return 1;
-    if (!have_met((int)player_get_index(pl) & 15, (int)player_get_index(me) & 15)) return 0;   // FIRST CONTACT (ai/contact.c): nothing is heard of one never met
+    if (!have_met(pslot(player_get_index(pl)), pslot(player_get_index(me)))) return 0;   // FIRST CONTACT (ai/contact.c): nothing is heard of one never met
     if (k_lines[k].aud == A_ALL) return 1;
     if (k_lines[k].aud == A_NAME) return other == me;
     return is_ally(pl, me) && is_ally(me, pl);
@@ -1534,6 +1661,8 @@ internal void line_show(ee_player *pl, enum line_kind k, ee_player *other, const
 // the language model's words for the next line, instead of one of the personality's (a move it decided, llm.c
 // llm_apply - its line is already written): said as it is, whatever the line's chance or cooldown
 internal const char *g_say_instead;
+internal int g_say_kind = -1;   // the situation g_say_instead was written for (-1: whichever comes)
+internal struct say_deed { say_again_fn again; int arg[3]; } g_say_deed;   // say_first's, for the request llm_line makes (it takes it)
 
 // PERSONALITY STATE: a personality is a class, each AI that plays it an instance - its fields (name: type at the
 // top of its file and of its layers', its own first) made at the AI's first step in a game (persona_tick), from the
@@ -1546,7 +1675,7 @@ internal const char *g_say_instead;
 struct pfield { char name[40]; int type; double n; char *text; struct xdict *dict; };   // type: XT_INT ... XT_TEXT,
                                                                                        // 0 a dict, < XT_INT a player (n its obj, 0 none)
 struct pinst { int made; const struct persona *p; int n; struct pfield f[PFIELDS * 2]; };
-internal struct pinst g_pinst[16];
+internal struct pinst g_pinst[PLAYER_SLOTS];
 internal void pinst_clear(struct pinst *in) {
     for (int i = 0; i < in->n; i++) { free(in->f[i].text); x_dict_free(in->f[i].dict); }
     memset(in, 0, sizeof *in);
@@ -1566,7 +1695,7 @@ internal void pinst_add(struct pinst *in, ee_player *pl, const struct persona *q
     l.c.vars[0] = &q->vars;
     uint32_t keep = g_rnd_game;
     int seeded = g_mp_seeded;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     g_rnd_game = (text_hash(q->field_name[i]) * 2654435761u ^ (idx + 1) * 0x9E3779B9u
                   ^ text_hash(q->file) * 0x85EBCA6Bu) | 1;
     g_mp_seeded = 1;
@@ -1575,41 +1704,38 @@ internal void pinst_add(struct pinst *in, ee_player *pl, const struct persona *q
     g_xdict_keep = 0;
     g_rnd_game = keep;
     g_mp_seeded = seeded;
-    const struct xunit *u = x_compiled(q->field_src[i]);
-    const struct xnode *r = u->ok ? u->root : NULL;
-    if (xn_null(r)) {   // name: player?
+    // its type is the file's (expr.c tl_field: written or its value's, "" a dict) - never read from the source's tree: a
+    // loaded game's may be one this mod can't read any more (persona_set.c)
+    int ty = q->field_type[i][0] ? x_type_named(q->field_type[i]) : 0;
+    if (ty > 0 && X_TBASE(ty) < XT_INT) {   // name: player?
         memset(f, 0, sizeof *f);
         os_strcpy(f->name, q->field_name[i]);
-        f->type = X_TBASE(x_type_named(q->field_type[i]));
+        f->type = X_TBASE(ty);
         in->n++;
         return;
     }
-    if (!ok || !v.w) { x_error("%s: the field %s: no value here - the field left out", q->file, q->field_name[i]); return; }
+    if (!ok || !v.w || ty < 0 || (ty ? (v.kind || (ty == XT_TEXT ? !v.has_s : !v.has_n)) : v.kind != XV_DICT)) { x_error("%s: the field %s: no value here - the field left out", q->file, q->field_name[i]); return; }
     memset(f, 0, sizeof *f);
     os_strcpy(f->name, q->field_name[i]);
-    if (r && r->k == XN_NEG) r = r->a;
-    if (v.kind == XV_DICT) f->dict = v.dict;
+    if (!ty) f->dict = v.dict;
 #ifdef EE_MOD_NATIVE
-    else if (r && r->k == XN_STR && strlen(v.s) > PFIELD_TEXT) {
+    else if (ty == XT_TEXT && strlen(v.s) > PFIELD_TEXT) {
         x_error("%s: the field %s: a text field of more than %d characters - the field left out", q->file, q->field_name[i],
                 PFIELD_TEXT);
         return;
     }
 #endif
-    else if (r && r->k == XN_STR) { f->type = XT_TEXT; f->text = os_strdup(v.s); }
-    else {
-        f->type = q->field_type[i][0] ? x_type_named(q->field_type[i]) : r && r->op == 'b' ? XT_BOOL : r && r->op == 'f' ? XT_FLOAT : XT_INT;
-        f->n = v.n;
-    }
+    else if (ty == XT_TEXT) { f->type = XT_TEXT; f->text = os_strdup(v.s); }
+    else { f->type = ty; f->n = v.n; }
     in->n++;
 }
 internal void pinst_restore(struct pinst *in, unsigned idx);
-internal struct { uint8_t *b; uint32_t n; } g_pinst_saved[16];   // a loaded game's fields, per AI until made (SAVED below)
+internal struct { uint8_t *b; uint32_t n; } g_pinst_saved[PLAYER_SLOTS];   // a loaded game's fields, per AI until made (SAVED below)
 internal struct pinst *pinst_of(ee_player *pl) {   // AI pl's fields (made now if not yet in this game)
     const struct persona *p = pl ? persona_of(pl) : NULL;
     if (pl && !p && g_has_computer) p = &g_computer;
     if (!p) return NULL;
-    struct pinst *in = &g_pinst[player_get_index(pl) & 15];
+    struct pinst *in = &g_pinst[pslot(player_get_index(pl))];
     if (in->made && in->p == p) return in;
     pinst_clear(in);
     in->made = 1;
@@ -1618,7 +1744,7 @@ internal struct pinst *pinst_of(ee_player *pl) {   // AI pl's fields (made now i
         const struct persona *q = k < 0 ? p : p->layer[k];
         for (int i = 0; i < q->nfield; i++) pinst_add(in, pl, q, i);
     }
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     if (g_pinst_saved[idx].b) pinst_restore(in, idx);   // a loaded game: the fields as they were saved
     return in;
 }
@@ -1661,7 +1787,7 @@ internal uint8_t *persona_state_save(uint32_t *size) {
     struct pbuf o = { 0 };
     uint32_t format = 1;
     pb_put(&o, &format, 4);
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
         struct pbuf r = { 0 };
         if (g_pinst[i].made && g_pinst[i].n) pinst_record(&r, &g_pinst[i]);
         else if (g_pinst_saved[i].b) pb_put(&r, g_pinst_saved[i].b, g_pinst_saved[i].n);
@@ -1679,7 +1805,7 @@ internal void persona_state_load(const uint8_t *b, uint32_t size) {   // (after 
         uint8_t ix = b[o];
         memcpy(&n, b + o + 1, 4);
         o += 5;
-        if (n > size - o || ix > 15) { if (g_log) fprintf(g_log, "# persist: persona_state broken - the rest left out\n"); return; }
+        if (n > size - o || ix > PLAYERS_MAX) { if (g_log) fprintf(g_log, "# persist: persona_state broken - the rest left out\n"); return; }
         free(g_pinst_saved[ix].b);
         g_pinst_saved[ix].b = malloc(n);
         if (g_pinst_saved[ix].b) { memcpy(g_pinst_saved[ix].b, b + o, n); g_pinst_saved[ix].n = n; }
@@ -1695,7 +1821,7 @@ internal uint8_t *persona_pick_save(uint32_t *size) {
     uint8_t aut = (uint8_t)(g_persona_auto != 0);
     pb_put(&o, &format, 4);
     pb_put(&o, &aut, 1);
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
         int k = g_persona_of[i];
         if (k < 0 || k >= g_npersonas) continue;
         uint8_t ix = (uint8_t)i, n = (uint8_t)strnlen(g_personas[k].file, 255);
@@ -1714,7 +1840,7 @@ internal void persona_pick_load(const uint8_t *b, uint32_t size) {
     for (uint32_t o = 5; o + 2 <= size; ) {
         uint8_t ix = b[o], n = b[o + 1];
         o += 2;
-        if (ix > 15 || n > size - o) { if (g_log) fprintf(g_log, "# persist: persona_pick broken - the rest left out\n"); return; }
+        if (ix > PLAYERS_MAX || n > size - o) { if (g_log) fprintf(g_log, "# persist: persona_pick broken - the rest left out\n"); return; }
         char file[256];
         memcpy(file, b + o, n);
         file[n] = 0;
@@ -1782,7 +1908,7 @@ internal void pinst_restore(struct pinst *in, unsigned idx) {   // the saved rec
     g_pinst_saved[idx].n = 0;
 }
 internal void persona_state_reset(void) {
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
         pinst_clear(&g_pinst[i]);
         free(g_pinst_saved[i].b);
         g_pinst_saved[i].b = NULL;
@@ -1805,8 +1931,17 @@ internal void persona_corpus_as(const struct persona *p, ee_player *pl) {   // p
         for (int i = 0; i < q->nfield; i++) pinst_add(&g_pinst_corpus, pl, q, i);
     }
 }
+// its field of that name, NULL none - by the personality that is played, not by the files scanned (a loaded game's may
+// differ from them: persona_set.c)
 internal struct pfield *pinst_field(struct xctx *c, const char *name) {
-    if (!c->pl || !x_field_known(name)) return NULL;
+    const struct persona *p = !c->pl ? NULL : g_pinst_corpus_on ? g_pinst_corpus.p : persona_of(c->pl);
+    if (c->pl && !p && g_has_computer) p = &g_computer;
+    int has = 0;
+    for (int k = -1; p && k < p->nlayer && !has; k++) {
+        const struct persona *q = k < 0 ? p : p->layer[k];
+        for (int i = 0; i < q->nfield && !has; i++) has = x_name_eq(q->field_name[i], name);
+    }
+    if (!has) return NULL;
     struct pinst *in = g_pinst_corpus_on ? &g_pinst_corpus : pinst_of(c->pl);
     for (int i = 0; in && i < in->n; i++) if (x_name_eq(in->f[i].name, name)) return &in->f[i];
     return NULL;
@@ -1849,12 +1984,31 @@ internal int persona_field_set(struct xctx *c, const char *name, const struct xv
 // are what the AI's decide expressions read, so them is only the given other (not this PC's player or a spectator's
 // stand-in) and chance(), a list's item draw from the decisions' generator - every PC runs it and must get the same.
 // Its callers raise it on every PC alike (the situation from game state, not from who plays at this PC).
+internal int persona_handler(ee_player *pl, const char *on, ee_player *other, ee_player *third, double second);
 internal void persona_on(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third) {
-    const struct persona *p = pl ? persona_of(pl) : NULL;
-    if (pl && !p && g_has_computer) p = &g_computer;
-    if (!p) return;
     char name[48];
     snprintf(name, sizeof name, "on_%s", k_lines[k].key);
+    persona_handler(pl, name, other, third, 0);
+}
+// ON_SECOND() (the player 2026-12-20; ai/deeds.c): what the AI does of its own accord, run once a second - a handler
+// like the others, but of no situation: no them in it (expr.c: a mistake when the file is read), enemy its strongest
+// enemy or nobody, as in its decide expressions. seconds: since it last ran, for chance(p, time)
+internal void persona_second(ee_player *pl, ee_player *enemy, double seconds) {
+    static uint8_t told[PLAYER_SLOTS];
+    int i = pslot(player_get_index(pl));
+    if (persona_handler(pl, "on_second", NULL, enemy, seconds)) told[i] = 0;
+    else if (!told[i]) {   // each second the same mistake: in the log once (x_error has told what it is)
+        told[i] = 1;
+        if (g_log) fprintf(g_log, "# persona: P%d %s: on_second() stops at a mistake - each second until it is mended\n", i, persona_of(pl) ? persona_of(pl)->file : "computer");
+    }
+}
+// handler `on` of pl's personality run; 0: a mistake in it (none there: 1)
+internal int persona_handler(ee_player *pl, const char *on, ee_player *other, ee_player *third, double second) {
+    const struct persona *p = pl ? persona_of(pl) : NULL;
+    if (pl && !p && g_has_computer) p = &g_computer;
+    if (!p) return 1;
+    char name[48];
+    os_strcpyn(name, on, sizeof name - 2);
     for (int i = -1; i < p->nlayer; i++) {
         const struct persona *q = i < 0 ? p : p->layer[i];
         const char *par;
@@ -1864,17 +2018,20 @@ internal void persona_on(ee_player *pl, enum line_kind k, ee_player *other, ee_p
         line_ctx_init(&l, pl, other, third);
         l.c.other = other;
         l.c.game = 1;
+        l.c.second = second;
         l.c.vars[0] = &q->vars;
         os_strcat(name, "()");
+        if (second) return x_eval(name, &l.c, &v);
 #ifdef EE_MOD_NATIVE
         // (OpenEE64: a host's file whose handlers always fail must not fill the log: the first 100 of a game)
         if (!x_eval(name, &l.c, &v) && g_log && g_handler_fails++ < 100)
 #else
         if (!x_eval(name, &l.c, &v) && g_log)
 #endif
-            fprintf(g_log, "# persona: P%d %s.%s: a mistake (told above)\n", player_get_index(pl) & 15, q->file, name);
-        return;
+            fprintf(g_log, "# persona: P%d %s.%s: a mistake (told above)\n", (int)pslot(player_get_index(pl)), q->file, name);
+        return 1;
     }
+    return 1;
 }
 internal int persona_say_line(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third);
 internal int persona_say(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third) {
@@ -1885,15 +2042,16 @@ internal int persona_say(ee_player *pl, enum line_kind k, ee_player *other, ee_p
 internal int persona_say_line(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third) {
     struct persona *own = persona_of(pl);
     if (!pl || !g_ai_talk || (player_get_out(pl) && k != L_DEFEATED && k != L_SURRENDER)) return 0;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     uint32_t now = game_time();
-    if (g_say_instead) {
+    if (g_say_instead && (g_say_kind < 0 || g_say_kind == (int)k)) {
         const char *t = g_say_instead;
         g_say_instead = NULL;
         line_show(pl, k, other, t);
         llm_heard(pl, other, t);
         g_talk_last[idx][k] = g_talk_any[idx] = now ? now : 1;
-        if (g_log) fprintf(g_log, "# talk: P%u at %.1f min (%s, the model's words): %s\n", idx, now / 60000.0, k_lines[k].key, t);
+        if (g_log) fprintf(g_log, "# talk: P%u at %.1f min (%s, %s): %s\n", idx, now / 60000.0, k_lines[k].key,
+                           g_say_kind < 0 ? "the model's words" : "its words written", t);
         return 1;
     }
     if (g_talk_any[idx] && now - g_talk_any[idx] < 3000 && k_lines[k].chance < 100) return 0;
@@ -1917,7 +2075,7 @@ internal int persona_say_line(ee_player *pl, enum line_kind k, ee_player *other,
         g_talk_lines[idx]++;
     } else if (!llm_talk_event(pl, k, other, third, buf) && (spectating() || (reads_along() && other && k_lines[k].aud == A_NAME))) {
         // to another AI: they may talk it over (llm.c AI TALK), else read along. A line like any for the gap between
-        // two: the allies' news of the same attack (attack after attack_threat) stays out
+        // two: the allies' news of the same attack (attack after announce_attack) stays out
         along = 1;
         line_show(pl, k, other, buf);
         g_talk_any[idx] = now ? now : 1;
@@ -1933,23 +2091,40 @@ internal int persona_say_line(ee_player *pl, enum line_kind k, ee_player *other,
     return 1;
 }
 
-// an attack sets out against target: the threat to them (attack_threat, heard by them only) and the news for the AI's
+// say.h A DEED WAITS FOR ITS WORDS
+internal int say_written(enum line_kind k) { return g_say_instead && g_say_kind == (int)k; }
+internal int say_first(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third, say_again_fn again, int a, int b, int c) {
+    int ai = pslot(player_get_index(pl)), to = other ? pslot(player_get_index(other)) : -1;
+    if (g_say_instead || to < 0 || !say_may_wait(ai, to)) {
+        if (!g_say_instead && to >= 0 && say_waits(ai, to)) return 1;   // (one at a time; its rules ask again)
+        persona_say(pl, k, other, third);
+        return 0;
+    }
+    g_say_deed = (struct say_deed){ again, { a, b, c } };
+    persona_say_line(pl, k, other, third);
+    int waits = !g_say_deed.again;
+    g_say_deed.again = NULL;
+    if (!waits) persona_on(pl, k, other, third);   // (its handler: with the deed)
+    return waits;
+}
+
+// an attack sets out against target: the threat to them (announce_attack, heard by them only) and the news for the AI's
 // allies (attack, heard by them only) - both raised whoever plays at this PC, so a personality's handlers
-// (on_attack_threat, on_attack) run alike on every PC. Until 2026-11-22 only one of them was: the threat when the
+// (on_announce_attack, on_attack) run alike on every PC. Until 2026-11-22 only one of them was: the threat when the
 // target played at this PC, else the news - a handler's state then differed from PC to PC.
 internal void persona_attack_on(ee_player *pl, ee_player *target) {
     if (!pl || !target) return;
-    unsigned ai = (unsigned)player_get_index(pl) & 15;
-    g_attack_sent[ai][player_get_index(target) & 15] = game_time() ? game_time() : 1;
-    persona_say(pl, L_ATTACK_THREAT, target, NULL);
+    unsigned ai = pslot(player_get_index(pl));
+    g_attack_sent[ai][pslot(player_get_index(target))] = game_time() ? game_time() : 1;
+    persona_say(pl, L_ANNOUNCE_ATTACK, target, NULL);
     persona_say(pl, L_ATTACK, target, NULL);
 }
 // the game's attack group sets out against target's base (the route hook, attack.c; its computer player on). Once per
 // attack wave: the route hook runs for every leg of every subgroup, so the line waits for a launch (the next-attack
 // time +0xED8 redrawn, econ_tick) and goes with the first route after it. The mod's own pushes: ai/news.c.
-internal void persona_attack_launched(unsigned ai) { g_attack_news[ai & 15] = 1; }
+internal void persona_attack_launched(unsigned ai) { g_attack_news[pslot((int)ai)] = 1; }
 internal void persona_attack(ee_player *pl, ee_player *target) {
-    unsigned ai = (unsigned)player_get_index(pl) & 15;
+    unsigned ai = pslot(player_get_index(pl));
     if (!g_attack_news[ai]) return;
     g_attack_news[ai] = 0;
     persona_attack_on(pl, target);
@@ -1963,31 +2138,36 @@ internal char __thiscall hook_native_chat(ee_native_chat *pim, int base, int ms)
     ee_player *pl = pim ? native_chat_get_player(pim) : NULL;
     int k = base == 12000 ? L_WONDER_THREAT : base == 12100 ? L_WONDER_HELP : base == 12200 ? L_WONDER_NOHELP :
             base == 12300 ? L_HELP_LAND : base == 12330 ? L_HELP_AIR : base == 12360 ? L_HELP_NAVAL :
-            base == 12400 ? L_HELP_NONE : base == 12500 ? L_WAR_DECLARED : -1;
+            base == 12400 ? L_HELP_NONE : base == 12500 ? L_THEY_DECLARE_WAR : -1;
     if (k >= 0 && !is_vanilla(pl) && persona_has(pl, (enum line_kind)k)) {
         // the line only, no on_<situation>(): the game raises these on the PC whose player is the one asked alone
         // (EECPCombatManager: its current player the target), so a handler there would draw and write on one PC
-        if (k != L_WAR_DECLARED) persona_say_line(pl, (enum line_kind)k, NULL, NULL);
+        if (k != L_THEY_DECLARE_WAR) persona_say_line(pl, (enum line_kind)k, NULL, NULL);
         return 1;
     }
     return native_chat_say(pim, base, ms);
 }
 
 // cmd: persona [P name]: who is who; with arguments AI P gets personality <name> (file name) from now on
+internal void persona_reload_files(char *out);    // persona_set.c: persona reload
+internal void persona_set_roundtrip(char *out);   // ... persona set_roundtrip
+internal const char *persona_set_from(void);      // ... where the personalities in play come from
 internal void cmd_persona(char *out, const char *args) {
     int p = -1;
     char name[40] = "";
     if (!strcmp(args, "state_roundtrip")) {   // persona state_roundtrip: the fields saved, dropped and read back as a load does (tests)
         uint32_t n = 0;
         uint8_t *b = persona_state_save(&n);
-        for (int i = 0; i < 16; i++) pinst_clear(&g_pinst[i]);
+        for (int i = 0; i < PLAYER_SLOTS; i++) pinst_clear(&g_pinst[i]);
         if (b) persona_state_load(b, n);
         free(b);
         REPLY("%u bytes saved and read back - the fields come back when next needed\n", n);
         return;
     }
+    if (!strcmp(args, "reload")) { persona_reload_files(out); return; }   // persona_set.c
+    if (!strcmp(args, "set_roundtrip")) { persona_set_roundtrip(out); return; }
     sscanf(args, "%d %39s", &p, name);
-    if (p >= 0 && p < 16 && name[0]) {
+    if (p >= 0 && p < PLAYER_SLOTS && name[0]) {
         for (int i = 0; i < g_npersonas; i++)
             if (!os_strcmpi(g_personas[i].file, name)) {
                 if (g_players[p]) { g_persona_assigned[p] = 1; persona_apply(g_players[p], (unsigned)p, i); }   // name, civilization, style as at the start
@@ -1998,8 +2178,8 @@ internal void cmd_persona(char *out, const char *args) {
         REPLY("error: no personality '%s'\n", name);
         return;
     }
-    REPLY("%d personalities loaded, language '%s', talk %d, names %d, style %d\n", g_npersonas, g_lang, g_ai_talk, g_ai_names, g_ai_style);
-    for (int i = 0; i < 16; i++) {
+    REPLY("%d personalities loaded (%s), language '%s', talk %d, names %d, style %d\n", g_npersonas, persona_set_from(), g_lang, g_ai_talk, g_ai_names, g_ai_style);
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
         struct persona *q = g_persona_of[i] >= 0 ? &g_personas[g_persona_of[i]] : NULL;
         if (!q) continue;
         REPLY("P%d %-12s %-24s", i, q->file, g_players[i] ? player_name(g_players[i]) : "-");
@@ -2062,7 +2242,7 @@ internal void persona_install(const char *test_ini) {
     g_prio_refresh = persona_priorities;
     g_strict = g_set.strict_parsing;
     os_lock_init(&g_x_lock);
-    for (int i = 0; i < 16; i++) os_strcpyn(g_persona_force[i], g_set.personality_P[i], sizeof g_persona_force[i]);
+    for (int i = 0; i < PLAYER_SLOTS; i++) os_strcpyn(g_persona_force[i], g_set.personality_P[i], sizeof g_persona_force[i]);
     if (test_ini) g_personas_only_computer = !ini_int("autotest", "personas", 1, test_ini);
     g_rnd ^= test_ini ? 0x5EED : os_ticks();   // the display generator: the clock (what is only shown)
 #ifndef EE_MOD_NATIVE   // (OpenEE64: seeded at every game start from the game's seed - persona_new_game)
@@ -2078,6 +2258,7 @@ internal void persona_install(const char *test_ini) {
     words_read();   // first: word.x are names of the files read next
     personas_load();
     texts_load();   // mod/system.eeai now: its mistakes come up with the personalities'
+    g_persona_hash = persona_files_hash();
     if (g_texts_missing) {   // nobody speaks: diplo_install and llm_install switch off what needs the texts
         g_npersonas = 0;
         g_has_computer = 0;
@@ -2094,20 +2275,8 @@ internal void persona_install(const char *test_ini) {
     if (g_log) fprintf(g_log, "# persona: %d personalities, mod/computer.eeai %d, language '%s', talk %d, names %d, native line hooks %d/5, colour hook %d\n", g_npersonas, g_has_computer, g_lang, g_ai_talk, g_ai_names, ok, okc);
 }
 
-#ifdef EE_MOD_NATIVE
-// OPENEE64: THE GAME'S PERSONALITIES READ AGAIN - from the game's synced files, mounted in dir (eeaimod.c
-// game_synced_personalities: the host's in a multiplayer game), at every game's start, with the texts' cache emptied
-// before (expr.c x_compiled_drop). Every AI runs on every PC, so every PC must hold after this what a program holds
-// that read these files at a game's start, whatever it read before - its own folder at its start, other games' files:
-// everything made of the files goes first, then
-// they are read as persona_install reads them. Made of them: the personalities and the included files (freed: no AI
-// plays one now - the instances are dropped, persona_new_game plans anew), mod/system.eeai's texts and names, the
-// words' choices (language.eeai is this PC's, read again: its names are in the namespaces' tables), the files' scan,
-// the namespaces' tables, g_texts_missing. Their mistakes go to the log and, with strict parsing, to the game's lines
-// (x_errors_show) - no box at a game's start.
-internal void texts_forget(void);               // texts.c
 internal void prompt_free(struct persona *p);   // texts.c: a file's prompt texts
-internal void persona_free(struct persona *p) {
+internal void persona_free(struct persona *p) {   // what a file's reading made of it
     free(p->name);
     free(p->title);
     free(p->civ);
@@ -2121,10 +2290,23 @@ internal void persona_free(struct persona *p) {
     xvars_free(&p->vars);
     memset(p, 0, sizeof *p);
 }
+
+#ifdef EE_MOD_NATIVE
+// OPENEE64: THE GAME'S PERSONALITIES READ AGAIN - from the game's synced files, mounted in dir (eeaimod.c
+// game_synced_personalities: the host's in a multiplayer game), at every game's start, with the texts' cache emptied
+// before (expr.c x_compiled_drop). Every AI runs on every PC, so every PC must hold after this what a program holds
+// that read these files at a game's start, whatever it read before - its own folder at its start, other games' files:
+// everything made of the files goes first, then
+// they are read as persona_install reads them. Made of them: the personalities and the included files (freed: no AI
+// plays one now - the instances are dropped, persona_new_game plans anew), mod/system.eeai's texts and names, the
+// words' choices (language.eeai is this PC's, read again: its names are in the namespaces' tables), the files' scan,
+// the namespaces' tables, g_texts_missing. Their mistakes go to the log and, with strict parsing, to the game's lines
+// (x_errors_show) - no box at a game's start.
+internal void texts_forget(void);               // texts.c
 internal void persona_reload(const char *dir) {
     os_strcpyn(g_ai_sync_dir, dir, sizeof g_ai_sync_dir);   // (ai_folder: the mounted folder from now on)
     g_handler_fails = 0;
-    for (int i = 0; i < 16; i++) { pinst_clear(&g_pinst[i]); g_persona_of[i] = -1; }   // (they point into the old)
+    for (int i = 0; i < PLAYER_SLOTS; i++) { pinst_clear(&g_pinst[i]); g_persona_of[i] = -1; }   // (they point into the old)
     pinst_clear(&g_pinst_corpus);
     g_pinst_corpus_on = 0;
     for (int i = 0; i < g_npersonas; i++) persona_free(&g_personas[i]);

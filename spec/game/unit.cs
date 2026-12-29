@@ -353,6 +353,10 @@ unsafe struct EEComplexUnit
     [offset(0x1DC), found(c)]
     EEComplexUnit* attacker;
 
+    /// a projectile's: the unit that shot it, referenced (0x5F351D)
+    [offset(0x1E0), found(c)]
+    EEComplexUnit* shooter;
+
     /// its script state (AISTATE)
     [offset(0x1E8), found(c)]
     EEUnitAction* ai_state;
@@ -602,6 +606,12 @@ unsafe struct EEComplexUnit
     [offset((ee)none, (aoc)0x310), found(c)]
     int32 effect;
 
+    /// a Wonder: the game time it was finished, the victory countdown's start (EEPlayer's taking it into its Wonders; set
+    /// anew by an alliance made or broken). Other classes keep their own there (a farm's crop, the cloaking calamity) -
+    /// the countdown 0x52C3F9 (AoC 0x5372F9) reads it
+    [offset((ee)0x31C, (aoc)0x320), found(c)]
+    uint32 wonder_t;
+
     /// game time: the ship contact test EEPMNaval::vf16 0x54F84C sets now + 5000 when both ships stand and pushes them
     /// apart; till then contacts with it take the push branch (the AoC decompilation: mPushImmuneUntil)
     [offset((ee)0x320, (aoc)0x324), found(c), guess]
@@ -786,6 +796,13 @@ unsafe struct EEComplexUnit
     /// (appended); the citizen's script takes it up from there, no goal is given
     [address((ee)0x005E8A3B, (aoc)0x005F60EA)]
     extern void build_next(EEUnit* building);
+    /// its whole step of a tick: its goal (0x5F0F7E, not while +0x33B / AoC +0x347 is set), then its movement model's
+    /// step (the type's vf +0xB4 / AoC +0xB8) - called by EEPhysics' unit loop (0x547AAD, AoC 0x55401E) for every
+    /// active unit, last first, inside the step's write hold of the world (between two of these calls the world is
+    /// whole: render_3d.c's pause for the readers)
+    [address((ee)0x00547E0E, (aoc)0x005540DC)]
+    [call_site("update_units_step", (ee)0x00547B5C, (aoc)0x005540CD)]
+    extern void step();
     /// its town: of its player's towns (EEPlayer.towns) the one whose area holds its tile, else the nearest; NULL when
     /// the player has none. The training (ee_unit_mgr.train) asks each producer for it when the request names a zone
     /// (req[2]) and keeps those whose town's id is that - the one place a request is held to producers by more than a
@@ -803,8 +820,8 @@ unsafe struct EEComplexUnit
     extern void enqueue(int32 tech, char8 now);
     /// its tile (+0x1C / +0x20) changes to x, y: its map cell looked up (map +0x1816D4 by y * size + x; none past the
     /// map's square), and with link set and x changed its place in the world's x-sorted unit list again (EEWorld.resort,
-    /// whose walk runs off the list's end for an x past the map - the player's crash at 594.7 min, Empire
-    /// Earth.exe+228D6F under a holder's unload 0x5F04AD); (-10000, -10000) takes it off the map (garrisoned, loaded)
+    /// which reads NULL+8 for a unit fallen out of that list - Empire Earth.exe+228D6F under a holder's unload
+    /// 0x5F04AD; engine/offmap.c); (-10000, -10000) takes it off the map (garrisoned, loaded)
     /// put at matrix m (a GETransformation; its tile set by it, link as set_tile's): EESEARotateUnits' vf1
     [address((ee)0x005F043B, (aoc)0x005FE7A8)]
     extern void place_matrix(float32* m, char8 link);
@@ -1236,6 +1253,11 @@ unsafe struct EEE3DEnergyWall
 [c_prefix("")]
 static unsafe class unit_functions
 {
+    /// a citizen to a farm field: its gathering there when the field is built and whole, else its building (which goes
+    /// over into farming it) - EEMSmartFarmers' and the finished granary's builder's (0x60C52E)
+    [address((ee)0x00629CE5, (aoc)0x0063EABC), cdecl]
+    static extern void send_to_field(EEUnit* field, EEUnit* citizen);
+
     /// AoC only: a Wall - Space's energy field made (graphic 0x113 through the effect factory 0x50562C) into its
     /// effect - by the construction's end (0x61E4E1), the in-game placing (0x63EE61) and the placing of a finished
     /// wall (0x645015), each when the wall is no foundation and its owner has tech_energy_wall available; the scenario
@@ -1278,6 +1300,12 @@ static unsafe class unit_functions
     [call_site("citizen_next_resource", (ee)0x0060F925, (aoc)0x0062216D)]
     [call_site("citizen_next_resource", (ee)0x0060FD27, (aoc)0x0062256F)]
     static extern EEUnit* citizen_next_resource(EEUnitClass* type, EEUnit* u, EEUnit* resource, int32 kind, void* excluded);
+
+    /// a free place beside a resource for a citizen, into place[3]; 0 none (place: the resource's middle). Of an animal,
+    /// living or its meat: eight places round it (0x63234D), each taken while a living unit stands on it - at work or
+    /// idle; of others the tiles round it (0x62C315)
+    [address((ee)0x0063286B, (aoc)0x00648709), cdecl]
+    static extern char8 resource_place(EEUnit* u, EEUnit* resource, float32* place);
 
     /// cdecl(unit, its attack goal, the new target): the goal's target changed in place (its vf27 +0x6C, the old one's
     /// reference released) and the unit sent to CheckRange (2013) as after a new order - the goals under it (an

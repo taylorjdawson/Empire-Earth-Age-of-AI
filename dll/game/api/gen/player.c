@@ -183,10 +183,11 @@ internal inline int *player_pop_b10_at(const ee_player *o) { return (int *)((uin
 internal inline int player_get_objects(const ee_player *o) { return *(int *)((uint8_t *)o + of_player_objects); }
 internal inline void player_set_objects(ee_player *o, int v) { *(int *)((uint8_t *)o + of_player_objects) = v; }
 internal inline int *player_objects_at(const ee_player *o) { return (int *)((uint8_t *)o + of_player_objects); }
-// A GUESS (the spec's [guess]): its name and type, from what the code does with it -
-// counts its finished buildings of tech 0x432's set (0x5BEFCB): 0 or more switches techs 0x41D / 0x404 queueable;
-// 0x5EC2C3 forbids deleting such a building while it is 1, EEMBuildUnit::vf10 0x4B3D85 tests it
-// (the AoC decompilation: mNumCapitols, its code counting the units of the Citizen tech's set)
+// counts its buildings that train citizens (the Citizen tech 0x432's set, 0x5BEFCB: Town Centers, Capitols), laid or
+// standing: the first one (vf10, its add 0x5549D1) makes the Settlement's tech 0x404 queueable and the Capitol's
+// 0x41D not, the last one's loss the other way round, a load by the count; a map begun without one leaves both at
+// their 1 (mapgen.c THE FIRST CAPITOL). 0x5EC2C3 forbids deleting such a building while it is 1,
+// EEMBuildUnit::vf10 0x4B3D85 lays a Capitol only at 0 (the AoC decompilation: mNumCapitols)
 internal inline int player_get_citizen_buildings(const ee_player *o) { return *(int *)((uint8_t *)o + of_player_citizen_buildings); }
 internal inline void player_set_citizen_buildings(ee_player *o, int v) { *(int *)((uint8_t *)o + of_player_citizen_buildings) = v; }
 internal inline int *player_citizen_buildings_at(const ee_player *o) { return (int *)((uint8_t *)o + of_player_citizen_buildings); }
@@ -443,6 +444,10 @@ typedef void (__thiscall *player_stock_add_fn)(ee_player *, int, int);
 internal inline void player_stock_add(ee_player *player, int resource, int amount) { ((player_stock_add_fn)(*(void ***)player)[slot_player_stock_add])(player, resource, amount); }
 internal player_stock_add_fn fn_ee_player_stock_add;
 internal inline void ee_player_stock_add(ee_player *player, int resource, int amount) { fn_ee_player_stock_add(player, resource, amount); }
+// vf35: the voice of a unit of its that was given an order, on this PC when it is its player - the order messages'
+// Execute with one of the units ordered; the same selection answers again only after a while (world value +0x924)
+typedef void (__thiscall *player_answer_order_fn)(ee_player *, ee_unit *);
+internal inline void player_answer_order(ee_player *player, ee_unit *u) { ((player_answer_order_fn)(*(void ***)player)[slot_player_answer_order])(player, u); }
 // vf46: amount taken from stock[resource], unchecked (the caller checks: EEMAddRemoveResources only when the stock
 // holds it) - a price paid (pay_improvement); the computer player's (0x43F526, AoC 0x43ED81) only when amount > 0
 typedef void (__thiscall *player_stock_take_fn)(ee_player *, int, int);
@@ -1569,6 +1574,7 @@ internal int spec_player_select(int build) {
         fn_player_game_limit = (player_game_limit_fn)0x00556EBC;
         slot_player_stock_add = 18;
         fn_ee_player_stock_add = (player_stock_add_fn)0x004A0215;
+        slot_player_answer_order = 35;
         slot_player_stock_take = 46;
         fn_ee_player_stock_take = (player_stock_take_fn)0x0055BE18;
         fn_player_set_diplomacy = (player_set_diplomacy_fn)0x0055B8E1;
@@ -1920,6 +1926,7 @@ internal int spec_player_select(int build) {
         fn_player_game_limit = (player_game_limit_fn)0x0056528B;
         slot_player_stock_add = 18;
         fn_ee_player_stock_add = (player_stock_add_fn)0x004A5486;
+        slot_player_answer_order = 35;
         slot_player_stock_take = 46;
         fn_ee_player_stock_take = (player_stock_take_fn)0x0056B08A;
         fn_player_set_diplomacy = (player_set_diplomacy_fn)0x0056AB41;

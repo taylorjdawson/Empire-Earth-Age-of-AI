@@ -22,13 +22,13 @@ internal int g_hoard_cap = 3000;   // stock above reserve + this is free for mil
 // 600): ~600 iron lay in stock for the whole late game while the army failed for iron hundreds of times every 5
 // minutes (antiair save: Brann's iron failures 816 -> 64; late-start A/B, 3 maps x 6 seeds: alive 78% vs 75%)
 internal int g_hoard_cap_mineral = 200;
-// HEAD-TO-HEAD TESTS (autotest only): [autotest] variant_players = the player numbers playing variant B (e.g. 24);
+// HEAD-TO-HEAD TESTS (autotest only): [autotest] variant_players = the player numbers playing variant B (e.g. 2+4);
 // they use v_late_targets, v_hoard_cap_mineral, v_substitute_wait where set (the others the settings). AI-vs-AI
 // suites with one variant for all measure how decisive the wars are, not which variant is stronger.
 internal unsigned g_var_mask;
 internal int g_v_late = -1, g_v_hoard_mineral = -1, g_v_sub_wait = -1;
-#define PV(idx, v, g) ((g_var_mask >> ((idx) & 15) & 1) && (v) >= 0 ? (v) : (g))
-internal struct { uint32_t last_t; int init; float mil[7]; int income[7], mil_spent[7], cit_blocked, mil_limited; } g_bud[16];
+#define PV(idx, v, g) ((g_var_mask >> pslot(idx) & 1) && (v) >= 0 ? (v) : (g))
+internal struct { uint32_t last_t; int init; float mil[7]; int income[7], mil_spent[7], cit_blocked, mil_limited; } g_bud[PLAYER_SLOTS];
 // EARLY GAME (dll/ai/early.c, docs/economy.md - the playtester's opening): [ai_base] early_towers (gone 2026-11-27: always on), tower_bait, early_militia,
 // copper_plan=next_epoch (early_army: gone 2026-11-30). Head-to-head: v_early_towers ... v_copper_plan for the variant players.
 internal int g_v_copper = -1;
@@ -37,8 +37,8 @@ internal int food_fierce(int t);             // food.c
 internal int g_food_floor = 18;             // [ai_base] food_floor: copper_plan=next_epoch, food workers wanted before farms (half the workers up to this)
 internal int g_cit_queue = 0;                // [ai_base] citizen_queue: copper_plan=next_epoch, citizens paid ahead while saving (0 = any)
 internal float g_epoch_share = 0.40f;        // [ai_base] epoch_share: copper_plan=next_epoch, of the income into the epoch account
-internal float g_epoch_acc[16][7];           // copper_plan=next_epoch: the next epoch's money, out of the citizens' reach
-internal int g_epoch_acc_ep[16];             // the epoch it was saved in (+1; 0 = none yet)
+internal float g_epoch_acc[PLAYER_SLOTS][7];           // copper_plan=next_epoch: the next epoch's money, out of the citizens' reach
+internal int g_epoch_acc_ep[PLAYER_SLOTS];             // the epoch it was saved in (+1; 0 = none yet)
 internal int copper_mode(ee_player *pl);          // below: copper_plan (per difficulty) or the variant's v_copper_plan
 internal void early_tick(ee_player *pl, unsigned idx, uint32_t now);   // early.c
 internal int early_tower_stone(ee_player *pl);
@@ -54,16 +54,16 @@ internal int cz_visible_food(ee_player *pl, unsigned idx, const int *stock, int 
 internal void cz_budget_note(ee_player *pl, unsigned idx, const int *req, const int *stock, const int *visibles, int blocked, int afford);   // citizens.c
 internal int early_cover(ee_player *pl, int x, int y);
 internal int early_core_spot(ee_player *pl, int type, int *ox, int *oy);
-internal unsigned g_early_mil_refused[16];   // defence.c militia_answer: citizens kept out of a fight (early_militia)
+internal unsigned g_early_mil_refused[PLAYER_SLOTS];   // defence.c militia_answer: citizens kept out of a fight (early_militia)
 // income rates per AI (rates_update): per minute and per worker-minute
-internal struct { uint32_t t; int last[7]; float rate[7], per_worker[7]; } g_rate[16];
+internal struct { uint32_t t; int last[7]; float rate[7], per_worker[7]; } g_rate[PLAYER_SLOTS];
 internal const float k_default_pw[7] = { 0, 0, 10, 10, 5, 8, 6 };
 internal void rates_update(ee_player *pl, unsigned idx, uint32_t now);
 internal int g_mineral_margin = 300;   // ageofai.ini [ai_base] mineral_worker_margin (econ_targets; -1 = off)
 
 // Spending by caller (diagnostic): what EEComputerPlayer::vf45 (pay) took, summed per player, resource and return
 // address, with the income so far; logged as "# spend:" every 5 minutes.
-internal struct { uintptr_t site; int type; unsigned sum, n; } g_spend[16][24];
+internal struct { uintptr_t site; int type; unsigned sum, n; } g_spend[PLAYER_SLOTS][24];
 internal void spend_note(unsigned idx, int type, int amount, uintptr_t site) {
     int k = 0;
     while (k < 24 && g_spend[idx][k].n && (g_spend[idx][k].site != site || g_spend[idx][k].type != type)) k++;
@@ -72,7 +72,7 @@ internal void spend_note(unsigned idx, int type, int amount, uintptr_t site) {
     g_spend[idx][k].sum += (unsigned)amount; g_spend[idx][k].n++;
 }
 internal void spend_log(unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     if (!g_log || now / 300000 == last[idx] / 300000) return;
     last[idx] = now;
     os_lock_enter(&g_lock);
@@ -110,7 +110,7 @@ internal void counter_siege(ee_player *pl, unsigned idx, uint32_t now);
 internal void home_guard(ee_player *pl, unsigned idx, uint32_t now);
 internal void muster(ee_player *pl, unsigned idx, uint32_t now);       // defence.c: gather, then strike
 internal void diplo_tick(ee_player *pl, unsigned ai, uint32_t now);
-internal struct { int type; unsigned tries, fails, dropped, streak; } g_place[16][64];   // every type the build lists hold
+internal struct { int type; unsigned tries, fails, dropped, streak; } g_place[PLAYER_SLOTS][64];   // every type the build lists hold
 internal int field_place_ok(ee_build_mgr *bm, int x, int y, int lay_out);   // below, with the farm fields
 
 // EVERY UNIT THE MOD'S ([ai_base] own_soldiers, own_ships, own_citizens, all three gone 2026-11-28: always on;
@@ -154,7 +154,7 @@ internal void game_ai_new_game(int mode, int loading) {   // loading: before a s
     log_line("# game ai: %s - the game's computer player %s for the mod's players (aoai_enabled %d, game_ai_scenarios %d)\n",
              g_scen_game ? "a scenario" : "no scenario", g_game_ai ? "runs" : "is OFF", g_set_ai[1].aoai_enabled, g_set_ai[1].game_ai_scenarios);
 }
-internal int g_pr_more[16];   // army.c BUILD -> produce.c: one more production building of this type, with the game's computer player off (its build manager's queue is worked by nobody)
+internal int g_pr_more[PLAYER_SLOTS];   // army.c BUILD -> produce.c: one more production building of this type, with the game's computer player off (its build manager's queue is worked by nobody)
 #define GAME_AI(idx) PV(idx, g_v_game_ai, g_game_ai)
 // THE TRANSPORTS THE MOD'S ([autotest] v_own_transports=1, own_ships' third level when it had levels): the game trains none for its transport manager, its subgroups
 // give them no orders and take none in, and the manager's crossings (landing.c hook_unload_ctor) get none - the
@@ -190,9 +190,9 @@ internal int g_v_own_transports = -1;
 // the ones it has - why is not known), 250 wood and a place under the population cap each. The mod's own orders (a
 // landing's, an outpost's) are not touched: they take an idle one first anyway.
 internal int g_idle_transports = 2;
-internal unsigned g_tr_idle_refused[16];
+internal unsigned g_tr_idle_refused[PLAYER_SLOTS];
 internal int tr_idle_empty(ee_player *pl, unsigned idx) {   // its transports on the map with nobody aboard and no goal (looked at every 2 s)
-    static struct { uint32_t t; int n; ee_player *pl; } c[16];
+    static struct { uint32_t t; int n; ee_player *pl; } c[PLAYER_SLOTS];
     uint32_t now = game_time();
     if (c[idx].pl == pl && c[idx].t && now >= c[idx].t && now - c[idx].t < 2000) return c[idx].n;
     int n = 0;
@@ -206,7 +206,7 @@ internal int tr_idle_empty(ee_player *pl, unsigned idx) {   // its transports on
 internal int own_transport(ee_unit *u) {   // a transport ship of a player whose transports are the mod's
     ee_player *pl = u ? unit_get_owner(u) : NULL;
     ee_unit_type *td = pl ? unit_get_type_data(u) : NULL;
-    return td && !is_vanilla(pl) && OWN_TRANSPORTS((unsigned)player_get_index(pl) & 15) && is_transport(unit_type_get_id(td));
+    return td && !is_vanilla(pl) && OWN_TRANSPORTS(pslot(player_get_index(pl))) && is_transport(unit_type_get_id(td));
 }
 internal int ar_on(ee_player *pl, unsigned idx);   // armies.c
 internal void cz_own(ee_player *pl, unsigned idx, uint32_t now);   // citizens.c
@@ -228,22 +228,22 @@ internal int own_land_type(int type) {   // a land soldier's type (mass.c ms_lan
 // game's subgroups ordered most, the soldier types its requests trained and how many at each of its train sites (spec's
 // calls_train_units order). Measured: docs/game-ai-routines.md "Who decides in play".
 #define CEN_TYPES 2048
-internal struct census { unsigned tr_game[3], tr_mod[3], pl_game, pl_mod, ord_land, ord_air, joins, refused, refused_ships, refused_tr, tr_crossings; uint16_t asked[CEN_TYPES], by_game[CEN_TYPES], ord_type[CEN_TYPES], tr_type[CEN_TYPES]; unsigned tr_site[8]; uint32_t log_t; } g_cen[16];
+internal struct census { unsigned tr_game[3], tr_mod[3], pl_game, pl_mod, ord_land, ord_air, joins, refused, refused_ships, refused_tr, tr_crossings; uint16_t asked[CEN_TYPES], by_game[CEN_TYPES], ord_type[CEN_TYPES], tr_type[CEN_TYPES]; unsigned tr_site[8]; uint32_t log_t; } g_cen[PLAYER_SLOTS];
 internal void census_build_ask(ee_build_mgr *bm, int type) {
     ee_player *pl = bm ? build_mgr_get_player(bm) : NULL;
     if (!g_autotest || !pl || is_vanilla(pl) || type <= 0 || type >= CEN_TYPES) return;
-    struct census *c = &g_cen[player_get_index(pl) & 15];
+    struct census *c = &g_cen[pslot(player_get_index(pl))];
     if (c->asked[type] < 0xFFFF) c->asked[type]++;
 }
 internal void census_placed(ee_player *pl, int type) {
     if (!g_autotest || !pl || is_vanilla(pl) || type <= 0 || type >= CEN_TYPES) return;
-    struct census *c = &g_cen[player_get_index(pl) & 15];
+    struct census *c = &g_cen[pslot(player_get_index(pl))];
     if (c->asked[type]) { c->asked[type]--; c->pl_mod++; }
     else { c->pl_game++; if (c->by_game[type] < 0xFFFF) c->by_game[type]++; }
 }
 internal void census_trained(ee_player *pl, int type, unsigned n, int game_site, int military, int ship, int site) {
     if (!g_autotest || !pl || is_vanilla(pl) || !n) return;
-    struct census *c = &g_cen[player_get_index(pl) & 15];
+    struct census *c = &g_cen[pslot(player_get_index(pl))];
     int k = ship ? 2 : military ? 1 : 0;
     if (game_site) c->tr_game[k] += n; else c->tr_mod[k] += n;
     if (game_site && k && type > 0 && type < CEN_TYPES) { c->tr_type[type] = (uint16_t)(c->tr_type[type] + n); if (site >= 0 && site < 8) c->tr_site[site] += n; }
@@ -252,10 +252,10 @@ internal void census_order(ee_player *pl, int air, ee_unit *u) {
     if (!g_autotest || !pl || is_vanilla(pl)) return;
     ee_unit_type *td = u ? unit_get_type_data(u) : NULL;
     int t = td ? unit_type_get_id(td) : 0;
-    if (t > 0 && t < CEN_TYPES && g_cen[player_get_index(pl) & 15].ord_type[t] < 0xFFFF) g_cen[player_get_index(pl) & 15].ord_type[t]++;
-    if (air) g_cen[player_get_index(pl) & 15].ord_air++; else g_cen[player_get_index(pl) & 15].ord_land++;
+    if (t > 0 && t < CEN_TYPES && g_cen[pslot(player_get_index(pl))].ord_type[t] < 0xFFFF) g_cen[pslot(player_get_index(pl))].ord_type[t]++;
+    if (air) g_cen[pslot(player_get_index(pl))].ord_air++; else g_cen[pslot(player_get_index(pl))].ord_land++;
 }
-internal void census_join(ee_player *pl) { if (g_autotest && pl && !is_vanilla(pl)) g_cen[player_get_index(pl) & 15].joins++; }
+internal void census_join(ee_player *pl) { if (g_autotest && pl && !is_vanilla(pl)) g_cen[pslot(player_get_index(pl))].joins++; }
 internal void census_top(const uint16_t *v, int top[5]) {
     for (int k = 0; k < 5; k++) top[k] = 0;
     for (int t = 1; t < CEN_TYPES; t++)
@@ -283,7 +283,7 @@ internal void census_log(unsigned idx, uint32_t now) {
                tt[3], tt[3] ? c->tr_type[tt[3]] : 0, tt[4], tt[4] ? c->tr_type[tt[4]] : 0, c->tr_site[0], c->tr_site[1], c->tr_site[2], c->tr_site[3], c->tr_site[4]);
 }
 internal int upgraded_type(ee_player *pl, int type);   // defence.c: the type an upgrade put in place of this one
-internal struct { int type; uint32_t next; uint8_t tries; } g_retry[16][16];   // dropped types, tried again
+internal struct { int type; uint32_t next; uint8_t tries; } g_retry[PLAYER_SLOTS][16];   // dropped types, tried again
 internal int is_decoration(int type) {   // the editor's "x ..." objects (name at object data +0x1C)
     ee_unit_type *od = type_data(type);
     const char *name = od ? unit_type_get_name(od) : NULL;
@@ -316,7 +316,7 @@ internal char __thiscall hook_place(ee_build_mgr *bm, int type, int x, int y) {
     // what this AI may not lay (world.c ai_may_lay: a scenario's disabled building, its AI toggle Build/Repair off ...) -
     // not laid out, reported as placed: the entry leaves the queue (asked again, it comes again)
     if (!ai_may_lay(owner, place_as)) {
-        if (g_log) fprintf(g_log, "# place: P%d at %.1f min: %d not allowed (the game's own question, the scenario's Build/Repair) - its entry dropped\n", player_get_index(owner) & 15, game_time() / 60000.0, place_as);
+        if (g_log) fprintf(g_log, "# place: P%d at %.1f min: %d not allowed (the game's own question, the scenario's Build/Repair) - its entry dropped\n", pslot(player_get_index(owner)), game_time() / 60000.0, place_as);
         return 1;
     }
     // what is laid out must be paid: the game looked at the entry's type, and the single-player Settlement its lists
@@ -343,7 +343,7 @@ internal char __thiscall hook_place(ee_build_mgr *bm, int type, int x, int y) {
     // spent on them while its woodcutters walked 54 tiles. With one of its drop sites (standing or going up) within 10
     // tiles of the spot the entry is done; else the free spot nearest to it within 6 tiles, none: done too.
     if ((x || y) && UT_IN(place_as, UT_TOWNS, UT_X_SINGLE_PLAYER_SETTLEMENT) && !can_place(owner, place_as, iv2(x, y))) {
-        unsigned pi = (unsigned)player_get_index(owner) & 15;
+        unsigned pi = pslot(player_get_index(owner));
         int nx = 0, ny = 0;
         drops_cached(owner);
         if (drop_nearest(pi, iv2(x, y), 0, NULL) > 10 * 10)
@@ -358,7 +358,7 @@ internal char __thiscall hook_place(ee_build_mgr *bm, int type, int x, int y) {
     }
     if ((x || y) && !is_wall(place_as) && !can_place(owner, place_as, iv2(x, y))) {
         if (g_log) fprintf(g_log, "# place: P%d at %.1f min: %s %d at %d,%d no longer fits - another spot\n",
-                           player_get_index(owner) & 15, game_time() / 60000.0, is_tower_type(type) ? "tower" : "building", place_as, x, y);
+                           pslot(player_get_index(owner)), game_time() / 60000.0, is_tower_type(type) ? "tower" : "building", place_as, x, y);
         x = y = 0;
     }
     if (!x && !y) defence_spot(((void *)build_mgr_get_player(bm)), type, &x, &y);   // towers: where the defence plan wants them
@@ -368,7 +368,7 @@ internal char __thiscall hook_place(ee_build_mgr *bm, int type, int x, int y) {
     g_place_asked = 0;
     if (ok) census_placed(owner, type);
     ee_player *pl = build_mgr_get_player(bm);
-    unsigned idx = pl ? (unsigned)player_get_index(pl) & 15 : 0;
+    unsigned idx = pl ? pslot(player_get_index(pl)) : 0;
     int k = 0;
     while (k < 64 && g_place[idx][k].tries && g_place[idx][k].type != type) k++;
     if (k == 64) return ok;
@@ -399,11 +399,11 @@ internal char __thiscall hook_place(ee_build_mgr *bm, int type, int x, int y) {
 // the own orders since), and the stone they wait for went to the towers by the mines and the borders first (defence.c
 // THE TOWERS DUE: a row of the priority list).
 #define OWN_BUILDERS 3
-internal unsigned g_own_laid[16], g_own_not[16];   // the minute line's counts (place_log)
+internal unsigned g_own_laid[PLAYER_SLOTS], g_own_not[PLAYER_SLOTS];   // the minute line's counts (place_log)
 internal int own_orders(unsigned idx) { return !GAME_AI(idx); }
 internal int bk_builders(ee_player *pl, ee_unit *b, int n);   // bunker.c
 internal int mod_order(ee_player *pl, ee_build_mgr *bm, int e, int type, int x, int y) {
-    unsigned idx = pl ? (unsigned)player_get_index(pl) & 15 : 0;
+    unsigned idx = pl ? pslot(player_get_index(pl)) : 0;
     if (!pl || !bm) return 0;
     if (!own_orders(idx)) {
         int entry[3] = { type, x, y };
@@ -424,7 +424,7 @@ internal int mod_order(ee_player *pl, ee_build_mgr *bm, int e, int type, int x, 
     return 1;
 }
 internal void place_log(unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     if (!g_log || now / 300000 == last[idx] / 300000) return;
     last[idx] = now;
     os_lock_enter(&g_lock);
@@ -447,7 +447,7 @@ internal void place_log(unsigned idx, uint32_t now) {
 // pool. Gathering effect: type 2 (+0x20), attribute +0x2C 0x1A..0x21 (wood, gold, stone, iron, ...), applied to
 // citizens (+0x14 = 32/480) or to all (-1) - the planner's own test misses the -1 ones, which most of these are.
 internal int workforce(ee_player *pl);
-internal unsigned g_researched[16];
+internal unsigned g_researched[PLAYER_SLOTS];
 internal int is_gather_tech(ee_tech *tech) {
     ee_tech_data *d = tech_get_data(tech);
     int ei = d ? tech_data_get_effects(d) : -1;
@@ -463,7 +463,7 @@ internal int is_gather_tech(ee_tech *tech) {
     return 0;
 }
 internal void gather_research(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     if (!GAME_AI(idx)) return;   // the game's research manager doesn't run: research.c buys them
     if ((now >= last[idx] && now - last[idx] < 15000)) return;
     last[idx] = now;
@@ -511,7 +511,7 @@ internal void epoch_upgrades(ee_tech *node, int cat, int only_new) {
     // computer players' epochs again (here) while g_players still held the test run's deleted players - the game
     // crashed reading one (ageofai.dll+5e188)
     ee_player *pl = pi > 0 ? game_player(pi) : NULL;
-    if (pl && (player_get_index(pl) & 15) != pi) pl = NULL;
+    if (pl && (int)pslot(player_get_index(pl)) != pi) pl = NULL;
     void *cm = pl ? player_get_civ_mgr(pl) : NULL;
     ee_research_mgr *rs = cm ? civ_mgr_get_research_mgr(cm) : NULL;
     if (!g_paid_upgrades || !rs || cat != 7 || is_vanilla(pl)) {
@@ -555,11 +555,11 @@ internal void epoch_upgrades(ee_tech *node, int cat, int only_new) {
 internal int ap_upgrade_waits(ee_player *pl, ee_tech_data *d);   // army.c
 internal int ap_upg_line(ee_player *pl, unsigned idx, ee_tech_data *d, int *used);
 internal int ap_rs_has(ee_research_mgr *rs, int id);
-internal unsigned g_upg_retry[16], g_upg_stuck[16];
-internal uint8_t g_upg_told[16][G_TECH_IDS / 8 + 1];
-internal int g_upg_hold[16][7];   // the reserve, set every 30 s
+internal unsigned g_upg_retry[PLAYER_SLOTS], g_upg_stuck[PLAYER_SLOTS];
+internal uint8_t g_upg_told[PLAYER_SLOTS][G_TECH_IDS / 8 + 1];
+internal int g_upg_hold[PLAYER_SLOTS][7];   // the reserve, set every 30 s
 internal void upgrade_reserve(ee_player *pl, int reserve[7]) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     if (!g_paid_upgrades) return;
     for (int r = 2; r < 7; r++) reserve[r] += g_upg_hold[idx][r];
 }
@@ -582,8 +582,8 @@ internal void upgrade_reserve(ee_player *pl, int reserve[7]) {
 // and the walls; (2) a citizen with no goal more than 15 tiles from its nearest finished town, or walking to within
 // 3 tiles of the base while a town of its is 10 tiles nearer, is sent to the nearest finished town on its land with
 // no enemy soldiers it sees within 12 tiles (none safe: it stays) - not one a landing, an outpost's ferry or a new
-// town (towns.c) holds; (3) of the AI's unfinished buildings of one type on one tile all but one are removed (vf24
-// (0, 0, 0), as the round above). "# base:", "# home:" lines.
+// town (towns.c) holds; (3) of the AI's unfinished buildings of one type on one tile all but one are taken up,
+// their price back (world.c foundation_take_up). "# base:", "# home:" lines.
 // THE BASE AT THE MAIN TOWN (the player 2026-11-30: "id like to get away from threating the starting point as special,
 // games like a new world are expected to more or less abandon it" - "carry on until all systems that need to are moved
 // over"): the base point was the start's until it had no town - and every system that asks it (the build manager's
@@ -599,7 +599,7 @@ internal int unit_goal(ee_unit *u, ee_goal *goal, int append, unsigned state);  
 internal ee_goal *goal_move(float x, float y);
 internal int raiders_near(ee_player *pl, ivec2 p, int r);   // attack.c: enemy soldiers it can see
 internal void citizens_home(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     if (is_vanilla(pl) || (now >= last[idx] && now - last[idx] < 3000)) return;
     last[idx] = now;
     void *cm = player_get_civ_mgr(pl);
@@ -649,8 +649,8 @@ internal void citizens_home(ee_player *pl, unsigned idx, uint32_t now) {
     // idle away at the last pass: idle twice in a row is sent (between two jobs is not) - by serial: a citizen dead
     // since can leave its address to a new one, which each PC's allocator decides differently (a lockstep game parts
     // ways)
-    static int was_idle[16][64];
-    static int nwas[16];
+    static int was_idle[PLAYER_SLOTS][64];
+    static int nwas[PLAYER_SLOTS];
     int now_idle[64];
     int idle = 0, to_base = 0, stay = 0, nnow = 0;
     ivec2 ex_from = iv2(0, 0), ex_to = iv2(0, 0);
@@ -670,7 +670,7 @@ internal void citizens_home(ee_player *pl, unsigned idx, uint32_t now) {
         if ((why == 1 && nd <= 15 * 15) || landing_has_unit(pl, u) || expand_has(pl, u) || tn_has_cit(idx, u)) continue;
         if (why == 1) {
             int k = 0;
-            if (nnow < 64) now_idle[nnow++] = unit_get_serial(u);
+            if (nnow < 64) now_idle[nnow++] = unit_get_serial(u);   // LIMIT: the next ones at the next pass
             while (k < nwas[idx] && was_idle[idx][k] != unit_get_serial(u)) k++;
             if (k == nwas[idx]) continue;
         }
@@ -696,7 +696,7 @@ internal void citizens_home(ee_player *pl, unsigned idx, uint32_t now) {
     int removed = 0;
     {
         static struct { ivec2 p; int type; } seen[256];
-        static ee_unit *extra[512];
+        static ee_unit **extra;
         int ns = 0, ne = 0;
         for (struct grid_it it = grid_it_all(1); grid_it_next(&it); ) {   // collected first: removing one changes the grid
             ee_unit *u = it.u;
@@ -705,10 +705,10 @@ internal void citizens_home(ee_player *pl, unsigned idx, uint32_t now) {
             ivec2 p = unit_get_tile(u);
             int type = unit_type_get_id(it.td), k = 0;
             while (k < ns && (seen[k].type != type || seen[k].p.x != p.x || seen[k].p.y != p.y)) k++;
-            if (k < ns) { if (ne < 512) extra[ne++] = u; continue; }
+            if (k < ns) { list_add(extra, ne, u); continue; }
             if (ns < 256) { seen[ns].p = p; seen[ns].type = type; ns++; }
         }
-        for (int k = 0; k < ne; k++) { unit_destroy(extra[k], 0, 0, 0); removed++; }
+        for (int k = 0; k < ne; k++) { foundation_take_up(extra[k]); removed++; }
         if (removed && g_log) fprintf(g_log, "# home: P%u at %.1f min: %d unfinished buildings stacked on another of their type removed\n", idx, now / 60000.0, removed);
     }
     if (g_log && (idle || to_base))
@@ -717,7 +717,7 @@ internal void citizens_home(ee_player *pl, unsigned idx, uint32_t now) {
                 ex_to.x, ex_to.y, stay ? " - some have none safe on their land" : "");
 }
 internal void upgrades_retry(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     static uint8_t held[G_TECH_IDS / 8 + 1];
     if (now < last[idx]) { last[idx] = 0; g_upg_retry[idx] = g_upg_stuck[idx] = 0; memset(g_upg_told[idx], 0, sizeof g_upg_told[idx]); }   // a new game
     if (!g_paid_upgrades || is_vanilla(pl) || (last[idx] && now - last[idx] < 30000)) return;
@@ -772,7 +772,7 @@ internal void upgrades_retry(ee_player *pl, unsigned idx, uint32_t now) {
 // Attention (diagnostic): 0x42F912 switches on only player+0xE20 + 1 of these activities per period (strategy
 // +0xA28 orders them): 0 cm+0x7A, 1 rm+0x188, 2 rs+0x11A (random research), 3 um+0x140, 4 cm+0x7B, 5 cm+0x7C,
 // 6 [b8c+0x4C]+0x48, 7 b98+0x2D, 8 b8c+0x62. Share of AI ticks each was on, logged as "# attention:" every 10 min.
-internal struct { unsigned ticks, on[9]; } g_att[16];
+internal struct { unsigned ticks, on[9]; } g_att[PLAYER_SLOTS];
 internal void attention_note(ee_player *pl, unsigned idx, uint32_t now) {
     ee_civ_mgr *cm = player_get_civ_mgr(pl); ee_combat_mgr *b8c = player_get_combat_mgr(pl); ee_player_b98 *b98 = player_get_b98(pl);
     if (!cm || !b8c || !b98) return;
@@ -782,7 +782,7 @@ internal void attention_note(ee_player *pl, unsigned idx, uint32_t now) {
                      civ_mgr_get_att_build(cm), civ_mgr_get_att_7c(cm), combat_mgr_get_att_4c(b8c), player_b98_get_att(b98), combat_mgr_get_att_62(b8c) };
     g_att[idx].ticks++;
     for (int i = 0; i < 9; i++) g_att[idx].on[i] += f[i] != 0;
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     if (!g_log || now / 600000 == last[idx] / 600000) return;
     last[idx] = now;
     os_lock_enter(&g_lock);
@@ -818,9 +818,9 @@ internal int __thiscall hook_tech_grant(ee_tech *node) {
 // and now - whether research is paid shows in the stock.
 internal int g_tech_log;
 internal void tech_log_tick(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint8_t seen[16][16384];
-    static int last_stock[16][7];
-    static uint32_t last[16];
+    static uint8_t seen[PLAYER_SLOTS][16384];
+    static int last_stock[PLAYER_SLOTS][7];
+    static uint32_t last[PLAYER_SLOTS];
     if (!g_tech_log || !g_log || (now >= last[idx] && now - last[idx] < 1000)) return;
     last[idx] = now;
     ee_tech_tree *tt = player_get_tech_tree(pl);
@@ -850,9 +850,9 @@ internal void tech_log_tick(ee_player *pl, unsigned idx, uint32_t now) {
 
 // Gathering (diagnostic), every 5 minutes: per resource the workers, the mean distance from their gather site to the
 // nearest drop site, and the income per worker-minute since the last line.
-internal int g_gather_income[16][7];   // the income at the last line (econ_new_game: income counts start over)
+internal int g_gather_income[PLAYER_SLOTS][7];   // the income at the last line (econ_new_game: income counts start over)
 internal void gather_log(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     int (*last_income)[7] = g_gather_income;
     if (!g_log || now / 300000 == last[idx] / 300000) return;
     last[idx] = now;
@@ -888,15 +888,23 @@ internal void mt_paid(ee_player *pl, ee_tech *what, const int *before, const int
 internal void mt_income(ee_player *pl, int type, int amount);
 internal unsigned g_pays;   // the computer players' payments so far (train_call: the units a training really queued)
 internal int g_pay_hooked;  // hook_pay sees them
+internal int epoch_cost(ee_player *pl, int e, int r);
 internal void __thiscall hook_pay(ee_player *pl, void *what, int b, int c) {
     int stock[7], before[7];   // read by index: OpenEE64 keeps the stock as longs, which an int* can't walk there
     for (int r = 0; r < 7; r++) before[r] = player_get_stock(pl, r);
     player_pay(pl, what, b, c);
+    // THE EPOCHS ARE PAID (2026-12-19): the game's computer players get theirs for nothing - this function skips the techs
+    // 0 .. 13 (AoC 14), the check before it (vf32 0x431502) lets them through whatever the stock is, and only its timer
+    // holds them back. The mod's pay what a human does; research.c hands one over once the stock has its price. Not
+    // where the game's computer player buys them (scenarios): that one looks at no stock
+    int e = what ? tech_data_get_id(tech_get_data(what)) : -1;
+    if (e >= 0 && e < epoch_lists() && !is_vanilla(pl) && !GAME_AI(pslot(player_get_index(pl))))
+        for (int r = 2; r < 7; r++) { int p = epoch_cost(pl, e, r); player_stock_take(pl, r, p < before[r] ? p : before[r]); }
     for (int r = 0; r < 7; r++) stock[r] = player_get_stock(pl, r);
     g_pays++;
     uintptr_t site = (uintptr_t)__builtin_return_address(0);
     for (int r = 2; r < 7; r++) {
-        if (before[r] > stock[r]) spend_note((unsigned)player_get_index(pl) & 15, r, before[r] - stock[r], site);
+        if (before[r] > stock[r]) spend_note(pslot(player_get_index(pl)), r, before[r] - stock[r], site);
         // DIAG: a payment that takes a stock below zero - with one the game queues no unit and no research (its
         // check, 0x556FAA, wants cost <= stock of every resource: 0 <= -58 fails)
         if (g_autotest && g_log && stock[r] < 0 && before[r] > stock[r]) {
@@ -909,10 +917,22 @@ internal void __thiscall hook_pay(ee_player *pl, void *what, int b, int c) {
     }
     mt_paid(pl, what, before, stock);
 }
+// ... AND TAKE THEIR TIME (the player 2026-12-19: "yes, same research time"): the game gives a computer player half the
+// research time of an epoch (EETechTreeEpoch's own vf4); the mod's get the data's, a human's. The game's own computer
+// player keeps its half
+internal int __thiscall hook_epoch_time(ee_tt_epoch *rec) {
+    ee_tech *epoch = (ee_tech *)rec;
+    ee_tech_tree *tt = tech_get_tree(epoch);
+    ee_player *pl = tt ? tech_tree_get_player(tt) : NULL;
+    if (!pl || player_is_human(pl) || is_vanilla(pl) || GAME_AI(pslot(player_get_index(pl)))) return tt_epoch_research_time(rec);
+    return ee_tech_tree_node_research_time(epoch);
+}
 // navy.c (docs/navy.md stage 1): the navy account on water maps
 internal void navy_income(unsigned idx, int type, int amount);
 internal int navy_pays(unsigned idx, int type);
 internal int navy_economy(int type, int landing_order);
+internal int bl_type(int t);   // balloon.c: the balloon
+internal int scout_type(int t);   // ... the Canine Scout and the balloon, the economy's
 internal void navy_hold(ee_player *pl, unsigned idx, int reserve[7]);
 internal int navy_account(unsigned idx, int r);
 internal int navy_earmarked(unsigned idx);   // navy.c (stage 4): a warship spends the account through the reserve
@@ -923,7 +943,6 @@ internal int fleet_own_type(ee_player *pl, int type);   // fleet.c EVERY WARSHIP
 internal void navy_pick_done(ee_player *pl, unsigned idx, int pick, int asked, const int *before, const int *stock, int blocked);
 #define FARM_EPOCH 2   // farms and granaries come with epoch 2, the Copper Age
 internal int current_epoch(ee_player *pl);
-internal int epoch_cost(ee_player *pl, int e, int r);
 internal int share_taken(ee_player *pl, int res, int amount, const void *ret);   // treaty.c INCOME SHARES
 // a human's stock add (EEPlayer's own; the computer players': hook_add_resource): what it gathered less its income
 // shares
@@ -933,7 +952,7 @@ internal void __thiscall hook_stock_add(ee_player *pl, int res, int amount) {
 internal void __thiscall hook_add_resource(ee_player *pl, int type, int amount) {
     amount = share_taken(pl, type, amount, __builtin_return_address(0));   // what it gathered less its income shares
     player_add_resource(pl, type, amount);
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     mt_income(pl, type, amount);   // metal.c (every player)
     if (amount > 0 && type >= 2 && type < 7 && is_vanilla(pl)) g_bud[idx].income[type] += amount;   // only for the log's "# spend:" (scripts/results/income.py: what the enemy earns)
     if (amount > 0 && type >= 2 && type < 7 && g_bud[idx].init && !is_vanilla(pl)) {
@@ -980,6 +999,35 @@ internal void pop_cap_tick(ee_player *pl, uint32_t now) {
 }
 
 
+// THE CITIZENS COUNTED TWICE AFTER A LOAD (2026-12-26, the player's save zz_temur2: P3 1326 at work of its 709
+// citizens, P4 415 of 212, wearing off over many minutes): as a save's game starts every citizen is on the resource
+// manager's list of those without work, and its step after the load (0x48C977) puts each that gathers on its resource's
+// list too (0x48A4EC only adds; an order, 0x48C81C, takes it off all lists first). workforce() and idle_citizens() count
+// the lists. Once a player at the game's first turn: a citizen on a resource's list goes off the list of the workless.
+internal void work_lists_once(ee_player *pl) {
+#ifdef EE_MOD_NATIVE
+    (void)pl;   // OpenEE64: its containers are not written in place (game/world.c)
+#else
+    ee_civ_mgr *cm = player_get_civ_mgr(pl);
+    ee_resource_mgr *rm = cm ? civ_mgr_get_resource_mgr(cm) : NULL;
+    uint8_t *idle = rm ? resource_mgr_list_at(rm, 0) : NULL;
+    unsigned f0 = idle ? deque_front(idle) : 0, n = idle ? deque_count(idle) : 0, k = 0;
+    for (unsigned j = 0; j < n; j++) {
+        void *u = deque_at(idle, f0 + j);
+        int on = 0;
+        for (int r = 1; r < 7 && !on; r++) {
+            uint8_t *q = resource_mgr_list_at(rm, r);
+            for (unsigned i = 0, f = deque_front(q), c = deque_count(q); i < c && !on; i++) on = deque_at(q, f + i) == u;
+        }
+        if (!on) deque_put(idle, f0 + k++, u);
+    }
+    if (k == n) return;
+    deque_cut(idle, k);
+    if (g_log) log_locked("# work lists: P%u at %.1f min: %u citizens at work were on the list of the workless too - taken off it, %u left\n",
+                          pslot(player_get_index(pl)), game_time() / 60000.0, n - k, k);
+#endif
+}
+
 // Citizens without useful work: unassigned ones plus those beyond their resource's target.
 internal int idle_citizens(ee_player *pl) {
     void *cm = player_get_civ_mgr(pl);
@@ -1012,7 +1060,7 @@ internal int idle_citizens(ee_player *pl) {
 // epoch comes as soon as it is paid (the attempt moved up, the requirements asked early).
 // g_min_workforce (top): economy first - below it, citizens ignore the reserve and no early advance
 internal int copper_mode(ee_player *pl) {
-    return PV((unsigned)player_get_index(pl) & 15, g_v_copper, cfg_of(pl)->copper_plan);
+    return PV(pslot(player_get_index(pl)), g_v_copper, cfg_of(pl)->copper_plan);
 }
 // EPOCH PACING follow (settings.c): the AI never gets ahead of the highest human epoch and advances as soon as it can
 // pay once a human is ahead; meanwhile it prepares (the next epoch's requirements are asked for) but holds no
@@ -1023,7 +1071,7 @@ internal int follow_held(ee_player *pl) {
     // ... and with the mod's own research (research.c, the game's computer player off): the economy first - no epoch
     // is due, none saved for, with fewer citizens than min_workforce (an epoch due at minute 13 held its 1650 food back
     // from the citizens: 12 of them from minute 3 to minute 25, the epoch 21 minutes late all the same)
-    if (g_rs_econ_first[(unsigned)player_get_index(pl) & 15]) return 1;
+    if (g_rs_econ_first[pslot(player_get_index(pl))]) return 1;
     if (cfg_of(pl)->pacing != PACE_FOLLOW || !tt || !human_count()) return 0;
     return highest_human_epoch() <= tech_tree_get_epoch(tt);
 }
@@ -1032,7 +1080,7 @@ internal int follow_held(ee_player *pl) {
 internal void __thiscall hook_epoch_catch_up(ee_player *pl, ee_player *human) {
     if (!is_vanilla(pl) && cfg_of(pl)->pacing == PACE_TIMER) {
         if (g_log) fprintf(g_log, "# epoch plan: P%u at %.1f min: no catch-up (timer)\n",
-                           (unsigned)player_get_index(pl) & 15, game_time() / 60000.0);
+                           pslot(player_get_index(pl)), game_time() / 60000.0);
         return;
     }
     player_epoch_catch_up(pl, human);
@@ -1043,15 +1091,15 @@ internal void __thiscall hook_epoch_catch_up(ee_player *pl, ee_player *human) {
 // 0x431533 takes any player as the one ahead), through hook_epoch_catch_up - none with timer, as for a human.
 internal int g_catch_ais = 1, g_v_catch_ais = -1;
 #define CATCH_AIS(idx) PV(idx, g_v_catch_ais, g_catch_ais)
-internal int8_t g_catch_seen[16][16];   // per AI the other players' epochs it has seen (-1 not yet)
-internal unsigned g_catch_n[16];
+internal int8_t g_catch_seen[PLAYER_SLOTS][PLAYER_SLOTS];   // per AI the other players' epochs it has seen (-1 not yet)
+internal unsigned g_catch_n[PLAYER_SLOTS];
 internal void catch_up_ais(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     if (!CATCH_AIS(idx) || (last[idx] && now >= last[idx] && now - last[idx] < 2000)) return;
     last[idx] = now ? now : 1;
     ee_tech_tree *tt = player_get_tech_tree(pl);
     if (!tt) return;
-    for (int i = 1; i < nplayers() && i < 16; i++) {
+    for (int i = 1; i < nplayers() && i < PLAYER_SLOTS; i++) {
         ee_player *q = player_at(i);
         ee_tech_tree *qt = q && q != pl ? player_get_tech_tree(q) : NULL;
         if (!qt) continue;
@@ -1078,9 +1126,10 @@ internal ee_tech_data *epoch_tech(ee_player *pl, int e) {
     if (!tt || e >= epoch_lists() || e > end_epoch()) return NULL;   // AoC: 15 epochs, its Space Age 14
     return tt_epoch_get_tech_data(tech_tree_epoch_rec_at(tt, e));
 }
+// what epoch e costs it: the price a human pays, with the game variant's factor and shares (until 2026-12-19 the data's
+// list price: in a Standard game 750 food were saved for the first epoch's 990, 1000 for a later one's 2640)
 internal int epoch_cost(ee_player *pl, int e, int r) {
-    ee_tech_data *d = epoch_tech(pl, e);
-    int c = d ? tech_data_get_cost(d, r) : 0;
+    int c = epoch_tech(pl, e) ? player_adjust_cost(pl, epoch_price(player_get_tech_tree(pl), e, r)) : 0;
     return c > 0 ? c : 0;
 }
 internal int current_epoch(ee_player *pl) {
@@ -1124,7 +1173,7 @@ internal int requirement_unit(ee_player *pl, int type) {
 // after 3 failures, the request stays pending, and the epoch waits until something else happens to count. Their
 // techs lose the "counts" flag (data +0x7D) - with no candidate left the request credits the requirement itself
 // (0x4860D6's own fallback). Once per AI and game.
-internal void *g_deco_done[16];   // the tech tree fixed (a new game's can reuse the address: econ_new_game)
+internal void *g_deco_done[PLAYER_SLOTS];   // the tech tree fixed (a new game's can reuse the address: econ_new_game)
 internal void decoration_fix(ee_player *pl, unsigned ai) {
     void **done = g_deco_done;
     ee_tech_tree *tt = player_get_tech_tree(pl);
@@ -1144,11 +1193,11 @@ internal void decoration_fix(ee_player *pl, unsigned ai) {
 
 // the epoch-requirement request out (cm+0x76) since: renewed by early_requirements (3 minutes without progress) or
 // else re-armed by econ_tick after 5 minutes - one timer, so the two never renew the same request twice
-internal uint32_t g_epoch_req_t[16];
+internal uint32_t g_epoch_req_t[PLAYER_SLOTS];
 internal void early_requirements(ee_player *pl, unsigned ai, uint32_t now, int prefarm) {
-    static uint32_t asked[16];
+    static uint32_t asked[PLAYER_SLOTS];
     decoration_fix(pl, ai);
-    static int asked_missing[16];
+    static int asked_missing[PLAYER_SLOTS];
     ee_civ_mgr *cm = player_get_civ_mgr(pl);
     ee_tech_tree *tt = player_get_tech_tree(pl);
     if (!cm || !tt || !civ_mgr_get_research_mgr(cm)) return;
@@ -1201,10 +1250,10 @@ internal void retry_dropped(ee_player *pl, unsigned idx, uint32_t now) {
         else g_retry[idx][k].next = now + 120000;
     }
 }
-internal uint32_t g_last_attack_time[16];   // +0xED8 at the last look (cover.c fall_back and mass.c move it on, not a launch)
+internal uint32_t g_last_attack_time[PLAYER_SLOTS];   // +0xED8 at the last look (cover.c fall_back and mass.c move it on, not a launch)
 // a vanilla player (game/players.c is_vanilla): econ_tick's log lines only - spending, gathering, the game's attack times
 internal void econ_vanilla_log(ee_player *pl, uint32_t now) {
-    unsigned ai = (unsigned)player_get_index(pl) & 15;
+    unsigned ai = pslot(player_get_index(pl));
     spend_log(ai, now);
     gather_log(pl, ai, now);
     uint32_t t_attack = player_get_next_attack(pl);
@@ -1217,7 +1266,7 @@ internal void econ_vanilla_log(ee_player *pl, uint32_t now) {
 internal void econ_tick(ee_player *pl, uint32_t now) {
     const struct ai_cfg *c = cfg_of(pl);
     // attack log: the next-attack time (+0xED8) is redrawn whenever an attack starts
-    unsigned ai = (unsigned)player_get_index(pl) & 15;
+    unsigned ai = pslot(player_get_index(pl));
     spend_log(ai, now);
     gather_log(pl, ai, now);
     place_log(ai, now);
@@ -1238,8 +1287,7 @@ internal void econ_tick(ee_player *pl, uint32_t now) {
     home_guard(pl, ai, now);
     muster(pl, ai, now);
     {   // the base the AI plans around (build manager +0x12C/+0x130): log when it moves (a lost base, a new one?)
-        static int bx[16] = { -10000, -10000, -10000, -10000, -10000, -10000, -10000, -10000, -10000, -10000, -10000,
-                              -10000, -10000, -10000, -10000, -10000 }, by[16];
+        static int bx[PLAYER_SLOTS] = { [0 ... PLAYER_SLOTS - 1] = -10000 }, by[PLAYER_SLOTS];
         void *cm = player_get_civ_mgr(pl);
         ee_build_mgr *bm = cm ? civ_mgr_get_build_mgr(cm) : NULL;
         int x = bm ? build_mgr_get_base_x(bm) : -10000, y = bm ? build_mgr_get_base_y(bm) : -10000;
@@ -1272,7 +1320,7 @@ internal void econ_tick(ee_player *pl, uint32_t now) {
     ee_civ_mgr *cm = player_get_civ_mgr(pl);
     // epoch_pacing=follow, no human ahead: the attempt kept a minute off (as the game's own wait does) - the
     // requirements are asked for meanwhile (early_requirements: within 10 minutes of it), the cost isn't held
-    static int8_t held_at[16];   // the epoch follow held at (logged once), -1 none
+    static int8_t held_at[PLAYER_SLOTS];   // the epoch follow held at (logged once), -1 none
     int held = follow_held(pl);
     if (c->pacing == PACE_FOLLOW && held != (held_at[ai] == ep) && g_log)
         fprintf(g_log, "# epoch plan: P%u at %.1f min, epoch %d: %s (follow, the humans' highest %d of %d humans)\n", ai,
@@ -1289,7 +1337,7 @@ internal void econ_tick(ee_player *pl, uint32_t now) {
     // AttemptEpochAdvance (0x46C966) asks the research manager once for the techs the next epoch requires
     // (record +0x40 needed, +0x48 done) and then waits while cm+0x76 is set; re-arm it after 5 minutes.
     uint32_t *pending_since = g_epoch_req_t;   // shared with early_requirements' renewal
-    unsigned pi = (unsigned)player_get_index(pl) & 15;
+    unsigned pi = pslot(player_get_index(pl));
     if (cm && civ_mgr_get_request_out(cm)) {
         if (!pending_since[pi] || now < pending_since[pi]) pending_since[pi] = now ? now : 1;
         else if (now - pending_since[pi] > 5 * 60000) {
@@ -1309,7 +1357,7 @@ internal void econ_tick(ee_player *pl, uint32_t now) {
     }
     // diagnostic: while it can pay but hasn't advanced, every 30 s - requirement techs needed/done (epoch record
     // +0x40/+0x48), requirement request pending (cm+0x76), epoch research scheduled (cm+0x78), attention cm+0x7A
-    static uint32_t last_wait[16];
+    static uint32_t last_wait[PLAYER_SLOTS];
     if (g_log && (now < last_wait[pi] || now - last_wait[pi] >= 30000)) {
         last_wait[pi] = now;
         ee_tech_tree *tt = player_get_tech_tree(pl);
@@ -1336,9 +1384,9 @@ internal void econ_tick(ee_player *pl, uint32_t now) {
 // of it will actually be gathered (competition, losses), hence g_wild_share. The animals to hunt there too (a
 // planetfall start's planets have more herds than bushes, 2026-12-06), not the fierce ones: a look every 2 s at most
 internal float g_wild_share = 0.6f;   // ageofai.ini [budget] wild_food_share
-internal struct { uint32_t t; int food; } g_wild_herds[16];
+internal struct { uint32_t t; int food; } g_wild_herds[PLAYER_SLOTS];
 internal int wild_herds(ee_player *pl, int bx, int by) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     uint32_t now = game_time();
     if (g_wild_herds[idx].t && now >= g_wild_herds[idx].t && now - g_wild_herds[idx].t < 2000) return g_wild_herds[idx].food;
     int total = 0, lim = g_site_max_dist * g_site_max_dist;
@@ -1407,9 +1455,9 @@ internal int wild_food(ee_player *pl) {
 internal int rm_count(ee_resource_mgr *rm, int t);                 // below: citizens on resource t
 internal int unit_cost(ee_player *pl, int type, int r);       // below
 internal int g_late_targets = 7;
-internal int g_wood_want[16];   // bit 1: the last wood target (steps of 2+)
-internal int g_food_cap[16];          // bit 8: the food target's ceiling now (0 = not set)
-internal uint32_t g_food_cap_t[16];   // its last step
+internal int g_wood_want[PLAYER_SLOTS];   // bit 1: the last wood target (steps of 2+)
+internal int g_food_cap[PLAYER_SLOTS];          // bit 8: the food target's ceiling now (0 = not set)
+internal uint32_t g_food_cap_t[PLAYER_SLOTS];   // its last step
 // n more workers for stone, gold and iron: by their demand beyond stock (up to 3000 each, +100 so each gets some), the
 // rounding rest to gold and iron
 internal void to_metals(uint32_t *target, const int *demand, const int *stock, int n) {
@@ -1435,9 +1483,9 @@ internal void to_metals(uint32_t *target, const int *demand, const int *stock, i
 // stock is above its reserve, 2 more of the food target go to the metals (by their demand); when food fails more,
 // or the food stock falls under the reserve + 200, 4 come back. At most 60% of the food target, and not more while
 // the mines can't take those already sent (metal workers 6+ under their targets).
-internal int g_pull[16];
-internal uint32_t g_pull_t[16];
-internal unsigned g_pull_seen[16][7];
+internal int g_pull[PLAYER_SLOTS];
+internal uint32_t g_pull_t[PLAYER_SLOTS];
+internal unsigned g_pull_seen[PLAYER_SLOTS][7];
 internal unsigned mil_short(unsigned idx, int r);   // below: the army's orders refused for resource r (counter)
 // The game's own placement - its build manager's call (0x468629), where hook_place is patched in; the mod's code calls
 // hook_place itself. With the game's computer player off (aoai_enabled = 1) it places nothing: its one update, the first,
@@ -1447,7 +1495,7 @@ internal unsigned mil_short(unsigned idx, int r);   // below: the army's orders 
 internal char __thiscall hook_place(ee_build_mgr *bm, int type, int x, int y);
 internal char __thiscall hook_place_game(ee_build_mgr *bm, int type, int x, int y) {
     ee_player *owner = build_mgr_get_player(bm);
-    unsigned idx = owner ? (unsigned)player_get_index(owner) & 15 : 0;
+    unsigned idx = owner ? pslot(player_get_index(owner)) : 0;
     if (owner && !is_vanilla(owner) && !GAME_AI(idx)) {
         if (g_log) fprintf(g_log, "# game ai: P%u at %.1f min: the game's build list wants type %d placed - refused, its computer player is off for it\n", idx, game_time() / 60000.0, type);
         return 1;
@@ -1465,10 +1513,10 @@ internal void navy_mines(ee_player *pl, unsigned idx, ee_resource_mgr *rm, uint3
 // Copper Age: two thirds of its workers on food, its citizens may spend the whole stock (the reserve and the army's
 // account too), and no soldiers are trained unless enemy soldiers are in its base - once it had min_workforce + 5
 // (a start in a late epoch with 5 citizens is no collapse) or from minute 30. "# recovery:" when it starts and ends.
-internal uint8_t g_recovering[16], g_had_economy[16];
+internal uint8_t g_recovering[PLAYER_SLOTS], g_had_economy[PLAYER_SLOTS];
 internal int base_threatened(unsigned idx);   // diplo.c
 internal int recovering(ee_player *pl) {
-    unsigned idx = pl ? (unsigned)player_get_index(pl) & 15 : 0;
+    unsigned idx = pl ? pslot(player_get_index(pl)) : 0;
     if (!pl || is_vanilla(pl) || current_epoch(pl) < FARM_EPOCH) return 0;
     int wf = workforce(pl), on = g_recovering[idx] ? wf < g_min_workforce + 5 : wf < g_min_workforce;   // 5 of slack: no flicker
     if (wf >= g_min_workforce + 5) g_had_economy[idx] = 1;
@@ -1501,7 +1549,7 @@ internal void econ_targets(ee_resource_mgr *rm) {
     special_reserve(pl, reserve);   // gathered for too
     int total = 0, need[7] = { 0 }, sum = 0;
     for (int r = 2; r < 7; r++) total += (int)target[r];
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     if (late && recovering(pl)) {   // RECOVERY: two thirds on food, the fields filled
         int want = total * 2 / 3;
         while ((int)target[2] < want) {
@@ -1673,7 +1721,7 @@ internal void econ_targets(ee_resource_mgr *rm) {
 // the resource with the largest surplus to a stone/gold/iron mine that is short, with the game's own site search
 // (0x48C204: free slot, explored, no enemy near, the citizen's continent) and assignment (0x48C81C: new gather
 // target, moves the citizen between the resource lists). Hysteresis: the targets jump with demand every 5 s.
-internal unsigned g_moved[16][7];
+internal unsigned g_moved[PLAYER_SLOTS][7];
 internal int rm_count(ee_resource_mgr *rm, int t) { return (int)deque_count(resource_mgr_list_at(rm, t)); }
 internal ee_unit *movable_gatherer(ee_resource_mgr *rm, int t) {
     uint8_t *dq = resource_mgr_list_at(rm, t);
@@ -1705,7 +1753,7 @@ internal ee_unit *movable_gatherer(ee_resource_mgr *rm, int t) {
 // - lost fields are laid out again (fields_rebuild). Fishing goes on as before.
 // None of it with enemy soldiers within 6 tiles (raiders_near, attack.c): a few bowmen next to a raided field got
 // every citizen the passes sent to rebuild or farm it, one by one.
-internal int g_fields_open[16];   // unfinished fields per player (econ_fields), for the wood reserve
+internal int g_fields_open[PLAYER_SLOTS];   // unfinished fields per player (econ_fields), for the wood reserve
 internal int field_wood(unsigned idx) {
     int w = 50 * (g_fields_open[idx] < 2 ? g_fields_open[idx] : 2);
     return g_farm_hold[idx] > w ? g_farm_hold[idx] : w;
@@ -1726,13 +1774,13 @@ internal int citizen_free(ee_unit *u, int idle) {   // idle, or (idle=0) gatheri
 // walks them (0x2F = the epoch's tower)
 internal void cmd_plan(char *out, const char *args) {
     int p = atoi(args), t = 0;
-    if (sscanf(args, "%d retry %d", &p, &t) == 2 && p > 0 && p < 16) {   // plan P retry T: T counts as dropped, tried now
+    if (sscanf(args, "%d retry %d", &p, &t) == 2 && p > 0 && p < PLAYER_SLOTS) {   // plan P retry T: T counts as dropped, tried now
         retry_note((unsigned)p, t, game_time());
         for (int k = 0; k < 16; k++) if (g_retry[p][k].type == t) g_retry[p][k].next = game_time();
         REPLY("P%d: type %d queued for a retry\n", p, t);
         return;
     }
-    ee_player *pl = (p >= 0 && p < 16) ? g_players[p] : NULL;
+    ee_player *pl = (p >= 0 && p < PLAYER_SLOTS) ? g_players[p] : NULL;
     ee_civ_mgr *cm = pl ? player_get_civ_mgr(pl) : NULL; ee_plan_node *head = cm ? civ_mgr_get_plan(cm) : NULL;
     if (!head) { REPLY("error: no AI player %d\n", p); return; }
     REPLY("P%d plan (build flag %d, attention %d):", p, player_get_build(pl), civ_mgr_get_att_build(cm));
@@ -1760,8 +1808,8 @@ internal int field_worked(ee_resource_mgr *rm, ee_unit *f) {   // a citizen of t
 // passes above build and farm it. Again after 2 minutes if it is still missing. Not through the build queue: the
 // placement's field case (0x46580A) only orders builders to an existing foundation and crashes without one
 // (0x60BAD0 with a null building).
-internal struct { int16_t x, y; uint32_t queued; } g_field_at[16][32];
-internal int g_field_n[16];
+internal struct { int16_t x, y; uint32_t queued; } g_field_at[PLAYER_SLOTS][32];
+internal int g_field_n[PLAYER_SLOTS];
 internal int can_place(ee_player *pl, int type, ivec2 p);   // defence.c
 internal void fields_rebuild(ee_player *pl, unsigned idx, void *um, uint8_t *dq, uint32_t now) {
     if (now < 60000) g_field_n[idx] = 0;   // new game
@@ -1846,7 +1894,7 @@ internal int granary_spot(ee_player *pl, void *um, int *ox, int *oy) {
 #define FARM_HOLD_MS 360000
 internal int farm_first_on(ee_player *pl) { return !is_vanilla(pl); }
 internal void farm_plan(ee_player *pl, unsigned idx, void *um, uint8_t *dq, int open_safe, uint32_t now) {
-    static struct { int key, over; uint32_t t; } st[16];
+    static struct { int key, over; uint32_t t; } st[PLAYER_SLOTS];
     if (now < st[idx].t) memset(&st[idx], 0, sizeof st[idx]);   // a new game
     int types[2] = { UT(B_GRANARY), UT(B_GRANARY_IMPROVED) }, silos = 0, done = 0, open = 0;
     for (int i = 0; i < 2; i++) {
@@ -1881,7 +1929,7 @@ internal void farm_plan(ee_player *pl, unsigned idx, void *um, uint8_t *dq, int 
     g_farm_hold[idx] = hold;
 }
 internal void more_granaries(ee_player *pl, unsigned idx, ee_resource_mgr *rm, void *cm, void *um, int open_fields, uint32_t now) {
-    static uint32_t next[16];
+    static uint32_t next[PLAYER_SLOTS];
     if (open_fields || current_epoch(pl) < FARM_EPOCH) return;
     if (now < next[idx] && next[idx] - now <= 60000) return;
     next[idx] = now + 60000;
@@ -1903,7 +1951,7 @@ internal void more_granaries(ee_player *pl, unsigned idx, ee_resource_mgr *rm, v
     int cap = 1 + want / 8;
     if (farm2 && cap < 2) cap = 2;
     if (!bm || !ut_has(UT(B_GRANARY)) || granaries >= (cap < 8 ? cap : 8) || build_mgr_queued(bm, UT(B_GRANARY))) return;
-    static struct { uint32_t t; int n; } req[16];
+    static struct { uint32_t t; int n; } req[PLAYER_SLOTS];
     int x, y;
     if (now < req[idx].t) req[idx].t = 0;   // a new game
     if (req[idx].t && granaries <= req[idx].n && now - req[idx].t >= 50000 && can_pay(pl, UT(B_GRANARY)) && !prio_refuses(pl, UT(B_GRANARY)) && granary_spot(pl, um, &x, &y)) {
@@ -1944,8 +1992,8 @@ internal int site_danger(ee_player *pl, ee_unit *site, int food);   // attack.c:
 internal void econ_fields(ee_resource_mgr *rm) {   // before the citizen assignment
     ee_player *pl = resource_mgr_player(rm);
     if (!pl) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
-    static uint32_t next[16];
+    unsigned idx = pslot(player_get_index(pl));
+    static uint32_t next[PLAYER_SLOTS];
     uint32_t now = game_time();
     if (now < next[idx] && next[idx] - now <= 5000) return;
     next[idx] = now + 5000;
@@ -1972,7 +2020,7 @@ internal void econ_fields(ee_resource_mgr *rm) {   // before the citizen assignm
         if (raiders_near(pl, unit_get_tile(f), unit_is_built(f) ? 6 : 8))
             continue;
         if (!unit_is_built(f)) todo[nt++] = f;
-        else if (nd < 16 && !field_worked(rm, f)) done[nd++] = f;
+        else if (nd < 16 && !field_worked(rm, f)) done[nd++] = f;   // LIMIT: the next ones at the next pass
     }
     g_fields_open[idx] = nt;
     farm_plan(pl, idx, um, dq, nt, now);
@@ -2048,7 +2096,7 @@ internal void econ_rebalance(ee_resource_mgr *rm) {
     ee_player *pl = resource_mgr_player(rm);
     mine_crowds(rm);   // sites.c: the citizens beyond a mine's cap to free mines
     if (!pl) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     int moves = 0, dry = 0, most = (PV(idx, g_v_mine_fill, g_mine_fill) & 1) || (PV(idx, g_v_cit_plan, g_cit_plan) & 1) ? 4 : 2;   // dry: donor lists without a movable citizen; mine_fill, citizen_plan: 4
     // wood too with late_targets (the game's own wood search, 0x48C060(1, unit), sites.c's danger check): 38 on gold
     // above their target stayed there for good while wood had 3
@@ -2101,6 +2149,22 @@ internal void rates_update(ee_player *pl, unsigned idx, uint32_t now) {
 
 internal int g_reserve_window_ms = 5 * 60000;   // ageofai.ini [budget] reserve_window_min
 #define CIT_FOOD_MARGIN 500   // FOOD TO THE COPPER AGE: food past the epochs' the citizens leave
+// NO EPOCH WITHOUT ITS BUILDING (the player 2026-12-26, "the ai dosnt know what to do"): the next epoch is researched in a
+// finished Town Center or Capitol - with neither its price is not saved for. Temur, its last town lost by minute 175, still
+// held the epoch's gold and iron from its soldiers with nowhere to research it.
+internal int epoch_home(ee_player *pl) {
+    ee_civ_mgr *cm = player_get_civ_mgr(pl);
+    ee_unit_mgr *um = cm ? civ_mgr_get_unit_mgr(cm) : NULL;
+    if (!um) return 1;
+    for (int k = 0; k < 2; k++) {
+        uint8_t *q = type_list(um, k ? UT(B_CAPITOL) : UT(B_TOWN_CENTER));
+        for (unsigned j = 0, f = q ? deque_front(q) : 0, c = q ? deque_count(q) : 0; j < c; j++) {
+            ee_unit *b = deque_at(q, f + j);
+            if (b && unit_alive(b) && unit_is_built(b)) return 1;
+        }
+    }
+    return 0;
+}
 internal void budget_reserve(ee_player *pl, int reserve[7]) {
     memset(reserve, 0, 7 * sizeof *reserve);
     ee_tech_tree *tt = player_get_tech_tree(pl);
@@ -2115,22 +2179,21 @@ internal void budget_reserve(ee_player *pl, int reserve[7]) {
     // (the citizens pay past it while the food the AI has and finds still pays the epochs: FOOD TO THE COPPER AGE, the
     // citizens' check in the budget)
     if (follow_held(pl)) {
-        if (copper_mode(pl) && next <= FARM_EPOCH && !g_rs_econ_first[(unsigned)player_get_index(pl) & 15]) reserve[2] = epoch_cost(pl, next, 2);
+        if (copper_mode(pl) && next <= FARM_EPOCH && !g_rs_econ_first[pslot(player_get_index(pl))]) reserve[2] = epoch_cost(pl, next, 2);
         return;
     }
-    ee_tech_data *data = tt_epoch_get_tech_data(tech_tree_epoch_rec_at(tt, next));
-    if (!data) return;
+    if (!epoch_tech(pl, next)) return;
     if (copper_mode(pl) && next <= FARM_EPOCH) {   // copper_plan=next_epoch: only the next epoch's
         for (int r = 2; r < 7; r++)
             for (int e = next; e <= (copper_mode(pl) == 2 ? next : FARM_EPOCH); e++) reserve[r] += epoch_cost(pl, e, r);
         return;
     }
+    if (!epoch_home(pl)) return;
     int remaining = (int)(civ_mgr_get_timer(cm, 0) - game_time());
     float f = remaining <= 0 ? 1.0f : remaining >= g_reserve_window_ms ? 0.0f
             : 1.0f - (float)remaining / (float)g_reserve_window_ms;
     for (int r = 2; r < 7; r++) {
-        int c = tech_data_get_cost(data, r);
-        reserve[r] = c > 0 ? (int)(c * f) : 0;
+        reserve[r] = (int)((float)epoch_cost(pl, next, r) * f);
     }
 }
 
@@ -2142,6 +2205,13 @@ internal void budget_reserve(ee_player *pl, int reserve[7]) {
 // N - 80% of what its income brings in within H: food spent on citizens while gold and iron are still missing
 // grows back by the time they are ready; the bottleneck stays reserved. Before farms the full copper-plan reserve
 // stays: wild food is finite (suites: releasing it there delayed the Copper Age by 1.5-3 minutes).
+// THE SOLDIERS THROUGH IT, tried 2026-12-20 and left out (the savings hold gold and iron from them about a sixth of minutes
+// 90-145 on gigantic Continental, half the population free): from the Copper Age on, land soldiers see only a share of
+// the income held for the epoch. Every AI alike (seeds 811-816, 150 min) nothing held gives 40-80% more soldiers at minute
+// 145 and 1.7 epochs less. Head-to-head (2 of 4 AIs, seeds 871-876, seats swapped, 12 games a map; with - without), nothing
+// held, gigantic Continental / gigantic Plains / large Continental: kills -70 (se 49) / -132 (38) / -60 (28), losses +105
+// (25) / +76 (58) / +61 (48), epochs -1.5 / -1.3 / -0.6, soldiers at the end +8 (13) / -1 (21) / +15 (16), razed level:
+// more soldiers trained, an epoch behind, and killed. Half the income held: level (kills -12 (42) / -46 (26) / +19 (37))
 internal void spend_reserve(ee_player *pl, unsigned idx, int reserve[7], float *horizon) {
     if (horizon) *horizon = -1;
     memset(reserve, 0, 7 * sizeof *reserve);
@@ -2151,7 +2221,7 @@ internal void spend_reserve(ee_player *pl, unsigned idx, int reserve[7], float *
     int ep = tech_tree_get_epoch(tt), next = ep + 1;
     if (next >= epoch_lists() || next > end_epoch() || !epoch_tech(pl, next)) return;
     if (copper_mode(pl) && next <= FARM_EPOCH) { budget_reserve(pl, reserve); return; }   // following too: its FINITE FOOD
-    if (follow_held(pl)) return;
+    if (follow_held(pl) || !epoch_home(pl)) return;
     int remaining = (int)(civ_mgr_get_timer(cm, 0) - game_time());
     // epoch_pacing=follow with a human ahead: the attempt is now (econ_tick pulls it up the moment the cost is in). The
     // game's own attempt - 20-50 minutes after the last advance, redrawn only when someone reaches a new epoch - held
@@ -2189,8 +2259,8 @@ internal int unit_cost(ee_player *pl, int type, int r);
 
 // Military request statistics, logged every 5 minutes: how often the AI asks for soldiers, how many it gets
 // and which resource was short when a request failed (unit cost = object data 0x9418A0[type] +0x24..).
-internal struct { unsigned req, trained, short_of[7], subs, saving; uint32_t last_log; int ftype[4]; unsigned fcount[4]; } g_mil[16];
-internal unsigned mil_short(unsigned idx, int r) { return g_mil[idx & 15].short_of[r]; }
+internal struct { unsigned req, trained, short_of[7], subs, saving; uint32_t last_log; int ftype[4]; unsigned fcount[4]; } g_mil[PLAYER_SLOTS];
+internal unsigned mil_short(unsigned idx, int r) { return g_mil[pslot(idx)].short_of[r]; }
 internal void mil_note(ee_player *pl, unsigned idx, const int *req, const int *visible, int spent, uintptr_t site) {
     g_mil[idx].req++;
     if (spent) { g_mil[idx].trained += req[1] > 0 ? (unsigned)req[1] : 1; return; }
@@ -2207,16 +2277,18 @@ internal void mil_note(ee_player *pl, unsigned idx, const int *req, const int *v
 // Price of a unit for this player: the unit's tech (object data 0x9418A0[type] +0x4E0 = tech id, looked up with
 // 0x4019A1 on the player's tech tree +0x9D4; tech +8 = data, costs +0x24.. food..iron, like the epoch techs)
 // x the AdjustCost percentage (vtable slot 27 0x430FBD: only while the Cheat toggle is on; easy +0xD48 int,
-// medium +0xBB4 float, hard +0xD4C int).
+// medium +0xBB4 float, hard +0xD4C int). The tech's price is the game's own method (0x5BE8B4), not the data's number: a
+// civilization's price factor of the type and a Wonder's 20% more an epoch are in it (2026-12-16: the first Wonders the AI
+// built, reckoned at 500 of each resource, took 1400 - the stock at -869 stone, no unit trained until it was back).
+#define UNIT_COST_MAKER 0x20   // a building site's maker, as the game pays it (0x62F06B); a queue pays with its building's class instead, which matters only to a unit with prices by maker in the data
 internal int unit_cost(ee_player *pl, int type, int r) {
     ee_unit_type *obj = type_data(type);
     ee_tech_tree *tt = player_get_tech_tree(pl);
     if (!obj || !tt || r < 2 || r > 6) return 0;
     ee_tech *tech = tech_tree_lookup(tt, unit_type_get_tech(obj));
-    ee_tech_data *data = tech ? tech_get_data(tech) : NULL;
-    if (!data) return 0;
-    float c = (float)tech_data_get_cost(data, r);
-    if (player_get_cheat(pl)) {
+    if (!tech || !tech_get_data(tech)) return 0;
+    float c = (float)tech_price(tech, r, UNIT_COST_MAKER, 1.0f);
+    if (!player_is_human(pl) && player_get_cheat(pl)) {   // the cheat and its prices are the computer player's alone: a human's object ends before them (read past it, a crash where the next page is free: a human's dead unit priced, 2026-12-19)
         int d = player_get_difficulty(pl);
         float pct = d == 0 ? (float)player_get_cost_easy(pl) : d == 2 ? (float)player_get_cost_hard(pl) : player_get_cost_medium(pl);
         c = c * pct * 0.01f;
@@ -2240,14 +2312,14 @@ internal int unit_cost(ee_player *pl, int type, int r) {
 // in at all), or with enemy soldiers in its base (it needs soldiers now), does it train the substitute. A unit the
 // game can't train (not researched, no building) is substituted at once - waiting doesn't bring it.
 internal int g_sub_wait = 90;
-internal uint32_t g_save_since[16];   // game time it started saving (a request refused by the budget), 0 = not saving
+internal uint32_t g_save_since[PLAYER_SLOTS];   // game time it started saving (a request refused by the budget), 0 = not saving
 internal int base_threatened(unsigned idx);   // diplo.c: enemy soldiers in its base
-internal struct { ee_player *pl; uint32_t t; int n; int type[48]; } g_cand[16];
+internal struct { ee_player *pl; uint32_t t; int n; int type[48]; } g_cand[PLAYER_SLOTS];
 internal int land_soldier(int type) {
     ee_unit_type *td = type_data(type);
     if (!td || unit_type_get_id(td) != type || unit_type_get_class_id(td) != CLS_LAND) return 0;   // a real record of this type
     if (ut_role(type, UTR_SIEGE | UTR_RAM | UTR_CITIZEN) || type == UT(PRIEST) || type == UT(PROPHET)) return 0;
-    if (type == UT(DOMESTIC_WOLF)) return 0;   // the Canine Scout (attack 0): explore.c's, no soldier
+    if (scout_type(type)) return 0;   // the Canine Scout and the balloon (attack 0): explore.c's, balloon.c's, no soldiers
     return 1;
 }
 // Requests that may be replaced: every military unit but ships (navies on water maps), siege and rams (the siege
@@ -2334,14 +2406,14 @@ internal int g_priority_mil;   // set by the siege controller around its own req
 // games, mirrored): soldiers +13.4 (10.5), citizens +16.8 (13.4), alive +0.10 (0.07) - leaning better, on.
 #define SP_KEEP 120000
 enum { SP_AA, SP_SIEGE, SP_N };   // (SP_SHORE, the shore guns: gone 2026-11-30)
-internal struct { int type, n; uint32_t t; } g_sp_want[16][SP_N];
+internal struct { int type, n; uint32_t t; } g_sp_want[PLAYER_SLOTS][SP_N];
 internal void special_want(unsigned idx, int slot, int type, int n) {
     uint32_t now = game_time();
-    g_sp_want[idx & 15][slot].type = type; g_sp_want[idx & 15][slot].n = type ? n : 0; g_sp_want[idx & 15][slot].t = now ? now : 1;
+    g_sp_want[pslot(idx)][slot].type = type; g_sp_want[pslot(idx)][slot].n = type ? n : 0; g_sp_want[pslot(idx)][slot].t = now ? now : 1;
 }
 internal void special_reserve(ee_player *pl, int reserve[7]) {
     if (!pl) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     uint32_t now = game_time();
     for (int s = 0; s < SP_N; s++) {
         if (g_sp_want[idx][s].n <= 0 || now < g_sp_want[idx][s].t || now - g_sp_want[idx][s].t > SP_KEEP) continue;   // none, a game before, or no longer asked
@@ -2362,10 +2434,10 @@ internal int landing_room_reserve(ee_player *pl);   // landing.c: population roo
 // [ai_base] train_room: a mask of players (default all; tests: 8 = P3 only). lowpop, 20 seeds, P3 without vs with (P2
 // without): P3 kills 23.4 vs 28.2, losses 32.2 vs 28.9 (P2's losses 22.3 vs 28.6). The AI's cap follows the human's
 // population: at the cap is common in normal games too.
-internal int g_train_room = 0xFFFF;
+internal int g_train_room = -1;   // (every player)
 internal int g_am_noroom;   // army.c: the last request was cut to no room
 internal void am_train_note(ee_player *pl, unsigned idx, const int *req, int blocked, int sub_type, unsigned n, const int *stock, const int *vis);
-internal unsigned g_noroom[16][6];   // units ordered with no room (cap - in production - population <= 0), by call site
+internal unsigned g_noroom[PLAYER_SLOTS][6];   // units ordered with no room (cap - in production - population <= 0), by call site
 // the units pl's buildings really have queued: what each makes now and its queue, the techs that make a unit (the
 // unit manager's in_production should be this - 0x490866 takes them off it as a building dies)
 internal int units_queued(ee_player *pl) {
@@ -2398,9 +2470,9 @@ internal int units_queued(ee_player *pl) {
 // trains then. production_sync's one measurement (worse: 101 units lost against 82 in 15 minutes of one save) was of
 // the game's own computer player; the count is wrong there all the same, so it is set for it too (the player
 // 2026-11-28).
-internal unsigned g_prod_synced[16];
+internal unsigned g_prod_synced[PLAYER_SLOTS];
 internal void prod_sync(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     if (last[idx] && now >= last[idx] && now - last[idx] < 10000) return;
     last[idx] = now ? now : 1;
     ee_civ_mgr *cm = player_get_civ_mgr(pl);
@@ -2427,7 +2499,7 @@ internal void prod_sync(ee_player *pl, unsigned idx, uint32_t now) {
 #define RV_R 14
 #define RV_EVERY 5000u
 internal int seen_by(ee_unit *u, ee_player *pl);   // attack.c
-internal struct { uint32_t t; int on; ivec2 at; } g_rv[16];
+internal struct { uint32_t t; int on; ivec2 at; } g_rv[PLAYER_SLOTS];
 internal int rival_at_home(ee_player *pl, unsigned idx, uint32_t now) {
     if (g_rv[idx].t && now >= g_rv[idx].t && now - g_rv[idx].t < RV_EVERY) return g_rv[idx].on;
     if (now < g_rv[idx].t) g_rv[idx].on = 0;   // a new game
@@ -2454,6 +2526,10 @@ internal int rival_at_home(ee_player *pl, unsigned idx, uint32_t now) {
     }
     return g_rv[idx].on;
 }
+// its land soldiers pass the savings: a rival's town at its base, or its land overrun (territories.c)
+internal int tv_overrun(unsigned idx);
+internal int sch_few(unsigned idx);   // scheme.c
+internal int soldiers_first(ee_player *pl, unsigned idx, uint32_t now) { return rival_at_home(pl, idx, now) || tv_overrun(idx) || sch_few(idx); }
 // the budget's part of a training request: what the AI may spend on it (visibles), how many it pays for (afford,
 // blocked when none), a substitute soldier (sub_type) - reserve gets the stock held back
 internal void train_budget(ee_player *pl, unsigned idx, const struct ai_cfg *cfg, const int *req, int military, int req_unit, int ship,
@@ -2474,9 +2550,9 @@ internal void train_budget(ee_player *pl, unsigned idx, const struct ai_cfg *cfg
                          // start: wood at 50-220 all game, the navy taking half the income, no artillery ever paid)
     g_sv_order = req[0];   // THE SAVINGS (savings.c): its own saving holds nothing from it
     sv_log(idx, now);
-    int rival = military && !req_unit && !ship && !g_priority_mil && rival_at_home(pl, idx, now);   // A RIVAL AT HOME
+    int rival = military && !req_unit && !ship && !g_priority_mil && soldiers_first(pl, idx, now);   // A RIVAL AT HOME, THE LAND OVERRUN
     prio_hold(pl, (rival ? S_RIVAL : 0) | (military ? S_MIL : 0) | (ship ? S_SHIP : 0) | (req_unit ? S_REQ : 0) | (g_priority_mil || g_landing_order ? S_ORDER : 0) |
-                  (tr_econ ? S_TR_ECON : 0) | (prio_air_type(idx, req[0]) ? S_AIR : 0) | (!military && (is_citizen_type(req[0]) || req[0] == UT(DOMESTIC_WOLF)) ? S_CIT : 0), reserve, sp);   // what's above this order (priority.c)
+                  (tr_econ ? S_TR_ECON : 0) | (prio_air_type(idx, req[0]) ? S_AIR : 0) | (!military && (is_citizen_type(req[0]) || scout_type(req[0])) ? S_CIT : 0), reserve, sp);   // what's above this order (priority.c)
     g_sv_order = -1;
     for (int r = 2; r < 7; r++) reserve[r] += sp[r];
     int svh[7] = { 0 };   // THE SAVINGS: its pool's saving's cost, held from the pool's account too (not from the saved type itself)
@@ -2502,7 +2578,7 @@ internal void train_budget(ee_player *pl, unsigned idx, const struct ai_cfg *cfg
     }
     // the Canine Scout paid as a citizen is (explore.c: the start's search for food - behind the epoch's reserve its
     // orders were refused 24-37 times in a row, 1 of 12 AIs had one by minute 20)
-    int ep = current_epoch(pl), cmode = copper_mode(pl), cit = is_citizen_type(req[0]) || req[0] == UT(DOMESTIC_WOLF);
+    int ep = current_epoch(pl), cmode = copper_mode(pl), cit = is_citizen_type(req[0]) || scout_type(req[0]);
     int recover = recovering(pl);
     for (int r = 2; r < 7; r++) {
         int visible = req_unit ? stock[r] : ship && navy_earmarked(idx) ? stock[r] - sp[r] : stock[r] - reserve[r];   // a requirement unit: the epoch waits for it
@@ -2524,6 +2600,11 @@ internal void train_budget(ee_player *pl, unsigned idx, const struct ai_cfg *cfg
         // MEASURED against min_workforce's 40 (Continental 80 minutes, seeds 1-6, 18 AIs): the Tool Age at minute 24.4
         // (30.1), the Copper Age at 39.6 (41.4), all 18 both; population at minute 75 2747 (2751). Planetfall (seeds 1-3,
         // 12 AIs): 109 citizens trained in 15 minutes (174), the Tool Age by 4 (none); a sea start of 100 the same.
+        // THE STONE AGE SOONER, tried 2026-12-19: since the epochs are paid (hook_pay) it is 54 citizens for 2706 food and
+        // the Stone Age at minute 33 on Continental, 37 on Plains (22 free). Fewer citizens first - the next epoch's food
+        // alone (22), one and a half times that, 60% of both epochs' (32) - 24 AIs a cell, 120 minutes: there by 29 - 33,
+        // the Copper Age 4 - 10 minutes later on Continental and within 3.4 sooner on Plains, 2 - 48 fewer citizens at
+        // minute 60, 10 - 42% less income by then, 3 - 30% by 120 and fewer kills, on both maps: left as it is
         if (cit && cmode == 1 && ep < FARM_EPOCH) {
             if (r != 2 || workforce(pl) < 10) visible = stock[r];
             else if (workforce(pl) * unit_cost(pl, req[0], 2) < reserve[2] && stock[2] + (int)((float)wild_food(pl) * g_wild_share) >= reserve[2] + CIT_FOOD_MARGIN)
@@ -2548,7 +2629,7 @@ internal void train_budget(ee_player *pl, unsigned idx, const struct ai_cfg *cfg
             if (rival && r != 2) allowed = stock[r];   // A RIVAL AT HOME: all but food
             if (visible > allowed) visible = allowed;
         }
-        if (g_expand_order) visible = stock[r];
+        if (g_expand_order || bl_type(req[0])) visible = stock[r];   // ... the balloon: the row "scout" holds its price
         if (recover && cit) visible = stock[r];   // RECOVERY: the whole stock for citizens
         if (recover && military && !req_unit && !g_priority_mil && !base_threatened(idx) && !rival) visible = 0;   // and no soldiers
         if (no_work) visible = 0;
@@ -2617,8 +2698,8 @@ internal void train_budget(ee_player *pl, unsigned idx, const struct ai_cfg *cfg
 internal int g_train_queue = 3, g_v_train_queue = -1;
 #define TRAIN_QUEUE(idx) PV(idx, g_v_train_queue, g_train_queue)
 #define TRAIN_SAME 2   // transports, fishing boats: so many of their kind a building (train_call THE SAME KIND ONLY)
-internal unsigned g_queue_cut[16];   // units cut off requests by it
-internal unsigned g_train_leak[16];  // units a training counted and never queued (train_call THE COUNTER'S LEAK)
+internal unsigned g_queue_cut[PLAYER_SLOTS];   // units cut off requests by it
+internal unsigned g_train_leak[PLAYER_SLOTS];  // units a training counted and never queued (train_call THE COUNTER'S LEAK)
 // TRAINED WHERE WANTED (the player 2026-12-08: "training units where they are actualy wanted is a general point", and
 // of the place: "instead of using the games town, shoudlnt we go wit territories?"): the game holds a request to
 // producers by place only through its zone - ee_unit_mgr::train asks each producer for its town (EEComplexUnit.town,
@@ -2712,7 +2793,7 @@ internal uintptr_t train_call(void *um, ee_player *pl, unsigned idx, int *req, u
         // place (the player 2026-12-09: "so many orders shoudlnt be able to stack up" - the ferry orders one more each
         // time those it ordered didn't come within FY_ORDER): TRAIN_SAME of their kind a building
         int same = pl && (is_transport(req[0]) || is_fishing_boat(req[0]));
-        int depth = same ? TRAIN_SAME : pl && !is_citizen_type(req[0]) && req[0] != UT(DOMESTIC_WOLF) ? TRAIN_QUEUE(idx) : 0;   // the Canine Scout too: a Town Center's queue is its citizens' (explore.c)
+        int depth = same ? TRAIN_SAME : pl && !is_citizen_type(req[0]) && !scout_type(req[0]) ? TRAIN_QUEUE(idx) : 0;   // the scouts too: a Town Center's queue is its citizens' (explore.c)
         // ONE REGION: the game hands a request to the producers of one region only (ee_unit_mgr::train: the one its
         // fourth value names, else the one with the most producers), so the room is counted there - counted over every
         // producer, the idle ones elsewhere let a request through into one building already full (the player
@@ -2770,7 +2851,7 @@ internal void train_account(ee_player *pl, unsigned idx, int *req, uintptr_t res
         if (military && any && !sub_type) g_save_since[idx] = 0;   // a requested soldier trained: saved enough
         if (military) mil_note(pl, idx, req, visibles, any, ra);
         trace_train(pl, req, res, before, reserve);
-        static uint32_t last_log[16];
+        static uint32_t last_log[PLAYER_SLOTS];
         uint32_t now = game_time();
         if (g_log && (now < last_log[idx] || now - last_log[idx] >= 60000)) {
             last_log[idx] = now;
@@ -2788,7 +2869,7 @@ __attribute__((noinline)) internal uintptr_t __thiscall hook_train_units(ee_unit
     ee_player *pl = player_of_unit_mgr(um);
     if (g_vanilla_mask) {   // a vanilla player's unit manager (before its first update too: the game's player array)
         void *own = pl;
-        for (unsigned i = 1, n = game_player_count(); !own && i < n && i < 16; i++) {
+        for (unsigned i = 1, n = game_player_count(); !own && i < n && i < PLAYER_SLOTS; i++) {
             void *p = is_vanilla_idx((int)i) ? game_players()[i] : NULL, *cm = p ? player_get_civ_mgr(p) : NULL;
             if (cm && civ_mgr_get_unit_mgr(cm) == um) own = p;
         }
@@ -2800,7 +2881,7 @@ __attribute__((noinline)) internal uintptr_t __thiscall hook_train_units(ee_unit
             if (own && !is_citizen_type(vreq0)) {   // army.c: the vanilla side's requests too (blocked: never)
                 int q[2] = { vreq0, vreq1 };
                 g_am_noroom = 0;
-                am_train_note(own, (unsigned)player_get_index(own) & 15, q, 0, 0, *(unsigned *)vb, NULL, NULL);
+                am_train_note(own, pslot(player_get_index(own)), q, 0, 0, *(unsigned *)vb, NULL, NULL);
             }
             return r;
         }
@@ -2811,7 +2892,7 @@ __attribute__((noinline)) internal uintptr_t __thiscall hook_train_units(ee_unit
     int stock_v[7], *stock = pl ? stock_v : NULL;
     int before[7] = { 0 }, reserve[7] = { 0 }, visibles[7] = { 0 }, blocked = 0, afford = 0, sub_type = 0;
     if (stock) for (int r = 0; r < 7; r++) before[r] = player_get_stock(pl, r);
-    unsigned idx = pl ? (unsigned)player_get_index(pl) & 15 : 0;
+    unsigned idx = pl ? pslot(player_get_index(pl)) : 0;
     uintptr_t ra = (uintptr_t)__builtin_return_address(0) - 5;   // the call site: read here, in the hook
     // the fleet mix (navy.c): a warship the game asks for at its own sites is trained as the type the mix wants; the
     // request entry (req points into the unit manager's list) gets its own type back afterwards
@@ -2820,8 +2901,8 @@ __attribute__((noinline)) internal uintptr_t __thiscall hook_train_units(ee_unit
     if (pl && game_site && !own_ship && !g_priority_mil && !g_landing_order) pick = navy_pick(pl, idx, asked);
     if (pick) req[0] = pick;
     // fishing boats and the landing's transports: economy (navy.c); warships on a water map: the navy account; the Canine
-    // Scout economy too (explore.c: the start's search, before the army has money)
-    int military = !is_citizen_type(req[0]) && req[0] != UT(DOMESTIC_WOLF) && !(pl && navy_economy(req[0], g_landing_order));
+    // Scout economy too (explore.c: the start's search, before the army has money), and the balloon (balloon.c)
+    int military = !is_citizen_type(req[0]) && !scout_type(req[0]) && !(pl && navy_economy(req[0], g_landing_order));
     int ship = military && pl && navy_pays(idx, req[0]);
     int req_unit = military && pl && requirement_unit(pl, req[0]);   // counts for the next epoch
     const struct ai_cfg *cfg = pl ? cfg_of(pl) : NULL;
@@ -2926,7 +3007,7 @@ internal int g_v_ta = -1;
 // trains it now, or none known: the game's pick. *got: how many were ordered; the territory held to, TER_NONE none
 internal unsigned train_near(ee_unit_mgr *um, int *req, ivec2 at, unsigned *got) {
     ee_player *pl = um ? player_of_unit_mgr(um) : NULL;
-    unsigned idx = pl ? (unsigned)player_get_index(pl) & 15 : 0;
+    unsigned idx = pl ? pslot(player_get_index(pl)) : 0;
     unsigned ter = pl && at.x >= 0 && TA_ON(idx) ? train_ter_for(pl, um, req[0], at, NULL) : TER_NONE;
     int n = ter != TER_NONE ? train_at(um, req, ter, NULL) : -1;
     *got = 0;
@@ -2972,7 +3053,9 @@ internal void econ_install(const char *autotest_ini) {
     if (autotest_ini) {
         char vp[32];
         os_ini_get("autotest", "variant_players", "", vp, sizeof vp, autotest_ini);
-        for (char *c = vp; *c; c++) if (*c >= '0' && *c <= '9') g_var_mask |= 1u << (*c - '0');
+        const char *bad;
+        g_var_mask |= player_list(vp, &bad);
+        if (bad && g_log) fprintf(g_log, "# variant: variant_players=%s - \"%s\" is no player number (players apart by +: 2+4)\n", vp, bad);
         g_v_copper = ini_int("autotest", "v_copper_plan", -1, autotest_ini);
         g_v_late = ini_int("autotest", "v_late_targets", -1, autotest_ini);
         g_v_hoard_mineral = ini_int("autotest", "v_hoard_cap_mineral", -1, autotest_ini);
@@ -2984,6 +3067,8 @@ internal void econ_install(const char *autotest_ini) {
                     g_sub_wait);
     }
     g_pay_hooked = patch_cp_pay(hook_pay);
+    int timed = patch_epoch_time(hook_epoch_time);
+    if (g_log) fprintf(g_log, "# epochs: the computer players' price %s, their research time %s\n", g_pay_hooked ? "a human's" : "NOT hooked", timed ? "a human's" : "NOT hooked");
     int ok = patch_cp_add_resource(hook_add_resource), of = 1;
     int human_ok = patch_human_stock_add(hook_stock_add);
     if (g_log) fprintf(g_log, "# income shares: the stock add hooked - computer players %d, humans %d\n", ok, human_ok);

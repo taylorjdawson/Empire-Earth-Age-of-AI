@@ -1,7 +1,7 @@
 # Handoff: a same-seed game that is not repeatable (Continental huge, from epoch 5)
 
-Found 2026-11-14 while checking a change with "option off = the same game". Not looked into further. Nobody is
-working on it.
+Found 2026-11-14 while checking a change with "option off = the same game". One cause found and fixed 2026-12-19
+(Findings, 2026-12-19 below); the setup here has not been played again since.
 
 ## What happens
 
@@ -85,7 +85,7 @@ from 0.3 s to 17 s; `seqcmp.py` / `dumpcmp.py` compare those.
   games at once, not the picture drawn during the steps, not turbo (normal pace parts the same way: 1 of 6).
 - **The branches are few and the same each time**: a few distinct first differences (19.1 min stone 30 / 15; 27.0,
   29.1, 30.6 min a list count), not noise.
-- **The mod's AI is not needed.** `vanilla_players=2345` (the game's own AI for all four, the mod's engine changes on)
+- **The mod's AI is not needed.** `vanilla_players=2+3+4+5` (the game's own AI for all four, the mod's engine changes on)
   parts at 0.7 min (player 5's demands), with `improved_unit_movement=disabled` as well. `enabled=0` can't be compared:
   it switches the test harness off too, no rows.
 - **The first difference** (vanilla, `sync_trace`): at 14.86 s of game time the synchronised random generator's seed
@@ -110,6 +110,25 @@ behind +0x6C). A check that would settle it without reading the search: two game
 (e.g. no other thread allocating - not found how yet), or a pointer-free tie-break hooked in and the branches gone.
 Also seen: player stock slot 1 (not a resource) holds 0 or 0x827820 (an address in the game's data) in different runs
 at 0.1 min - memory never set, logged, not used; harmless, but a sign the game reads memory it hasn't set.
+
+## Findings, 2026-12-19: one cause, the mod's shared routes
+
+- **The case**: multiplayer games of two PCs (scripts/test/mp.sh, its Continental, game_seed 777, priests and prophets
+  ruled out) fell out of sync: from 107419 ms on two seeds of the random generator, 13 of about 25 PCs with the second.
+  The draw was the citizens' one named above (0x61B677's question 0x2328: a blocked unit's patience is a random share),
+  asked once more on one PC - the consequence, not the cause.
+- **How it was found**: each unit's memory written out at every step, the games sorted by their seed at the end, the
+  first field that differs between the two groups and not within them: a citizen's heading at 103.5 s. Its route,
+  asked at 102.476 s, differed: joined to the route kept for the citizen before it, or its own.
+- **The cause**: shiproute.c's kept routes (share_routes) are for units that pass the same terrain kinds, compared by
+  the type's 18 bytes from terrain_ok on. The 2017 update's type loader fills 12 of them; five hold what the heap held
+  (bits of text in one process, 0 in the next). A man's type (32) and a woman's (480) so were the same kind or not by
+  chance. Now the bytes the game sets are compared (spec unit_type.terrain_kinds). 12 games after it: all 24 PCs alike.
+- It fits what is written above - citizens, few branches, the vanilla AI too, nothing without the mod known - but that
+  setup's games were not played again.
+- **Not one of these**: a difference at 1056 ms (stock and units) in 2 of about 40 of the multiplayer games. No game
+  had parted: mp.sh fetched a PC's trace from its slot's folder once all PCs had ended, and where another test game had
+  taken the slot meanwhile it was that game's (one with the other rules). The trace is kept as the run ends since.
 
 ## Why it matters
 

@@ -76,8 +76,19 @@ unsafe struct EEUIBColor
 [@base(typeof(UIBackground)), size((ee)0x98, (aoc)0x98), c_type("ee_dialog_back"), vtable((ee)0x00833BE0, (aoc)0x00849C84)]
 unsafe struct EEUIBGenericBackground
 {
-    /// rgb's three floats are kept at +0x88 .. +0x90; p9 .. p11 at +0x7C .. +0x84, p12 at +0x94, p10 / p11 at +0x80 /
-    /// +0x84 (what they do is not read)
+    /// what its draw (0x63EAA8) scales its frame's pieces by, the window's width / height over its form's designed
+    /// size - open (0x63EFEC) sets them: the pieces are its texture's (textures\EEGenericBack: the corner ornament 28 x
+    /// 38, the edge 7 wide), at 1 their pixels
+    [offset(0x80), found(c)]
+    float32 scale_x;
+
+    [offset(0x84), found(c)]
+    float32 scale_y;
+
+    /// rgb's three floats are kept at +0x88 .. +0x90; p9 .. p11 at +0x7C .. +0x84, p12 at +0x94. Its draw fills the
+    /// rectangle in rgb at p9's opacity, then p12's parts out of its texture: 1 the edges, 2 the corner ornaments (else
+    /// small corners), 4 the frame set 18 in at the sides with the texture's ring (0x63E90F); p10 / p11 the scale until
+    /// open sets it
     [address((ee)0x0063E37C, (aoc)0x00654A05)]
     extern void* init(uint32 p1, void* texture, void* texture_desc, void* form_layout, UIForm* form, uint32 p6, float32* rgb, uint32 p8, uint32 p9, uint32 p10, uint32 p11, uint32 p12);
 
@@ -208,6 +219,11 @@ unsafe struct EEUICChatLine
     /// place and colour too)
     [offset(0xBC), found(c)]
     GEText* title;
+
+    /// its text as drawn, right of the title (draw_text draws the two, the title first: +0xBC, +0xC0, both builds;
+    /// copy_data puts it 5 px behind the title's right end, at the line's left without a title)
+    [offset(0xC0), found(c)]
+    GEText* text;
 
     /// shown (draw_text draws nothing while 0)
     [offset(0xCC), found(c)]
@@ -1223,10 +1239,27 @@ unsafe struct UIEditBox
     GEText* text;
 }
 
-/// made in 0x58E400
+/// a picture of columns x rows tiles drawn over the whole window, Low-Level Engine.dll's UIFullBackground: the scenario
+/// editor's parchment ("textures\Scenfull", 4, 3, the editor, 800, 600 - made in 0x58E400), loaded as the editor opens
+/// (0x58F363), drawn under its full pages
 [size((ee)0x2C, (aoc)0x2C), vtable((ee)0x0082F808, (aoc)0x008450EC)]
 unsafe struct UIFullBackground
 {
+    /// name a UString* (copied; the tiles <name>_<row>_<column>, from 1), the size it is designed for: the tiles are
+    /// stretched by the window's over it. None loaded yet
+    [export("Low-Level Engine.dll", "??0UIFullBackground@@QAE@ABVUString@@KKPAVUIForm@@KK@Z")]
+    extern void* init(void* name, uint32 columns, uint32 rows, UIForm* form, uint32 designed_width, uint32 designed_height);
+
+    /// its tiles' textures loaded (desc a GETextureDescription), let go
+    [export("Low-Level Engine.dll", "?LoadBackground@UIFullBackground@@UAEJABUGETextureDescription@@@Z")]
+    extern int32 load_background(void* desc);
+
+    [export("Low-Level Engine.dll", "?UnloadBackground@UIFullBackground@@UAEJXZ")]
+    extern int32 unload_background();
+
+    /// its part in rect (a GERectangle, window pixels) - loaded only
+    [export("Low-Level Engine.dll", "?DrawBackground@UIFullBackground@@UAEJABVGERectangle@@@Z")]
+    extern int32 draw_background(void* rect);
 }
 
 /// made in 0x56B75E, 0x571B93

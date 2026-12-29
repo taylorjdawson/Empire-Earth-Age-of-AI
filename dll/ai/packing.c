@@ -74,12 +74,12 @@ internal struct pack_view tb_view(const struct tb_view *c, int size) {
 // of P3's buildings stood behind its first border wall). On another continent (an outpost, a landing) not asked.
 // The town's region: worked out again every 30 s.
 internal int tb_town_side(ee_player *pl, int size, int x, int y, int s) {
-    static struct { int region; unsigned land; uint32_t t; } town[16];
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    static struct { int region; unsigned land; uint32_t t; } town[PLAYER_SLOTS];
+    unsigned idx = pslot(player_get_index(pl));
     int p = player_get_index(pl);
     uint32_t now = game_time();
     if (!town[idx].t || now < town[idx].t || now - town[idx].t >= 30000) {
-        static int reg[64], cnt[64], lx[64], ly[64];
+        static int *reg, *cnt, *lx, *ly;
         int nr = 0;
         town[idx].t = now ? now : 1; town[idx].region = -1; town[idx].land = 0;
         FOR_PLAYER_UNITS(u, pl) {
@@ -93,7 +93,7 @@ internal int tb_town_side(ee_player *pl, int size, int x, int y, int s) {
             if (r < 0) continue;
             int k = 0;
             while (k < nr && reg[k] != r) k++;
-            if (k == nr) { if (nr == 64) continue; reg[nr] = r; cnt[nr] = 0; lx[nr] = bx; ly[nr++] = by; }
+            if (k == nr) { if (!(list_room(reg, nr + 1) && list_room(cnt, nr + 1) && list_room(lx, nr + 1) && list_room(ly, nr + 1))) continue; reg[nr] = r; cnt[nr] = 0; lx[nr] = bx; ly[nr++] = by; }
             cnt[k]++;
         }
         for (int k = 0, most = 0; k < nr; k++)
@@ -164,19 +164,19 @@ internal int tb_spot(ee_build_mgr *bm, ee_player *pl, int type, int *ox, int *oy
                 found = 1; best = score; best_r = r; best_touch = touch; *ox = x; *oy = y;
             }
     if (found && g_log) fprintf(g_log, "# packed: P%d at %.1f min: type %d size %d at %d,%d touching %d tiles, %d from the base\n",
-                                player_get_index(pl) & 15, game_time() / 60000.0, type, s, *ox, *oy, best_touch, best_r);
+                                pslot(player_get_index(pl)), game_time() / 60000.0, type, s, *ox, *oy, best_touch, best_r);
     return found;
 }
 // the log's "# layout:" (every 20 minutes, the setting on or off): how close the player's production buildings stand - each one's gap to its nearest (0: touching), and how far from the base
 // the log's "# pockets:" (every 20 minutes): its buildings and land units shut in on its own land - those whose walking
 // region (the reach map's, its gates open) is not the one most of its buildings stand in, on the same continent
 internal void tb_pockets(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     ee_map *map = game_map();
     int size = map ? (int)map_get_size(map) : 0, p = player_get_index(pl);
     if (!g_log || !size || !rm_ready() || now / 1200000 == last[idx] / 1200000) return;
     last[idx] = now;
-    static int reg[64], cnt[64];
+    static int *reg, *cnt;
     int nr = 0;
 #define TP_REGION(u, td, out) do { \
         int s_ = unit_type_get_size(td), x_ = unit_get_x(u), y_ = unit_get_y(u), main_ = -1; (out) = -2; \
@@ -199,7 +199,7 @@ internal void tb_pockets(ee_player *pl, unsigned idx, uint32_t now) {
         if (r < 0) continue;
         int k = 0;
         while (k < nr && reg[k] != r) k++;
-        if (k == nr) { if (nr == 64) continue; reg[nr] = r; cnt[nr++] = 0; }
+        if (k == nr) { if (!(list_room(reg, nr + 1) && list_room(cnt, nr + 1))) continue; reg[nr] = r; cnt[nr++] = 0; }
         cnt[k]++;
     }
     for (int k = 0, most = 0; k < nr; k++) if (cnt[k] > most) { want_ = reg[k]; most = cnt[k]; }
@@ -256,7 +256,7 @@ internal void tb_pockets(ee_player *pl, unsigned idx, uint32_t now) {
     }
 }
 internal void tb_layout(ee_player *pl, unsigned idx, uint32_t now) {
-    static uint32_t last[16];
+    static uint32_t last[PLAYER_SLOTS];
     tb_pockets(pl, idx, now);
     ee_build_mgr *bm = NULL;
     void *cm = player_get_civ_mgr(pl);

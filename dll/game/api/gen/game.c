@@ -53,8 +53,10 @@ internal inline uint8_t *game_draw_n_at(void) { return (uint8_t *)(uintptr_t)dat
 internal inline uint8_t *game_draw_small_n_at(void) { return (uint8_t *)(uintptr_t)data_game_draw_small_n; }
 // the scenario editor's file buttons: 6 of {id, x, y, u0, v0, u1, v1, tooltip}
 internal inline uint8_t *game_editor_file_buttons_at(void) { return (uint8_t *)(uintptr_t)data_game_editor_file_buttons; }
-// tech effects, 0x44 each
+// tech effects, effect_size each (2000 of them)
 internal inline uint8_t *game_effects_at(void) { return (uint8_t *)(uintptr_t)data_game_effects; }
+// a tech effect's record (dbeffects.dat's, its 2000 loaded as they lie there: 136000 bytes, AoC 176000 - 0x5CA7CF
+// reads them with `* 0x58`); AoC's five more numbers are at its end, the fields before them where they were
 // the game's end epoch
 internal inline uint8_t *game_end_epoch_at(void) { return (uint8_t *)(uintptr_t)data_game_end_epoch; }
 // per epoch 0x10: the tech lists
@@ -109,6 +111,8 @@ internal inline uint8_t *game_game_variant_at(void) { return (uint8_t *)(uintptr
 // the game variants, dbgamevariant.dat's records in their order: a std::vector of EEGameVariant* (begin, end -
 // 0x525763 their count; 0x4AA988 / 0x5BE772 index it, AoC 0x5CEDBE)
 internal inline uint8_t *game_game_variants_at(void) { return (uint8_t *)(uintptr_t)data_game_game_variants; }
+// the unit sets: a static object, its vtable first
+internal inline ee_type_set_mgr *game_unit_sets_at(void) { return (ee_type_set_mgr *)(uint8_t *)(uintptr_t)data_game_unit_sets; }
 // GEWindow* (+0 HWND)
 internal inline uint8_t *game_game_window_at(void) { return (uint8_t *)(uintptr_t)data_game_game_window; }
 // [target family][weapon kind]: 0 = it cannot hit
@@ -263,6 +267,14 @@ internal inline int pause_for_screen(void) { return fn_pause_for_screen(); }
 typedef void (__cdecl *exit_confirm_fn)(void);
 internal exit_confirm_fn fn_exit_confirm;
 internal inline void exit_confirm(void) { fn_exit_confirm(); }
+// thiscall(the data preloader [EE 0x919784, AoC 0x931900], EEDataPreLoading): its queue's end waited for (0x40C
+// posted, the reply waited) - the quit's (EEClearGame, EE 0x535FCC, AoC 0x5411A2: WinMain's after its loop ended, its
+// only call) calls it last before it deletes the communications (game.server) without the world's
+// lock: engine/clear_game.c takes them away under it after this call
+typedef int (__thiscall *preload_wait_fn)(void *);
+internal preload_wait_fn fn_preload_wait;
+internal inline int preload_wait(void *self) { return fn_preload_wait(self); }
+internal inline int patch_preload_wait(preload_wait_fn h) { return patch_call(call_preload_wait, (uintptr_t)fn_preload_wait, (void *)h); }
 // the highest epoch of the players player.slot_player_human says are human, 0 without
 typedef int (__cdecl *highest_human_epoch_fn)(void);
 internal highest_human_epoch_fn fn_highest_human_epoch;
@@ -348,9 +360,69 @@ internal inline int fs_file_get_position(ee_fs_file *fs_file, int *at) { return 
 typedef int (__thiscall *fs_file_set_position_fn)(ee_fs_file *, int, uint32_t, int8_t);
 internal inline int fs_file_set_position(ee_fs_file *fs_file, int offset, uint32_t origin, int8_t p3) { return ((fs_file_set_position_fn)(*(void ***)fs_file)[slot_fs_file_set_position])(fs_file, offset, origin, p3); }
 
-// class ee_game_variant (ee_game_variant)
+// class unit_set_id (enum unit_set_id)
+// sets of unit types by their ids (game.unit_sets, dbunitset.dat's records) the variants' values are for
+
+// class EEUnitSetManager (ee_type_set_mgr)
+// the unit sets (game.unit_sets)
+// the set of that id, null none
+typedef ee_type_set *(__thiscall *type_set_mgr_by_id_fn)(ee_type_set_mgr *, int);
+internal type_set_mgr_by_id_fn fn_type_set_mgr_by_id;
+internal inline ee_type_set *type_set_mgr_by_id(ee_type_set_mgr *type_set_mgr, int id) { return fn_type_set_mgr_by_id(type_set_mgr, id); }
+
+// class EEUnitSet (ee_type_set)
+// a set of unit types: a family's, one type's, another set's, less a set's
+// a unit type in it
+typedef char (__thiscall *type_set_holds_fn)(ee_type_set *, int);
+internal type_set_holds_fn fn_type_set_holds;
+internal inline char type_set_holds(ee_type_set *type_set, int type) { return fn_type_set_holds(type_set, type); }
+
+// class EEGameVariant (ee_game_variant)
 // a game variant (game.game_variants: Scenarios, Tournament, Standard - dbgamevariant.dat's records): what a game of
-// that variant plays with
+// that variant plays with. All the game does differently between its variants is read from here: no code asks which
+// variant it is. The exe's readers get the world's variant's (0x5BE772) as they need a value - the hit points only
+// when a game starts or is loaded (0x610090: each unit type's). [autotest] `rules` prints them (test/control.c)
+// the hit points of a set of unit types (sets below, the same place): x 1 + this (Standard 0; Tournament -0.5
+// towers, -0.7 walls, -0.4 buildings)
+internal inline float game_variant_get_hp_factors(const ee_game_variant *o, int i) { return ((float *)((uint8_t *)o + of_game_variant_hp_factors))[i]; }
+internal inline void game_variant_set_hp_factors(ee_game_variant *o, int i, float v) { ((float *)((uint8_t *)o + of_game_variant_hp_factors))[i] = v; }
+internal inline float *game_variant_hp_factors_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_hp_factors); }
+// x a resource deposit's amount (1 in every variant)
+internal inline float game_variant_get_deposit(const ee_game_variant *o) { return *(float *)((uint8_t *)o + of_game_variant_deposit); }
+internal inline void game_variant_set_deposit(ee_game_variant *o, float v) { *(float *)((uint8_t *)o + of_game_variant_deposit) = v; }
+internal inline float *game_variant_deposit_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_deposit); }
+// x every epoch's price (Standard 2.64, Tournament 1)
+internal inline float game_variant_get_epoch_cost(const ee_game_variant *o) { return *(float *)((uint8_t *)o + of_game_variant_epoch_cost); }
+internal inline void game_variant_set_epoch_cost(ee_game_variant *o, float v) { *(float *)((uint8_t *)o + of_game_variant_epoch_cost) = v; }
+internal inline float *game_variant_epoch_cost_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_epoch_cost); }
+// x the time a load of food, wood, gold or iron takes to gather (Standard 1.66, Tournament 1)
+internal inline float game_variant_get_work_time(const ee_game_variant *o) { return *(float *)((uint8_t *)o + of_game_variant_work_time); }
+internal inline void game_variant_set_work_time(ee_game_variant *o, float v) { *(float *)((uint8_t *)o + of_game_variant_work_time) = v; }
+internal inline float *game_variant_work_time_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_work_time); }
+// the first epoch's price, a share of the full one (Standard 0.5, Tournament 0.2)
+internal inline float game_variant_get_first_epoch(const ee_game_variant *o) { return *(float *)((uint8_t *)o + of_game_variant_first_epoch); }
+internal inline void game_variant_set_first_epoch(ee_game_variant *o, float v) { *(float *)((uint8_t *)o + of_game_variant_first_epoch) = v; }
+internal inline float *game_variant_first_epoch_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_first_epoch); }
+// ... and the second's (0.8, 0.5)
+internal inline float game_variant_get_second_epoch(const ee_game_variant *o) { return *(float *)((uint8_t *)o + of_game_variant_second_epoch); }
+internal inline void game_variant_set_second_epoch(ee_game_variant *o, float v) { *(float *)((uint8_t *)o + of_game_variant_second_epoch) = v; }
+internal inline float *game_variant_second_epoch_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_second_epoch); }
+// x the price of the types of cost_set (Standard 2: the Wonders; Tournament 1.2: the towers)
+internal inline float game_variant_get_cost_set_factor(const ee_game_variant *o) { return *(float *)((uint8_t *)o + of_game_variant_cost_set_factor); }
+internal inline void game_variant_set_cost_set_factor(ee_game_variant *o, float v) { *(float *)((uint8_t *)o + of_game_variant_cost_set_factor) = v; }
+internal inline float *game_variant_cost_set_factor_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_cost_set_factor); }
+// x an earthquake's damage (Standard 2.86, Tournament 1)
+internal inline float game_variant_get_earthquake(const ee_game_variant *o) { return *(float *)((uint8_t *)o + of_game_variant_earthquake); }
+internal inline void game_variant_set_earthquake(ee_game_variant *o, float v) { *(float *)((uint8_t *)o + of_game_variant_earthquake) = v; }
+internal inline float *game_variant_earthquake_at(const ee_game_variant *o) { return (float *)((uint8_t *)o + of_game_variant_earthquake); }
+// the sets of unit types hp_factors are for, by their ids (0 none)
+internal inline int game_variant_get_hp_sets(const ee_game_variant *o, int i) { return ((int *)((uint8_t *)o + of_game_variant_hp_sets))[i]; }
+internal inline void game_variant_set_hp_sets(ee_game_variant *o, int i, int v) { ((int *)((uint8_t *)o + of_game_variant_hp_sets))[i] = v; }
+internal inline int *game_variant_hp_sets_at(const ee_game_variant *o) { return (int *)((uint8_t *)o + of_game_variant_hp_sets); }
+// its place in game_variants
+internal inline int game_variant_get_index(const ee_game_variant *o) { return *(int *)((uint8_t *)o + of_game_variant_index); }
+internal inline void game_variant_set_index(ee_game_variant *o, int v) { *(int *)((uint8_t *)o + of_game_variant_index) = v; }
+internal inline int *game_variant_index_at(const ee_game_variant *o) { return (int *)((uint8_t *)o + of_game_variant_index); }
 // the Houses a Town Center's and a Capitol's morale takes beyond its area effect's own levels: the effect's
 // constructor (EEAEMoraleFromBuildings, 0x6641CA, AoC 0x67B911) sets its most (+0x20) to its data's +0x3C
 // (dbareaeffect.dat "TC Morale Bonus Rng 10" 2, "Capitol Morale Bonus Rng 10" 4) plus this, the world's
@@ -358,6 +430,18 @@ internal inline int fs_file_set_position(ee_fs_file *fs_file, int offset, uint32
 internal inline int game_variant_get_morale_houses(const ee_game_variant *o) { return *(int *)((uint8_t *)o + of_game_variant_morale_houses); }
 internal inline void game_variant_set_morale_houses(ee_game_variant *o, int v) { *(int *)((uint8_t *)o + of_game_variant_morale_houses) = v; }
 internal inline int *game_variant_morale_houses_at(const ee_game_variant *o) { return (int *)((uint8_t *)o + of_game_variant_morale_houses); }
+// its name's number in the language's strings (31254 Standard, 31255 Tournament)
+internal inline int game_variant_get_name_string(const ee_game_variant *o) { return *(int *)((uint8_t *)o + of_game_variant_name_string); }
+internal inline void game_variant_set_name_string(ee_game_variant *o, int v) { *(int *)((uint8_t *)o + of_game_variant_name_string) = v; }
+internal inline int *game_variant_name_string_at(const ee_game_variant *o) { return (int *)((uint8_t *)o + of_game_variant_name_string); }
+// the set of unit types cost_set_factor is for (132 the Wonders, 108 the towers)
+internal inline int game_variant_get_cost_set(const ee_game_variant *o) { return *(int *)((uint8_t *)o + of_game_variant_cost_set); }
+internal inline void game_variant_set_cost_set(ee_game_variant *o, int v) { *(int *)((uint8_t *)o + of_game_variant_cost_set) = v; }
+internal inline int *game_variant_cost_set_at(const ee_game_variant *o) { return (int *)((uint8_t *)o + of_game_variant_cost_set); }
+// listed on the game setup screen (Scenarios isn't)
+internal inline uint8_t game_variant_get_selectable(const ee_game_variant *o) { return *(uint8_t *)((uint8_t *)o + of_game_variant_selectable); }
+internal inline void game_variant_set_selectable(ee_game_variant *o, uint8_t v) { *(uint8_t *)((uint8_t *)o + of_game_variant_selectable) = v; }
+internal inline uint8_t *game_variant_selectable_at(const ee_game_variant *o) { return (uint8_t *)((uint8_t *)o + of_game_variant_selectable); }
 
 // the running build's values (spec_select, with addr_select): how many it hasn't got
 internal int spec_game_select(int build) {
@@ -386,6 +470,7 @@ internal int spec_game_select(int build) {
         data_game_draw_small_n = 0x0091253C;
         data_game_editor_file_buttons = 0x008AE0A0;
         data_game_effects = 0x00919E70;
+        value_game_effect_size = 68;
         data_game_end_epoch = 0x009187F4;
         data_game_epoch_techs = 0x0093B1B8;
         data_game_free_camera = 0x0091986C;
@@ -411,6 +496,7 @@ internal int spec_game_select(int build) {
         data_game_game_type = 0x00918BF4;
         data_game_game_variant = 0x009187F8;
         data_game_game_variants = 0x008CF52C;
+        data_game_unit_sets = 0x00917570;
         data_game_game_window = 0x009197A4;
         data_game_hit_table = 0x008D200C;
         data_game_hit_table_a = 0x008D2008;
@@ -478,6 +564,8 @@ internal int spec_game_select(int build) {
         data_game_vt_pause_action = 0x00830E94;
         fn_pause_for_screen = (pause_for_screen_fn)0x0052F7F6;
         fn_exit_confirm = (exit_confirm_fn)0x005D0B4F;
+        fn_preload_wait = (preload_wait_fn)0x004CEF0F;
+        call_preload_wait = 0x0053603E;
         fn_highest_human_epoch = (highest_human_epoch_fn)0x0046D436;
         fn_view_pitch = (view_pitch_fn)0x0051DA2D;
         calls_view_pitch[0] = 0x0051D983;
@@ -506,7 +594,25 @@ internal int spec_game_select(int build) {
         slot_fs_file_get_length = 45;
         slot_fs_file_get_position = 48;
         slot_fs_file_set_position = 52;
+        vt_ee_unit_set_manager = 0x0082C838;
+        fn_type_set_mgr_by_id = (type_set_mgr_by_id_fn)0x0040DD73;
+        fn_type_set_holds = (type_set_holds_fn)0x0052BFA4;
+        vt_ee_game_variant = 0x00825AC0;
+        size_ee_game_variant = 0x84;
+        of_game_variant_hp_factors = 0x4;
+        of_game_variant_deposit = 0x2C;
+        of_game_variant_epoch_cost = 0x30;
+        of_game_variant_work_time = 0x34;
+        of_game_variant_first_epoch = 0x38;
+        of_game_variant_second_epoch = 0x3C;
+        of_game_variant_cost_set_factor = 0x40;
+        of_game_variant_earthquake = 0x44;
+        of_game_variant_hp_sets = 0x48;
+        of_game_variant_index = 0x70;
         of_game_variant_morale_houses = 0x74;
+        of_game_variant_name_string = 0x78;
+        of_game_variant_cost_set = 0x7C;
+        of_game_variant_selectable = 0x80;
         return 2;
     case 1:   // aoc
         data_game_local_player_switch = 0x0053C5AD;
@@ -532,6 +638,7 @@ internal int spec_game_select(int build) {
         data_game_draw_small_n = 0x00928CDC;
         data_game_editor_file_buttons = 0x008C47B0;
         data_game_effects = 0x00931FF8;
+        value_game_effect_size = 88;
         data_game_end_epoch = 0x00931234;
         data_game_epoch_techs = 0x0095CF80;
         data_game_free_camera = 0x009319E8;
@@ -557,6 +664,7 @@ internal int spec_game_select(int build) {
         data_game_game_type = 0x00931634;
         data_game_game_variant = 0x00931238;
         data_game_game_variants = 0x008E7F7C;
+        data_game_unit_sets = 0x0092F660;
         data_game_game_window = 0x00931920;
         data_game_hit_table = 0x008E8708;
         data_game_hit_table_a = 0x008E870C;
@@ -624,6 +732,8 @@ internal int spec_game_select(int build) {
         data_game_vt_pause_action = 0x00846790;
         fn_pause_for_screen = (pause_for_screen_fn)0x0053A7E8;
         fn_exit_confirm = (exit_confirm_fn)0x005E145B;
+        fn_preload_wait = (preload_wait_fn)0x004D473E;
+        call_preload_wait = 0x00541214;
         fn_highest_human_epoch = (highest_human_epoch_fn)0x0047005A;
         fn_view_pitch = (view_pitch_fn)0x005285EC;
         calls_view_pitch[0] = 0x00528542;
@@ -652,7 +762,25 @@ internal int spec_game_select(int build) {
         slot_fs_file_get_length = 45;
         slot_fs_file_get_position = 48;
         slot_fs_file_set_position = 52;
+        vt_ee_unit_set_manager = 0x00841FD4;
+        fn_type_set_mgr_by_id = (type_set_mgr_by_id_fn)0x0040D150;
+        fn_type_set_holds = (type_set_holds_fn)0x00536EA5;
+        vt_ee_game_variant = 0x0083E51C;
+        size_ee_game_variant = 0x84;
+        of_game_variant_hp_factors = 0x4;
+        of_game_variant_deposit = 0x2C;
+        of_game_variant_epoch_cost = 0x30;
+        of_game_variant_work_time = 0x34;
+        of_game_variant_first_epoch = 0x38;
+        of_game_variant_second_epoch = 0x3C;
+        of_game_variant_cost_set_factor = 0x40;
+        of_game_variant_earthquake = 0x44;
+        of_game_variant_hp_sets = 0x48;
+        of_game_variant_index = 0x70;
         of_game_variant_morale_houses = 0x74;
+        of_game_variant_name_string = 0x78;
+        of_game_variant_cost_set = 0x7C;
+        of_game_variant_selectable = 0x80;
         return 0;
     }
     return 0;
@@ -709,6 +837,7 @@ internal int spec_game_check(void) {
     bad += spec_data(data_game_game_type, "game.game_type");
     bad += spec_data(data_game_game_variant, "game.game_variant");
     bad += spec_data(data_game_game_variants, "game.game_variants");
+    bad += spec_data(data_game_unit_sets, "game.unit_sets");
     bad += spec_data(data_game_game_window, "game.game_window");
     bad += spec_data(data_game_hit_table, "game.hit_table");
     bad += spec_data(data_game_hit_table_a, "game.hit_table_a");
@@ -770,6 +899,8 @@ internal int spec_game_check(void) {
     bad += spec_data(data_game_vt_pause_action, "game.vt_pause_action");
     bad += spec_code((uintptr_t)fn_pause_for_screen, "game_functions.pause_for_screen");
     bad += spec_code((uintptr_t)fn_exit_confirm, "game_functions.exit_confirm");
+    bad += spec_code((uintptr_t)fn_preload_wait, "game_functions.preload_wait");
+    bad += spec_call(call_preload_wait, (uintptr_t)fn_preload_wait, "game_functions.preload_wait [call_site preload_wait]");
     bad += spec_code((uintptr_t)fn_highest_human_epoch, "game_functions.highest_human_epoch");
     bad += spec_code((uintptr_t)fn_view_pitch, "game_functions.view_pitch");
     bad += spec_call(calls_view_pitch[0], (uintptr_t)fn_view_pitch, "game_functions.view_pitch [call_site view_pitch 0]");
@@ -793,5 +924,9 @@ internal int spec_game_check(void) {
     bad += spec_code((uintptr_t)fn_settings_save_game, "game_functions.settings_save_game");
     bad += spec_code((uintptr_t)fn_error_box, "game_functions.error_box");
     bad += spec_code((uintptr_t)fn_vector_free, "game_functions.vector_free");
+    bad += spec_vtable(vt_ee_unit_set_manager, ".?AVEEUnitSetManager@@", "EEUnitSetManager [vtable]");
+    bad += spec_code((uintptr_t)fn_type_set_mgr_by_id, "EEUnitSetManager.by_id");
+    bad += spec_code((uintptr_t)fn_type_set_holds, "EEUnitSet.holds");
+    bad += spec_vtable(vt_ee_game_variant, ".?AVEEGameVariant@@", "EEGameVariant [vtable]");
     return bad;
 }

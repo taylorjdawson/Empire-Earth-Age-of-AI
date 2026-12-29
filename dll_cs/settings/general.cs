@@ -39,10 +39,16 @@ class general
         /// or with fixed teams. 0 = everyone knows everyone from the start (original)
         [vanilla(false)]
         bool first_contact = true;
-        /// The diplomacy screen: 1 = the mod's own (under construction: opinions, chat, treaties - for now an empty
-        /// panel), 0 = the game's (default until the mod's is done)
+        /// The diplomacy screen the Diplomacy button opens: 1 = the mod's own (default): what each computer player thinks
+        /// of you and why, who is allied, at war or a vassal, the talk with each player, and treaties made of items - peace,
+        /// an alliance, a vassal, tributes, a share of the income. 0 = the game's, as always with vanilla_compatible
+        [local]
+        bool diplomacy_screen = true;
+        /// The mod's diplomacy screen with the AIs' numbers, for testing: the opinions and their reasons in points, the
+        /// exact tribute a refused offer lacks and the button "What would it take?". 0 = words and hints (default): an AI
+        /// says how far off an offer was, not its price
         [local, advanced]
-        bool diplomacy_screen = false;
+        bool diplomacy_numbers = false;
         /// Skip the intro movies at game start. 1 = skip, 0 = play them (original)
         [local]
         bool skip_intro = false;
@@ -80,7 +86,8 @@ class general
     {
         /// Ranged attacks lead moving targets: arrows, bullets, cannon balls and catapult stones fly a fixed arc to where
         /// the target stood when they were fired, so a unit walking across the line of fire was almost never hit. They now
-        /// aim where the target will be when they come down (its speed and direction x the flight time), for every player.
+        /// aim where the target will be when they come down if it goes straight on (its direction and speed, uphill its
+        /// slower pace, x the flight time), for every player.
         /// Homing missiles are unchanged. In multiplayer every player needs the same setting. 1 = on, 0 = off (original)
         [vanilla(false)]
         bool lead_targets = true;
@@ -136,6 +143,12 @@ class general
         /// (one tile for all)
         [vanilla(false)]
         bool transport_unload_spread = true;
+        /// Citizens right-clicked onto a silo (Granary), a mine or a forage patch: only as many go as it has free places
+        /// (8 fields, 6 at a mine or a patch), the nearest ones, and they leave the selection; the others stay selected
+        /// and keep what they did, for the next click. The populate button the same: as many as the building lacks for its
+        /// next tier (Settlement 5, Town Center 15; a Capitol takes 50). 0 = the original (all go, those without a place stand beside it)
+        [vanilla(false)]
+        bool gather_places = true;
         /// Citizens sent to build: one that ends its walk a tile off the building site (pushed off it by the others - five
         /// citizens moved together all head for the same spot) is sent again, up to three times, instead of standing there.
         /// 0 = the original (it stands idle next to the site)
@@ -228,7 +241,7 @@ class general
         bool ship_collide = true;
         /// Land collision: the same for land units (and hovercraft): circles as big as the game's size for them, pushed
         /// apart gently instead of halved and jumped back, a standing unit of the same player nudged aside; units at work
-        /// (gathering, building) are passed as in the game. 0 = the original
+        /// (gathering, building) walk through others and are walked through. 0 = the original
         [commented("0"), vanilla(false)]
         bool land_collide = true;
         /// Collision slide (with ship collide): a moving ship pressed against another one steers along it instead of into
@@ -266,6 +279,11 @@ class general
         /// always does). 0 = the game's: it turns to face the way from where it stands to the point
         [commented("1"), vanilla(false)]
         bool formation_keep_facing = false;
+        /// Formation double click (with formations): a second right-click on the same point within 0.4 seconds sends every
+        /// selected unit straight there instead - no formation and no march, each by its own route at its own speed, and
+        /// they stand close together round the point. 0 = a second click is the same order again
+        [commented("0"), vanilla(false)]
+        bool formation_double_click = true;
         /// Formation wheel (with formation follow), in tiles: a formation turns as it stands - told to form where it stands
         /// facing another way, to face another way at its goal, or a shift-queued turn - when the turn moves its outermost
         /// unit no further than this; turned further it forms anew, each unit to the nearest place. A squad of six wheels
@@ -368,7 +386,7 @@ class general
         [advanced]
         bool save_state = true;
         /// a fixed personality for one player slot (file name without .eeai), e.g.:
-        [per_player, length(40), commented("eroberer", "personality_P2")]
+        [per_player, length(40), commented("temur", "personality_P2")]
         string personality_P = "";
     }
 

@@ -57,6 +57,21 @@ internal inline void ui_push(ee_ui *ui, ee_ui_form *form) { fn_ui_push(ui, form)
 typedef void (__thiscall *ui_dialog_closed_fn)(ee_ui *, ee_ui_form *, void *);
 internal ui_dialog_closed_fn fn_ui_dialog_closed;
 internal inline void ui_dialog_closed(ee_ui *ui, ee_ui_form *form, void *result) { fn_ui_dialog_closed(ui, form, result); }
+// thiscall(ui): posts 0x437 - its thread then sets the game setup screen's controls by the game's options
+// (0x5CE1EC: the lists' texts, which checkboxes show). The full options message (EEMFullGameOptions::vf10,
+// 0x4B642F) calls it once it has put its options into the game's: a single-player setup's came with the server's
+// first communications tick, 250 ms after the click, before the lobby's refresh (measured 2026-12-18)
+typedef void (__thiscall *ui_post_setup_options_fn)(ee_ui *);
+internal ui_post_setup_options_fn fn_ui_post_setup_options;
+internal inline void ui_post_setup_options(ee_ui *ui) { fn_ui_post_setup_options(ui); }
+internal inline int patch_full_options_posted(ui_post_setup_options_fn h) { return patch_call(call_full_options_posted, (uintptr_t)fn_ui_post_setup_options, (void *)h); }
+// thiscall(ui): posts 0x438 - its thread then brings the game setup screen up to date (setup_screen_refresh,
+// 0x661727). What the lobby's message 0x23 asks of every PC (EEServer's handler of a communications tick's
+// messages, 0x4C3F1A): a single-player setup's first one came with the server's second tick, 600 ms after the
+// click (the ticks 344 ms apart), the screen its labels only until then (measured 2026-12-18)
+typedef void (__thiscall *ui_post_setup_refresh_fn)(ee_ui *);
+internal ui_post_setup_refresh_fn fn_ui_post_setup_refresh;
+internal inline void ui_post_setup_refresh(ee_ui *ui) { fn_ui_post_setup_refresh(ui); }
 // its thread's message handler: 0x414 push, 0x419 pop (0) or pop_to (a form), 0x40D swap_form, 0x417 a dialog's
 // end (dialog_closed) ... - the posts above (TSThread::Post through ui.thread) are how the game changes its forms
 typedef void (__thiscall *ui_on_message_fn)(ee_ui *, uint32_t, void *, void *);
@@ -646,6 +661,11 @@ internal inline uint32_t *ui_control_id_at(const ee_ui_control *o) { return (uin
 internal inline uint32_t ui_control_get_border(const ee_ui_control *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border); }
 internal inline void ui_control_set_border(ee_ui_control *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border) = v; }
 internal inline uint32_t *ui_control_border_at(const ee_ui_control *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border); }
+// its bevel's way: 0 sunken (dark at the top and left - the constructor's, a label's, an edit box's), 1 raised (a
+// button's until it is held down); CopyData copies it to +0x78, which DrawBorder reads
+internal inline uint32_t ui_control_get_border_type(const ee_ui_control *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
+internal inline void ui_control_set_border_type(ee_ui_control *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border_type) = v; }
+internal inline uint32_t *ui_control_border_type_at(const ee_ui_control *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
 // its kind, the constructor's first argument (UIBitmap 10, UIListBox 5)
 internal inline uint32_t ui_control_get_kind(const ee_ui_control *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_kind); }
 internal inline void ui_control_set_kind(ee_ui_control *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_kind) = v; }
@@ -807,6 +827,11 @@ internal inline uint32_t *ui_button_id_at(const ee_ui_button *o) { return (uint3
 internal inline uint32_t ui_button_get_border(const ee_ui_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border); }
 internal inline void ui_button_set_border(ee_ui_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border) = v; }
 internal inline uint32_t *ui_button_border_at(const ee_ui_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border); }
+// its bevel's way: 0 sunken (dark at the top and left - the constructor's, a label's, an edit box's), 1 raised (a
+// button's until it is held down); CopyData copies it to +0x78, which DrawBorder reads
+internal inline uint32_t ui_button_get_border_type(const ee_ui_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
+internal inline void ui_button_set_border_type(ee_ui_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border_type) = v; }
+internal inline uint32_t *ui_button_border_type_at(const ee_ui_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
 // its kind, the constructor's first argument (UIBitmap 10, UIListBox 5)
 internal inline uint32_t ui_button_get_kind(const ee_ui_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_kind); }
 internal inline void ui_button_set_kind(ee_ui_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_kind) = v; }
@@ -858,6 +883,101 @@ typedef void (__thiscall *ui_button_button_up_fn)(ee_ui_button *);
 internal inline void ui_button_button_up(ee_ui_button *ui_button) { ((ui_button_button_up_fn)(*(void ***)ui_button)[slot_ui_button_button_up])(ui_button); }
 typedef void (__thiscall *ui_button_mouse_over_fn)(ee_ui_button *);
 internal inline void ui_button_mouse_over(ee_ui_button *ui_button) { ((ui_button_mouse_over_fn)(*(void ***)ui_button)[slot_ui_button_mouse_over])(ui_button); }
+
+// class UIDualButton (ui_dual_button)
+// a button a right click presses too (Low-Level Engine.dll's, nothing of its own but the two mouse functions: a right
+// button released over it fires trigger_right_button_up - the diplomacy screen's tribute buttons, the setup screen's
+// colours)
+// UIButton's, the base's
+// its pictures, GEBitmaps (the constructor's: normal, focused, pressed - pressed the normal one without its
+// own), CopyData takes the one of its state. The Cancel button's, given to a button the form did not load
+// itself, drew white (2026-11-26)
+internal inline void *ui_dual_button_get_normal_bitmap(const ui_dual_button *o) { return *(void **)((uint8_t *)o + of_ui_button_normal_bitmap); }
+internal inline void ui_dual_button_set_normal_bitmap(ui_dual_button *o, void *v) { *(void **)((uint8_t *)o + of_ui_button_normal_bitmap) = v; }
+internal inline void **ui_dual_button_normal_bitmap_at(const ui_dual_button *o) { return (void **)((uint8_t *)o + of_ui_button_normal_bitmap); }
+internal inline void *ui_dual_button_get_focused_bitmap(const ui_dual_button *o) { return *(void **)((uint8_t *)o + of_ui_button_focused_bitmap); }
+internal inline void ui_dual_button_set_focused_bitmap(ui_dual_button *o, void *v) { *(void **)((uint8_t *)o + of_ui_button_focused_bitmap) = v; }
+internal inline void **ui_dual_button_focused_bitmap_at(const ui_dual_button *o) { return (void **)((uint8_t *)o + of_ui_button_focused_bitmap); }
+internal inline void *ui_dual_button_get_pressed_bitmap(const ui_dual_button *o) { return *(void **)((uint8_t *)o + of_ui_button_pressed_bitmap); }
+internal inline void ui_dual_button_set_pressed_bitmap(ui_dual_button *o, void *v) { *(void **)((uint8_t *)o + of_ui_button_pressed_bitmap) = v; }
+internal inline void **ui_dual_button_pressed_bitmap_at(const ui_dual_button *o) { return (void **)((uint8_t *)o + of_ui_button_pressed_bitmap); }
+// its text (a GEText: SetText makes it with the font given; GetGEText), NULL none
+internal inline ee_ui_label_text *ui_dual_button_get_text(const ui_dual_button *o) { return *(ee_ui_label_text **)((uint8_t *)o + of_ui_button_text); }
+internal inline void ui_dual_button_set_text(ui_dual_button *o, ee_ui_label_text *v) { *(ee_ui_label_text **)((uint8_t *)o + of_ui_button_text) = v; }
+internal inline ee_ui_label_text **ui_dual_button_text_at(const ui_dual_button *o) { return (ee_ui_label_text **)((uint8_t *)o + of_ui_button_text); }
+// UIControl's, the base's
+// what set_display_mode set (UIControl::SetDisplayMode: 0 hides it)
+internal inline uint32_t ui_dual_button_get_mode_now(const ui_dual_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_mode_now); }
+internal inline void ui_dual_button_set_mode_now(ui_dual_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_mode_now) = v; }
+internal inline uint32_t *ui_dual_button_mode_now_at(const ui_dual_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_mode_now); }
+// its place in the form, the GERectangle it was made with: bottom, left, right, top (the editor's panels put a
+// control's next one below its bottom and right of its right, 0x58A70E; the units list's made as {y + h - 1, x,
+// x + w - 1, y}, 0x5898C7)
+internal inline float ui_dual_button_get_bottom(const ui_dual_button *o) { return *(float *)((uint8_t *)o + of_ui_control_bottom); }
+internal inline void ui_dual_button_set_bottom(ui_dual_button *o, float v) { *(float *)((uint8_t *)o + of_ui_control_bottom) = v; }
+internal inline float *ui_dual_button_bottom_at(const ui_dual_button *o) { return (float *)((uint8_t *)o + of_ui_control_bottom); }
+internal inline float ui_dual_button_get_left(const ui_dual_button *o) { return *(float *)((uint8_t *)o + of_ui_control_left); }
+internal inline void ui_dual_button_set_left(ui_dual_button *o, float v) { *(float *)((uint8_t *)o + of_ui_control_left) = v; }
+internal inline float *ui_dual_button_left_at(const ui_dual_button *o) { return (float *)((uint8_t *)o + of_ui_control_left); }
+internal inline float ui_dual_button_get_right(const ui_dual_button *o) { return *(float *)((uint8_t *)o + of_ui_control_right); }
+internal inline void ui_dual_button_set_right(ui_dual_button *o, float v) { *(float *)((uint8_t *)o + of_ui_control_right) = v; }
+internal inline float *ui_dual_button_right_at(const ui_dual_button *o) { return (float *)((uint8_t *)o + of_ui_control_right); }
+internal inline float ui_dual_button_get_top(const ui_dual_button *o) { return *(float *)((uint8_t *)o + of_ui_control_top); }
+internal inline void ui_dual_button_set_top(ui_dual_button *o, float v) { *(float *)((uint8_t *)o + of_ui_control_top) = v; }
+internal inline float *ui_dual_button_top_at(const ui_dual_button *o) { return (float *)((uint8_t *)o + of_ui_control_top); }
+// the form it is in (UIControl::CaptureKeyboard captures it there)
+internal inline ee_ui_form *ui_dual_button_get_form(const ui_dual_button *o) { return *(ee_ui_form **)((uint8_t *)o + of_ui_control_form); }
+internal inline void ui_dual_button_set_form(ui_dual_button *o, ee_ui_form *v) { *(ee_ui_form **)((uint8_t *)o + of_ui_control_form) = v; }
+internal inline ee_ui_form **ui_dual_button_form_at(const ui_dual_button *o) { return (ee_ui_form **)((uint8_t *)o + of_ui_control_form); }
+// its index in its form (UIControl's constructor; the form's controls[index] is it - AddControl puts it there
+// when that slot is empty -, SetRectangle and SetLocation mark its old place to be drawn again only then)
+internal inline uint32_t ui_dual_button_get_index(const ui_dual_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_index); }
+internal inline void ui_dual_button_set_index(ui_dual_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_index) = v; }
+internal inline uint32_t *ui_dual_button_index_at(const ui_dual_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_index); }
+// its id (the constructor's second argument, UIButton's first; the game setup screen's 2680 ..): its form finds
+// its group by it (UIForm::GetEntityGroupById - SetDisplayMode, SetLocation ask it)
+internal inline uint32_t ui_dual_button_get_id(const ui_dual_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_id); }
+internal inline void ui_dual_button_set_id(ui_dual_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_id) = v; }
+internal inline uint32_t *ui_dual_button_id_at(const ui_dual_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_id); }
+// its bevel's width in pixels, the constructor's last argument: DrawPolygons has DrawBorder draw it round the
+// control, light at the top and left, dark at the bottom and right (the other way round while +0x78 is set: a
+// button held down). A button's pictures go inside it. The game setup screen's Start and Cancel buttons: 2, no
+// pictures (2026-11-27)
+internal inline uint32_t ui_dual_button_get_border(const ui_dual_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border); }
+internal inline void ui_dual_button_set_border(ui_dual_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border) = v; }
+internal inline uint32_t *ui_dual_button_border_at(const ui_dual_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border); }
+// its bevel's way: 0 sunken (dark at the top and left - the constructor's, a label's, an edit box's), 1 raised (a
+// button's until it is held down); CopyData copies it to +0x78, which DrawBorder reads
+internal inline uint32_t ui_dual_button_get_border_type(const ui_dual_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
+internal inline void ui_dual_button_set_border_type(ui_dual_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border_type) = v; }
+internal inline uint32_t *ui_dual_button_border_type_at(const ui_dual_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
+// its kind, the constructor's first argument (UIBitmap 10, UIListBox 5)
+internal inline uint32_t ui_dual_button_get_kind(const ui_dual_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_kind); }
+internal inline void ui_dual_button_set_kind(ui_dual_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_kind) = v; }
+internal inline uint32_t *ui_dual_button_kind_at(const ui_dual_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_kind); }
+// the resource string its help text is (SetStringTableID; UIControl's get_help_string reads it from the
+// manager's resource file)
+internal inline uint32_t ui_dual_button_get_help_string_id(const ui_dual_button *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_help_string_id); }
+internal inline void ui_dual_button_set_help_string_id(ui_dual_button *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_help_string_id) = v; }
+internal inline uint32_t *ui_dual_button_help_string_id_at(const ui_dual_button *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_help_string_id); }
+// frames it is still to be drawn in: its copy_data sets it to its manager's draw_frames, its draw_text counts it
+// down; UIForm::CopyData puts it into the frame's controls_drawn while it is not 0
+internal inline int ui_dual_button_get_draw_frames(const ui_dual_button *o) { return *(int *)((uint8_t *)o + of_ui_control_draw_frames); }
+internal inline void ui_dual_button_set_draw_frames(ui_dual_button *o, int v) { *(int *)((uint8_t *)o + of_ui_control_draw_frames) = v; }
+internal inline int *ui_dual_button_draw_frames_at(const ui_dual_button *o) { return (int *)((uint8_t *)o + of_ui_control_draw_frames); }
+// to be drawn again: UIForm::CopyData adds a shown control's rectangle as dirty while it is set and calls its
+// copy_data, which clears it unless always_dirty - the interface draws only what is dirty
+internal inline uint8_t ui_dual_button_get_dirty_now(const ui_dual_button *o) { return *(uint8_t *)((uint8_t *)o + of_ui_control_dirty_now); }
+internal inline void ui_dual_button_set_dirty_now(ui_dual_button *o, uint8_t v) { *(uint8_t *)((uint8_t *)o + of_ui_control_dirty_now) = v; }
+internal inline uint8_t *ui_dual_button_dirty_now_at(const ui_dual_button *o) { return (uint8_t *)((uint8_t *)o + of_ui_control_dirty_now); }
+// drawn every frame (SetAlwaysDirty): for content that moves
+internal inline uint8_t ui_dual_button_get_always_dirty_on(const ui_dual_button *o) { return *(uint8_t *)((uint8_t *)o + of_ui_control_always_dirty_on); }
+internal inline void ui_dual_button_set_always_dirty_on(ui_dual_button *o, uint8_t v) { *(uint8_t *)((uint8_t *)o + of_ui_control_always_dirty_on) = v; }
+internal inline uint8_t *ui_dual_button_always_dirty_on_at(const ui_dual_button *o) { return (uint8_t *)((uint8_t *)o + of_ui_control_always_dirty_on); }
+// as UIButton's constructor (iat_button_ctor)
+typedef void *(__thiscall *ui_dual_button_init_fn)(ui_dual_button *, uint32_t, void *, void *, void *, void *, ee_ui_form *, uint32_t, uint32_t);
+internal ui_dual_button_init_fn fn_ui_dual_button_init;
+internal inline void *ui_dual_button_init(ui_dual_button *ui_dual_button, uint32_t id, void *normal, void *focused, void *pressed, void *rect, ee_ui_form *form, uint32_t index, uint32_t border) { return fn_ui_dual_button_init(ui_dual_button, id, normal, focused, pressed, rect, form, index, border); }
 
 // class EEUIFError (ee_ui_dialog)
 // the game's dialog made in code (EEUIFError, 0x1BC bytes: the error and OK / Cancel boxes) - the pattern of a form of
@@ -1061,6 +1181,11 @@ internal inline uint32_t *ui_dialog_ok_id_at(const ee_ui_dialog_ok *o) { return 
 internal inline uint32_t ui_dialog_ok_get_border(const ee_ui_dialog_ok *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border); }
 internal inline void ui_dialog_ok_set_border(ee_ui_dialog_ok *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border) = v; }
 internal inline uint32_t *ui_dialog_ok_border_at(const ee_ui_dialog_ok *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border); }
+// its bevel's way: 0 sunken (dark at the top and left - the constructor's, a label's, an edit box's), 1 raised (a
+// button's until it is held down); CopyData copies it to +0x78, which DrawBorder reads
+internal inline uint32_t ui_dialog_ok_get_border_type(const ee_ui_dialog_ok *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
+internal inline void ui_dialog_ok_set_border_type(ee_ui_dialog_ok *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_border_type) = v; }
+internal inline uint32_t *ui_dialog_ok_border_type_at(const ee_ui_dialog_ok *o) { return (uint32_t *)((uint8_t *)o + of_ui_control_border_type); }
 // its kind, the constructor's first argument (UIBitmap 10, UIListBox 5)
 internal inline uint32_t ui_dialog_ok_get_kind(const ee_ui_dialog_ok *o) { return *(uint32_t *)((uint8_t *)o + of_ui_control_kind); }
 internal inline void ui_dialog_ok_set_kind(ee_ui_dialog_ok *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_ui_control_kind) = v; }
@@ -1091,12 +1216,33 @@ internal inline void ui_dialog_ok_button_up(ee_ui_dialog_ok *ui_dialog_ok) { fn_
 // class UIBackground (ee_ui_background)
 // a form's background, Low-Level Engine.dll's UIBackground (dbuiback.dat's rows; EEUIManager's create_background
 // makes the exe's of type 0x65)
+// its layout (a UILayoutUtility, 0x20 bytes, the form's layout's kinds - spec UIForm.layout), the constructor's
+// copy: open and relayout_background make its rectangle of it against the window
+internal inline uint8_t *ui_background_layout_at(const ee_ui_background *o) { return (uint8_t *)o + of_ui_background_layout; }
+// its rectangle (a GERectangle: bottom, left, right, top - window pixels), made of the layout at open and
+// relayout_background (UILayoutUtility::CalculateRectangle); the form draws it where a dirty rectangle meets it
+internal inline float ui_background_get_bottom(const ee_ui_background *o) { return *(float *)((uint8_t *)o + of_ui_background_bottom); }
+internal inline void ui_background_set_bottom(ee_ui_background *o, float v) { *(float *)((uint8_t *)o + of_ui_background_bottom) = v; }
+internal inline float *ui_background_bottom_at(const ee_ui_background *o) { return (float *)((uint8_t *)o + of_ui_background_bottom); }
+internal inline float ui_background_get_left(const ee_ui_background *o) { return *(float *)((uint8_t *)o + of_ui_background_left); }
+internal inline void ui_background_set_left(ee_ui_background *o, float v) { *(float *)((uint8_t *)o + of_ui_background_left) = v; }
+internal inline float *ui_background_left_at(const ee_ui_background *o) { return (float *)((uint8_t *)o + of_ui_background_left); }
+internal inline float ui_background_get_right(const ee_ui_background *o) { return *(float *)((uint8_t *)o + of_ui_background_right); }
+internal inline void ui_background_set_right(ee_ui_background *o, float v) { *(float *)((uint8_t *)o + of_ui_background_right) = v; }
+internal inline float *ui_background_right_at(const ee_ui_background *o) { return (float *)((uint8_t *)o + of_ui_background_right); }
+internal inline float ui_background_get_top(const ee_ui_background *o) { return *(float *)((uint8_t *)o + of_ui_background_top); }
+internal inline void ui_background_set_top(ee_ui_background *o, float v) { *(float *)((uint8_t *)o + of_ui_background_top) = v; }
+internal inline float *ui_background_top_at(const ee_ui_background *o) { return (float *)((uint8_t *)o + of_ui_background_top); }
 typedef void (__thiscall *ui_background_close_fn)(ee_ui_background *);
 internal inline void ui_background_close(ee_ui_background *ui_background) { ((ui_background_close_fn)(*(void ***)ui_background)[slot_ui_background_close])(ui_background); }
 typedef void (__thiscall *ui_background_open_fn)(ee_ui_background *);
 internal inline void ui_background_open(ee_ui_background *ui_background) { ((ui_background_open_fn)(*(void ***)ui_background)[slot_ui_background_open])(ui_background); }
 typedef void (__thiscall *ui_background_relayout_background_fn)(ee_ui_background *);
 internal inline void ui_background_relayout_background(ee_ui_background *ui_background) { ((ui_background_relayout_background_fn)(*(void ***)ui_background)[slot_ui_background_relayout_background])(ui_background); }
+// draws its part in rect (a GERectangle, a dirty rectangle of the form's: UIForm::DrawBackground gives it to every
+// visible background it meets, not cut to the background's own)
+typedef int (__thiscall *ui_background_draw_background_fn)(ee_ui_background *, void *);
+internal inline int ui_background_draw_background(ee_ui_background *ui_background, void *rect) { return ((ui_background_draw_background_fn)(*(void ***)ui_background)[slot_ui_background_draw_background])(ui_background, rect); }
 
 // class UIEvent (ee_ui_event)
 // what a control or a form does, Low-Level Engine.dll's UIEvent (a UReferenceCounter: vtable, refcount, 0): the
@@ -1155,11 +1301,30 @@ internal inline ee_bitmap **uim_sb_up_pressed_at(const ee_uim *o) { return (ee_b
 internal inline ee_bitmap *uim_get_drag_bar(const ee_uim *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_drag_bar); }
 internal inline void uim_set_drag_bar(ee_uim *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_drag_bar) = v; }
 internal inline ee_bitmap **uim_drag_bar_at(const ee_uim *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_drag_bar); }
+// the check boxes' pictures, cells of the same texture with their own bevel (UICheckBox::SetChecked gives its button
+// the pair of its state; the pressed ones at +0xE0, +0xE8). The same in both builds' DLLs. The third pair, a red X
+// (+0xEC, pressed +0xF0), is UITriStateCheckBox's state 2 (SetCheckState, 0x1007DADA)
+internal inline ee_bitmap *uim_get_check_box_off(const ee_uim *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_off); }
+internal inline void uim_set_check_box_off(ee_uim *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_off) = v; }
+internal inline ee_bitmap **uim_check_box_off_at(const ee_uim *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_check_box_off); }
+internal inline ee_bitmap *uim_get_check_box_on(const ee_uim *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_on); }
+internal inline void uim_set_check_box_on(ee_uim *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_on) = v; }
+internal inline ee_bitmap **uim_check_box_on_at(const ee_uim *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_check_box_on); }
+internal inline ee_bitmap *uim_get_check_box_not_pressed(const ee_uim *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_not_pressed); }
+internal inline void uim_set_check_box_not_pressed(ee_uim *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_not_pressed) = v; }
+internal inline ee_bitmap **uim_check_box_not_pressed_at(const ee_uim *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_check_box_not_pressed); }
 // a new picture of bitmap's part of its texture, its scale bitmap's times rect's size / 20 (the UI's pictures are
 // 20 x 20 cells): a control's picture at the control's size (rect a GERectangle: bottom, left, right, top)
 typedef ee_bitmap *(__thiscall *uim_create_bitmap_for_scaled_control_fn)(ee_uim *, ee_bitmap *, void *);
 internal uim_create_bitmap_for_scaled_control_fn fn_uim_create_bitmap_for_scaled_control;
 internal inline ee_bitmap *uim_create_bitmap_for_scaled_control(ee_uim *uim, ee_bitmap *bitmap, void *rect) { return fn_uim_create_bitmap_for_scaled_control(uim, bitmap, rect); }
+// each shown form's clip rectangles made anew (its vector at +0x7C): the rectangles (UIForm +0xC0) of the forms
+// shown above it, which UIForm::DrawClippedText leaves out of its texts - a text under a form above is not drawn,
+// its polygons are. Push, Pop, SwapForm and RelayoutAllForms call it; a form's rectangle changed meanwhile keeps
+// the old clipping until it is called. Private, exported (both builds' engines: 0x10078C07, AoC 0x1007B147)
+typedef void (__thiscall *uim_reset_clipped_forms_fn)(ee_uim *);
+internal uim_reset_clipped_forms_fn fn_uim_reset_clipped_forms;
+internal inline void uim_reset_clipped_forms(ee_uim *uim) { fn_uim_reset_clipped_forms(uim); }
 // the frames a change is drawn in (a control's draw_frames: one per buffer the screen flips through)
 internal inline uint32_t uim_get_draw_frames(const ee_uim *o) { return *(uint32_t *)((uint8_t *)o + of_uim_draw_frames); }
 internal inline void uim_set_draw_frames(ee_uim *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_uim_draw_frames) = v; }
@@ -1243,6 +1408,18 @@ internal inline ee_bitmap **eeui_manager_sb_up_pressed_at(const eeui_manager *o)
 internal inline ee_bitmap *eeui_manager_get_drag_bar(const eeui_manager *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_drag_bar); }
 internal inline void eeui_manager_set_drag_bar(eeui_manager *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_drag_bar) = v; }
 internal inline ee_bitmap **eeui_manager_drag_bar_at(const eeui_manager *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_drag_bar); }
+// the check boxes' pictures, cells of the same texture with their own bevel (UICheckBox::SetChecked gives its button
+// the pair of its state; the pressed ones at +0xE0, +0xE8). The same in both builds' DLLs. The third pair, a red X
+// (+0xEC, pressed +0xF0), is UITriStateCheckBox's state 2 (SetCheckState, 0x1007DADA)
+internal inline ee_bitmap *eeui_manager_get_check_box_off(const eeui_manager *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_off); }
+internal inline void eeui_manager_set_check_box_off(eeui_manager *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_off) = v; }
+internal inline ee_bitmap **eeui_manager_check_box_off_at(const eeui_manager *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_check_box_off); }
+internal inline ee_bitmap *eeui_manager_get_check_box_on(const eeui_manager *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_on); }
+internal inline void eeui_manager_set_check_box_on(eeui_manager *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_on) = v; }
+internal inline ee_bitmap **eeui_manager_check_box_on_at(const eeui_manager *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_check_box_on); }
+internal inline ee_bitmap *eeui_manager_get_check_box_not_pressed(const eeui_manager *o) { return *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_not_pressed); }
+internal inline void eeui_manager_set_check_box_not_pressed(eeui_manager *o, ee_bitmap *v) { *(ee_bitmap **)((uint8_t *)o + of_uim_check_box_not_pressed) = v; }
+internal inline ee_bitmap **eeui_manager_check_box_not_pressed_at(const eeui_manager *o) { return (ee_bitmap **)((uint8_t *)o + of_uim_check_box_not_pressed); }
 // the frames a change is drawn in (a control's draw_frames: one per buffer the screen flips through)
 internal inline uint32_t eeui_manager_get_draw_frames(const eeui_manager *o) { return *(uint32_t *)((uint8_t *)o + of_uim_draw_frames); }
 internal inline void eeui_manager_set_draw_frames(eeui_manager *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_uim_draw_frames) = v; }
@@ -1417,6 +1594,7 @@ internal inline uint8_t *ui_iat_button_ctor_at(void) { return (uint8_t *)(uintpt
 // a control's trigger codes (UIControl::FireTriggerEvent's; SetTriggerEvent hangs an event on one): a list's
 // selection changed (UIListBox::ChangeSelectionIndex - the setup screen's lists' events) ...
 // ... a button released over itself (UIButton::MouseLButtonUp - the setup screen's buttons' events)
+// ... the right button released over a UIDualButton (its MouseRButtonUp; the setup screen's colour goes back by it)
 // the font of the scenario editor's check boxes and radio buttons
 internal inline void *ui_get_font_label(void) { return *(void **)(uint8_t *)(uintptr_t)data_ui_font_label; }
 internal inline void ui_set_font_label(void *v) { *(void **)(uint8_t *)(uintptr_t)data_ui_font_label = v; }
@@ -1425,6 +1603,15 @@ internal inline void **ui_font_label_at(void) { return (void **)(uint8_t *)(uint
 internal inline void *ui_get_font_edit(void) { return *(void **)(uint8_t *)(uintptr_t)data_ui_font_edit; }
 internal inline void ui_set_font_edit(void *v) { *(void **)(uint8_t *)(uintptr_t)data_ui_font_edit = v; }
 internal inline void **ui_font_edit_at(void) { return (void **)(uint8_t *)(uintptr_t)data_ui_font_edit; }
+// the font of the scenario editor's pages (Arial 14: the instructions' captions, lists and buttons; made at the
+// game's start with 8, 9, 10, 12, 16, 18 ..., 0x53792F)
+internal inline void *ui_get_font_page(void) { return *(void **)(uint8_t *)(uintptr_t)data_ui_font_page; }
+internal inline void ui_set_font_page(void *v) { *(void **)(uint8_t *)(uintptr_t)data_ui_font_page = v; }
+internal inline void **ui_font_page_at(void) { return (void **)(uint8_t *)(uintptr_t)data_ui_font_page; }
+// ... and of their headings (Arial 18: the player page's two columns', 0x567346)
+internal inline void *ui_get_font_page_heading(void) { return *(void **)(uint8_t *)(uintptr_t)data_ui_font_page_heading; }
+internal inline void ui_set_font_page_heading(void *v) { *(void **)(uint8_t *)(uintptr_t)data_ui_font_page_heading = v; }
+internal inline void **ui_font_page_heading_at(void) { return (void **)(uint8_t *)(uintptr_t)data_ui_font_page_heading; }
 // UIEditBox's vtable (the exe's): its slots, 0..35
 // the font kind of the main group's numbers: UIFontTable::CreateClosestFont's first argument there (0x64AB39,
 // AoC 0x66107D); the unit cards' numbers take it too (engine/cards.c)
@@ -1489,6 +1676,9 @@ internal int spec_ui_select(int build) {
         call_save_done_pop = 0x00405038;
         fn_ui_push = (ui_push_fn)0x00661DCD;
         fn_ui_dialog_closed = (ui_dialog_closed_fn)0x00661E03;
+        fn_ui_post_setup_options = (ui_post_setup_options_fn)0x00662004;
+        call_full_options_posted = 0x004B64E7;
+        fn_ui_post_setup_refresh = (ui_post_setup_refresh_fn)0x00662073;
         fn_ui_on_message = (ui_on_message_fn)0x00660C45;
         of_camera_last_x = 0x40;
         of_camera_last_y = 0x44;
@@ -1631,6 +1821,7 @@ internal int spec_ui_select(int build) {
         of_ui_control_index = 0x7C;
         of_ui_control_id = 0x80;
         of_ui_control_border = 0x88;
+        of_ui_control_border_type = 0x74;
         of_ui_control_kind = 0x70;
         of_ui_control_help_string_id = 0x8C;
         of_ui_control_draw_frames = 0x84;
@@ -1677,6 +1868,7 @@ internal int spec_ui_select(int build) {
         slot_ui_button_button_down = 34;
         slot_ui_button_button_up = 35;
         slot_ui_button_mouse_over = 36;
+        size_ui_dual_button = 0x104;
         vt_eeuif_error = 0x008346C4;
         size_eeuif_error = 0x1BC;
         of_ui_dialog_button_ok = 0x1A0;
@@ -1686,9 +1878,15 @@ internal int spec_ui_select(int build) {
         fn_ui_dialog_close = (ui_dialog_close_fn)0x0064B708;
         vt_eeuifebok = 0x00834594;
         fn_ui_dialog_ok_button_up = (ui_dialog_ok_button_up_fn)0x0064A95A;
+        of_ui_background_layout = 0x4;
+        of_ui_background_bottom = 0x24;
+        of_ui_background_left = 0x28;
+        of_ui_background_right = 0x2C;
+        of_ui_background_top = 0x30;
         slot_ui_background_close = 1;
         slot_ui_background_open = 2;
         slot_ui_background_relayout_background = 3;
+        slot_ui_background_draw_background = 5;
         size_ui_event = 0xC;
         slot_ui_event_execute = 1;
         slot_ui_event_initialize_event = 2;
@@ -1704,6 +1902,9 @@ internal int spec_ui_select(int build) {
         of_uim_sb_up_normal = 0xD0;
         of_uim_sb_up_pressed = 0xD4;
         of_uim_drag_bar = 0xD8;
+        of_uim_check_box_off = 0xDC;
+        of_uim_check_box_on = 0xE4;
+        of_uim_check_box_not_pressed = 0xF0;
         of_uim_draw_frames = 0x118;
         of_uim_texture_desc_value = 0x120;
         slot_uim_change_ime_candidate_window = 1;
@@ -1766,8 +1967,11 @@ internal int spec_ui_select(int build) {
         data_ui_iat_button_ctor = 0x00823D3C;
         value_ui_trigger_select = 1003;
         value_ui_trigger_button_up = 1008;
+        value_ui_trigger_right_button_up = 1014;
         data_ui_font_label = 0x009197B8;
         data_ui_font_edit = 0x009197B4;
+        data_ui_font_page = 0x009197BC;
+        data_ui_font_page_heading = 0x009197C4;
         value_ui_edit_box_slots = 36;
         value_ui_font_numbers = 28;
         value_ui_font_title = 18;
@@ -1828,6 +2032,9 @@ internal int spec_ui_select(int build) {
         call_save_done_pop = 0x004046AA;
         fn_ui_push = (ui_push_fn)0x00679402;
         fn_ui_dialog_closed = (ui_dialog_closed_fn)0x00679438;
+        fn_ui_post_setup_options = (ui_post_setup_options_fn)0x006795C1;
+        call_full_options_posted = 0x004BE86F;
+        fn_ui_post_setup_refresh = (ui_post_setup_refresh_fn)0x00679630;
         fn_ui_on_message = (ui_on_message_fn)0x0067828F;
         of_camera_last_x = 0x40;
         of_camera_last_y = 0x44;
@@ -1970,6 +2177,7 @@ internal int spec_ui_select(int build) {
         of_ui_control_index = 0x7C;
         of_ui_control_id = 0x80;
         of_ui_control_border = 0x88;
+        of_ui_control_border_type = 0x74;
         of_ui_control_kind = 0x70;
         of_ui_control_help_string_id = 0x8C;
         of_ui_control_draw_frames = 0x84;
@@ -2016,6 +2224,7 @@ internal int spec_ui_select(int build) {
         slot_ui_button_button_down = 34;
         slot_ui_button_button_up = 35;
         slot_ui_button_mouse_over = 36;
+        size_ui_dual_button = 0x104;
         vt_eeuif_error = 0x0084A770;
         size_eeuif_error = 0x1BC;
         of_ui_dialog_button_ok = 0x1A0;
@@ -2025,9 +2234,15 @@ internal int spec_ui_select(int build) {
         fn_ui_dialog_close = (ui_dialog_close_fn)0x00661C4C;
         vt_eeuifebok = 0x0084A640;
         fn_ui_dialog_ok_button_up = (ui_dialog_ok_button_up_fn)0x00660E9E;
+        of_ui_background_layout = 0x4;
+        of_ui_background_bottom = 0x24;
+        of_ui_background_left = 0x28;
+        of_ui_background_right = 0x2C;
+        of_ui_background_top = 0x30;
         slot_ui_background_close = 1;
         slot_ui_background_open = 2;
         slot_ui_background_relayout_background = 3;
+        slot_ui_background_draw_background = 5;
         size_ui_event = 0xC;
         slot_ui_event_execute = 1;
         slot_ui_event_initialize_event = 2;
@@ -2043,6 +2258,9 @@ internal int spec_ui_select(int build) {
         of_uim_sb_up_normal = 0xD0;
         of_uim_sb_up_pressed = 0xD4;
         of_uim_drag_bar = 0xD8;
+        of_uim_check_box_off = 0xDC;
+        of_uim_check_box_on = 0xE4;
+        of_uim_check_box_not_pressed = 0xF0;
         of_uim_draw_frames = 0x118;
         of_uim_texture_desc_value = 0x120;
         slot_uim_change_ime_candidate_window = 1;
@@ -2105,8 +2323,11 @@ internal int spec_ui_select(int build) {
         data_ui_iat_button_ctor = 0x00837D3C;
         value_ui_trigger_select = 1003;
         value_ui_trigger_button_up = 1008;
+        value_ui_trigger_right_button_up = 1014;
         data_ui_font_label = 0x00931934;
         data_ui_font_edit = 0x00931930;
+        data_ui_font_page = 0x00931938;
+        data_ui_font_page_heading = 0x00931940;
         value_ui_edit_box_slots = 36;
         value_ui_font_numbers = 28;
         value_ui_font_title = 18;
@@ -2169,6 +2390,9 @@ internal int spec_ui_check(void) {
     bad += spec_call(call_save_done_pop, (uintptr_t)fn_ui_pop, "EEUserInterface.pop [call_site save_done_pop]");
     bad += spec_code((uintptr_t)fn_ui_push, "EEUserInterface.push");
     bad += spec_code((uintptr_t)fn_ui_dialog_closed, "EEUserInterface.dialog_closed");
+    bad += spec_code((uintptr_t)fn_ui_post_setup_options, "EEUserInterface.post_setup_options");
+    bad += spec_call(call_full_options_posted, (uintptr_t)fn_ui_post_setup_options, "EEUserInterface.post_setup_options [call_site full_options_posted]");
+    bad += spec_code((uintptr_t)fn_ui_post_setup_refresh, "EEUserInterface.post_setup_refresh");
     bad += spec_code((uintptr_t)fn_ui_on_message, "EEUserInterface.on_message");
     bad += spec_code((uintptr_t)fn_camera_follow, "EECameraControl.follow");
     bad += spec_code((uintptr_t)fn_camera_turn, "EECameraControl.turn");
@@ -2264,6 +2488,8 @@ internal int spec_ui_check(void) {
     bad += spec_data(data_ui_iat_button_ctor, "ui.iat_button_ctor");
     bad += spec_data(data_ui_font_label, "ui.font_label");
     bad += spec_data(data_ui_font_edit, "ui.font_edit");
+    bad += spec_data(data_ui_font_page, "ui.font_page");
+    bad += spec_data(data_ui_font_page_heading, "ui.font_page_heading");
     bad += spec_data(data_ui_iat_uiform_add_hotkey, "ui.iat_uiform_add_hotkey");
     bad += spec_data(data_ui_iat_uim_form, "ui.iat_uim_form");
     bad += spec_code(data_ui_site_scroll_timer, "ui.site_scroll_timer");

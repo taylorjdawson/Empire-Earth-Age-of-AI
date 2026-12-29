@@ -137,8 +137,10 @@ internal void fo_place_row(int *idx, int k, float y, float dx) {
 }
 
 // lines and wedges: rows front to back (y 0, then negative), each filled to its width - a line's at least as wide as
-// the game's own front row of `front` units (its 5 columns: 3 tanks side by side, not 2 and 1 behind)
-internal void fo_rows(int *idx, int n, int kind, int front) {
+// the game's own front row of `front` units (its 5 columns: 3 tanks side by side, not 2 and 1 behind); a line `aspect`
+// times as wide as deep (fo_aspect: its kind's)
+internal float fo_aspect(int kind) { return kind < FORMATION_DEEP_WEDGE ? FO_ASPECT[kind] : 0; }   // a kind's own (a wedge has none)
+internal void fo_rows(int *idx, int n, int kind, int front, float aspect) {
     fo_sort_by(idx, n, 0);
     // bands of one rank and like size (within FO_BAND of the band's largest), each in rows of its own - a row is as
     // deep as its largest unit, so tanks among infantry spaced every row out; the ranks front to back, a rank's bands
@@ -166,7 +168,7 @@ internal void fo_rows(int *idx, int n, int kind, int front) {
     for (int i = 0; i < n; i++) { float w = g_fo[idx[i]].w; area += w * w; wmean += w; if (w > wmax) wmax = w; }
     wmean /= (float)n;
     int wedge = kind == FORMATION_DEEP_WEDGE || kind == FORMATION_SHALLOW_WEDGE;
-    float width = wedge ? 0 : sqrtf(area * FO_ASPECT[kind]);
+    float width = wedge ? 0 : sqrtf(area * aspect);
     if (!wedge && width < wmean * (float)front) width = wmean * (float)front;
     if (width < wmax) width = wmax;
     float y = 0, prev = 0;
@@ -275,11 +277,67 @@ internal int g_fo_kind;                 // the layout's formation kind (the butt
 internal vec2 g_fo_way;                 // the way the march being laid out sets out along: its route's first leg (sr_first_leg), else the way to the point
 internal unsigned g_fo_queued_n;        // group moves laid out from the units' last queued points
 
+// EVERYONE TO THE POINT (`formation_double_click`; the player, 2026-12-26: "sometimes the formations do more harm
+// than good, how about double click just sends every selected unit to the clicked point?"): a second right-click
+// within FO_RALLY_MS and FO_RALLY_TILES of the one before - not a drag, not shift-queued - is sent as a move whose
+// facing is FO_RALLY_FACING, no angle a drag gives (-pi .. pi). The mark travels in the message, so every PC of a
+// multiplayer game lays the move out the same. It is put in at the server's send (fo_srv_send): the moves this PC's
+// view sends go through it - the mod's own, the AIs' and the tests', are carried out without - and a host passing
+// on another PC's goes by that sender. Carried out (hook_path_execute) the game sees a click, and
+// hook_formation_slots lays the group out as a block round the point, as wide as deep, spaced as a short line,
+// fitted to the ground there (fo_spots_fit), and nobody marches: every unit takes its own route at its own speed,
+// as a circle's do, the block sorted out at the end as theirs (ff_in_place). Its rows by the units' speed, the
+// fastest furthest in: they are there first, and the slower stop short of them instead of pushing through.
+// Measured (tests/probes/form_rally.eeai, 20 doughboys and 20 dragoons 15-25 tiles to a point among seven houses, 3
+// game_seeds; half the units within a tile of their spots / the last, and how long a unit goes on moving after it
+// reached its spot): each its own size apart, as a circle's, by fo_rank 39.1 s / never (one shut out) and 4-5 s;
+// spaced as a line 39.1 / 53.1 s and 3.6 s; that with the fastest furthest in 36.8 / 50.2 s and 3.3 s. The same
+// order as a formation: 33.1 / 50.8 s and 3.7 s - the march is no slower through a crowd, the double click is for
+// where the formation itself is in the way
+#define FO_RALLY_FACING 100.0f
+#define FO_RALLY_MS 400
+#define FO_RALLY_TILES 1.0f
+internal int g_fo_rally;                    // the move being carried out is one
+internal unsigned g_fo_rallies;
+internal void *g_fo_send_vt[2];             // the server classes whose send is hooked: EEServer, and EEClient on a PC that joined a game
+internal server_send_fn g_fo_send_next[2];
+internal void __thiscall fo_srv_send(ee_server *srv, ee_msg *msg, int to) {
+    static struct fo_click { uint32_t at; float x, y; int any; } last[PLAYER_SLOTS];   // each sender's last move to the ground
+    if (msg_is_path_to(msg) && g_set.formation_double_click) {
+        ee_path_msg *m = (ee_path_msg *)msg;
+        struct fo_click *l = &last[pslot(path_msg_get_from(m))];
+        uint32_t now = os_ticks();
+        float x = path_msg_get_x(m), y = path_msg_get_y(m);
+        if (path_msg_get_queued(m) || path_msg_get_together(m)) l->any = 0;   // one point of several, a drag's facing: orders of their own
+        else {
+            if (l->any && now - l->at <= FO_RALLY_MS && fabsf(x - l->x) <= FO_RALLY_TILES && fabsf(y - l->y) <= FO_RALLY_TILES) path_msg_set_facing(m, FO_RALLY_FACING);
+            l->any = 1; l->at = now; l->x = x; l->y = y;   // (a third click goes on from the second)
+        }
+    }
+    void *vt = *(void **)srv;
+    g_fo_send_next[g_fo_send_vt[1] == vt](srv, msg, to);
+}
+// the live server's send hooked, once for its class (a game's start, and every move carried out: the server is there then)
+internal void fo_send_hook(void) {
+    ee_server *srv = g_fo_on && g_set.formation_double_click ? game_server() : NULL;
+    if (!srv) return;
+    void *vt = *(void **)srv;
+    int i = g_fo_send_vt[0] && g_fo_send_vt[0] != vt;
+    if (g_fo_send_vt[i]) return;   // this class's is (i 1: a third class there is none)
+    g_fo_send_next[i] = server_send_now(srv);   // before the hook is in: the view's thread may send at once
+    g_fo_send_vt[i] = vt;
+    if (!patch_server_send(srv, fo_srv_send)) g_fo_send_vt[i] = NULL;
+    if (g_log) fprintf(g_log, "# formation: double click: the server's send hooked (%s)\n", g_fo_send_vt[i] ? "ok" : "FAILED");
+}
+
 // the move (EEMPathTo's Execute, the formation's slots laid out within it): whether it is queued - then the formation is
 // laid out from where each unit's last order leaves it, not where it stands
 internal int g_fo_forced = 1;   // the move's forced flag (0: an attack-move) - for the log line
 internal void fo_unmarch(ee_unit *u);
 internal void __thiscall hook_path_execute(ee_path_msg *msg) {
+    fo_send_hook();
+    int rally = path_msg_get_facing(msg) == FO_RALLY_FACING;   // EVERYONE TO THE POINT
+    if (rally) path_msg_set_facing(msg, 0);   // the game's: a click
     ee_player *pl = game_player((uint8_t)path_msg_get_from(msg));
     void *grp = pl ? player_get_selected_group(pl) : NULL;   // the units it moves: the sender's selection, as a stop's
     unsigned n = grp ? group_count(grp) : 0;
@@ -287,9 +345,12 @@ internal void __thiscall hook_path_execute(ee_path_msg *msg) {
     g_fo_queued = path_msg_get_queued(msg);
     g_fo_forced = path_msg_get_goal_30(msg);
     g_fo_dragged = path_msg_get_together(msg);
+    g_fo_rally = rally && !g_fo_queued;
     path_msg_execute(msg);
+    if (rally) path_msg_set_facing(msg, FO_RALLY_FACING);   // as it came (a message is the game's to carry out again)
     g_fo_queued = 0;
     g_fo_dragged = 0;
+    g_fo_rally = 0;
 }
 
 // `formation_march`: the group marches at its slowest unit's speed. The group's together flag set makes every member's
@@ -395,7 +456,10 @@ internal void fo_march(ee_active_group *grp) {
 #define FF_SETTLE_MAX 15.0f    // up to this long when its outermost units need it to swing round at its speed
 #define FF_SWING 1.0f          // its facing turns at most this much x its speed / its reach a second (its outermost units
                                // swing round at about its speed)
+#define FF_SWING_BAND 0.5f     // x the catch-up's reach: the turn's whole slowdown with the outer wing this much further behind than that (THE WING'S DEBT)
+#define FF_SWING_BACK 0.5f     // of the catch-up's speed: what a wing behind makes good on the way (the catch-up fades with the distance: half of it)
 #define FF_TURN_EASE 0.33f     // the turn slowdown follows the turning share eased by this much a leader step (a route corner's at once: the speed jumped)
+#define FF_FIRST_S 1.0f        // s: a fleet from rest sets out with this long's gain in speed
 #define FF_LINGER 10.0f        // s: the formation lingers this long after the last of its units came to rest, and an
                                // idle unit pushed off its spot meanwhile walks back to it (ff_linger_tick) -
 #define FF_LINGER_MAX 60.0f    // s: at most this long after the march ended (a unit that never comes to rest)
@@ -403,6 +467,7 @@ internal void fo_march(ee_active_group *grp) {
 #define FF_HOME_MIN 0.25f      // tiles
 #define FF_HOME_FAR 3.0f       // tiles: and no further (one further off didn't stray by a push: it never got there, blocked)
 #define FF_HOME_LOST 30.0f     // tiles: one further off than FF_HOME_FAR, up to this, standing with no order left, the game gave up on short of its spot - its route cut by its detour round a blocker (RepathAroundObstacle keeps a few waypoints and drops the rest; 8 of the siphon's 71 stood 3-9 tiles short in the crowd at the goal): it walks back by a route
+#define FF_HOME_GAIN 0.75f     // a walk back must leave it within this share of how far off its spot it was, else it was its last
 #define FF_HOME_TRIES 3        // walks back at most in a linger (a spot it can't reach - behind a wall - isn't tried for ever)
 #define FF_HOME_EVERY 10       // steps: the idle units looked at this often
 // fwd: the formation's final facing, way: where it goes, face: its facing now, reach: its outermost unit's distance from
@@ -416,13 +481,26 @@ internal void fo_march(ee_active_group *grp) {
 // (eased over the leader steps: FF_TURN_EASE), started: set out (prev: the march it went on from, else -1), t0 the step then, linger the step it arrived
 // (0: not yet, or not arrived - given another order)
 struct ff_group { uint32_t leader; ee_group *grp; ee_goal *goal; vec2 goal_at; uint32_t goal_yaw;
-    vec2 fwd, way, face, end, lead_off, onward, anchor, way_from, face_from, way_rot, face_rot; vec2 lead_shift; int need; float speed, reach, area, turn_r, acc, pace, pace_next, jam, jam_next, vel, vel_from, turning, dt, side; uint32_t step, t0, linger, at_ms; float sp, front, rear, fw, col_w, col_rear; int n, cols; int on, live, through, passed, started, prev, reform, arc, pivot, naval, in_place, kind; uint32_t settled; vec2 trail[FF_TRAIL]; int trail_n, trail_at; uint32_t drain, rel_at; int stopped, attack, fight; float narrow_to, line_t[FF_ROOM_TILES + 1], line_room[FF_ROOM_TILES + 1]; int line_n; vec2 line_at; float conv, line_l[FF_ROOM_TILES + 1], line_r[FF_ROOM_TILES + 1]; vec2 foe[FF_FOES]; int foe_n; float ranged_r; };   // foe: where the enemies its fighters attack stand (ff_fighting); ranged_r: the longest range of its ranged fighters then (its melee units help that much further out)   // in_place: a re-form within the formation's own size - 1 no march, each unit on its own route, the formation sorted out at the end as after a march; 2 a formation moved as it stands: a march straight to its end, facing its final facing from the start, to FF_END_PLACE of its end; settled: the step its last unit came to rest after it arrived (0: not yet)   // sp: its members' mean spacing, front: the front rank's offset, fw: the formation's width, n: its units, cols: narrowed (ff_fill_column: col_w the width its column is packed to, col_rear its last rank's offset; 0: as laid out)   // arc: it goes on from prev in the same formation (else it re-forms on the move: pivot - its anchor turns onto the new leg sharply); naval: ships   // side: how far right of the leader's route the formation's line runs (ff_side: off an edge the route hugs)   // stopped: the march ended with no unit on its move - the player's stop (the linger puts back only the pushed-off); attack: an attack-move (its units take on what they meet, the formation holds while they fight; fight: how many fought at the last step)   // drain: the step the anchor reached its end with the column still in a narrow (0: not draining), rel_at the step a unit was last let go, narrow_to how far along the line (ff_progress's measure) the narrow ends (ff_narrow); line_t, line_room: the line's points as last measured (how far along, the room across: -1 none), line_n of them
+    vec2 fwd, way, face, end, lead_off, onward, anchor, way_from, face_from, way_rot, face_rot; vec2 lead_shift; int need; float speed, reach, area, turn_r, acc, swing, slack, pace, pace_next, jam, jam_next, vel, vel_from, turning, dt, side, left; uint32_t step, t0, linger, at_ms; float sp, front, rear, fw, col_w, col_rear; int n, cols; int on, live, through, passed, started, prev, reform, arc, pivot, naval, in_place, kind; uint32_t settled; vec2 trail[FF_TRAIL]; int trail_n, trail_at; uint32_t drain, rel_at; int stopped, attack, fight; float narrow_to, line_t[FF_ROOM_TILES + 1], line_room[FF_ROOM_TILES + 1]; int line_n; vec2 line_at; float conv, line_l[FF_ROOM_TILES + 1], line_r[FF_ROOM_TILES + 1]; vec2 hold; int hold_on; vec2 foe[FF_FOES]; int foe_n; float ranged_r; };   // foe: where the enemies its fighters attack stand (ff_fighting); ranged_r: the longest range of its ranged fighters then (its melee units help that much further out)   // in_place: a re-form within the formation's own size - 1 no march, each unit on its own route, the formation sorted out at the end as after a march; 2 a formation moved as it stands: a march straight to its end, facing its final facing from the start, to FF_END_PLACE of its end; settled: the step its last unit came to rest after it arrived (0: not yet)   // sp: its members' mean spacing, front: the front rank's offset, fw: the formation's width, n: its units, cols: narrowed (ff_fill_column: col_w the width its column is packed to, col_rear its last rank's offset; 0: as laid out)   // arc: it goes on from prev in the same formation (else it re-forms on the move: pivot - its anchor turns onto the new leg sharply); naval: ships   // side: how far right of the leader's route the formation's line runs (ff_side: off an edge the route hugs)   // stopped: the march ended with no unit on its move - the player's stop (the linger puts back only the pushed-off); attack: an attack-move (its units take on what they meet, the formation holds while they fight; fight: how many fought at the last step)   // hold: where the narrow it narrowed for ends, hold_on: 1 narrowed for it, 2 spread out again since (ff_narrow ONE NARROW, ONCE), 0 none   // drain: the step the anchor reached its end with the column still in a narrow (0: not draining), rel_at the step a unit was last let go, narrow_to how far along the line (ff_progress's measure) the narrow ends (ff_narrow); line_t, line_room: the line's points as last measured (how far along, the room across: -1 none), line_n of them
 internal struct ff_group g_ff[FF_GROUPS];
+// A MARCH'S LAST STEPS (pipe `fmove march`): the last FF_REC leader steps of every march, kept beside it and written
+// to the log when asked - what the player's game can still tell when he reports a march gone wrong and his game
+// stands paused (2026-12-19: 91 archers round a ridge's tip "ran into the cliff face on the far side as they were
+// going around the hairpin"; the log had where the formation narrowed and spread out, not why its line ran 4 tiles
+// further out than in any of 60 replays of his two orders - and he could not make it happen again either). A leader
+// step is half a second of a game at speed 1.5: four minutes (memory the game only takes for the marches that write
+// it). A march that ended keeps its steps until its place is another march's. Positions in 1/32 tile, the way in 1/127, the
+// speeds in 1/100 tile a second, side and swing in 1/16 and 1/8 tile, the rooms in 1/16
+#define FF_REC 512
+struct ff_rec { uint32_t t; int16_t ax, ay, qx, qy, lx, ly; int8_t wx, wy, side, want, swing, qi; uint8_t vel, base, turning, room_l, room_r, left, wp, cols, flags; };
+internal struct ff_rec g_ff_rec[FF_GROUPS][FF_REC];
+internal uint32_t g_ff_rec_n[FF_GROUPS];   // steps written so far (the ring's next: % FF_REC)
+internal int8_t g_ff_rec_pl[FF_GROUPS];    // whose march it is (was): its leader's owner
 internal unsigned g_ff_next;
 internal int g_ff_first, g_ff_count;   // the marches started by the move being dispatched, for their leaders' goals
 // step: the last it followed; pend (1-based, into g_ff_p): the first of the queued moves' marches it joins, each when it
 // sets out; home its spot at the goal
-struct ff_unit { uint32_t id; int g, pend; vec2 off, home, col; float w, cw, gap, prog; uint32_t ahead, prog_at; int rel, resent; uint32_t step; float along, with, off_by, share, grace_cap, want; vec2 lag_pos; uint32_t in_at, share_at, yaw, lag_at, rerouted_at; int tries, own, out, order, waited, merge, halt, close; uint32_t wait_at, jam_at; float wait_along, debt; vec2 drift; };   // drift: a ship's sideways speed into its place this step (ship_drift; 0: none)   // halt: held standing by the merge (ff_stand), debt: how far its place has moved on meanwhile   // jam_at: the step it was first held up (behind its point, asking its top speed, going slower), 0: not now   // waited: 1 a straggler the formation waits for (formation_wait), till it is within its catch-up of its point, -1 one it gave up on till then (wait_at, wait_along: the step it last gained on its point, and how far behind it was then)   // order: its place front to back, left to right in its formation; col: its place in the narrowed column (ff_off), w its width as laid out, cw its width in a column (ff_fill_column), ahead the first unit of the rank before its (0: the front rank) and gap the spacing to that rank, prog how far along the line it was at its last tick (ff_progress), at step prog_at; rel: let go to its spot as the column drained; out: dropped out of its march (lag_at, lag_pos: since when it lags, where it stood then); own: why it took its own route last (1 its point too far, 2 the point steered at on a tile it may not enter, 3 not in a clear line); in_at: the step it was last in its place (or its march began); share its catch-up share at share_at, grace_cap the most of it the grace gives; yaw its facing there (the slot's float, 0: none), tries its walks back
+struct ff_unit { uint32_t id; int g, pend; vec2 off, home, col; float w, cw, gap, prog; uint32_t ahead, prog_at; int rel, resent; uint32_t step; float along, with, off_by, share, grace_cap, want; vec2 lag_pos; uint32_t in_at, share_at, yaw, lag_at, rerouted_at; int tries, own, out, order, waited, merge, halt, close, fresh; uint32_t wait_at, jam_at; float wait_along, debt, back_d; vec2 drift; int early; };   // fresh: steered off its own route since that was last planned (ff_reroute) - a flag, not step against the step now: the game's step counter moves a turn at a time (15 steps in a test run), and the first tick of a turn found no unit "steered within 3 steps"   // drift: a ship's sideways speed into its place this step (ship_drift; 0: none)   // halt: held standing by the merge (ff_stand), debt: how far its place has moved on meanwhile   // jam_at: the step it was first held up (behind its point, asking its top speed, going slower), 0: not now   // waited: 1 a straggler the formation waits for (formation_wait), till it is within its catch-up of its point, -1 one it gave up on till then (wait_at, wait_along: the step it last gained on its point, and how far behind it was then)   // order: its place front to back, left to right in its formation; col: its place in the narrowed column (ff_off), w its width as laid out, cw its width in a column (ff_fill_column), ahead the first unit of the rank before its (0: the front rank) and gap the spacing to that rank, prog how far along the line it was at its last tick (ff_progress), at step prog_at; rel: let go to its spot as the column drained; out: dropped out of its march (lag_at, lag_pos: since when it lags, where it stood then); own: why it took its own route last (1 its point too far, 2 the point steered at on a tile it may not enter, 3 not in a clear line); in_at: the step it was last in its place (or its march began); share its catch-up share at share_at, grace_cap the most of it the grace gives; yaw its facing there (the slot's float, 0: none), tries its walks back
 internal struct ff_unit g_ff_u[FF_UNITS];
 internal unsigned g_ff_in_place;    // re-forms in place: no march
 internal unsigned g_ff_wait_gave_up;   // stragglers the formation stopped waiting for (formation_wait): not gaining on their points
@@ -475,6 +553,7 @@ internal unsigned g_ff_marches, g_ff_split, g_ff_arcs, g_ff_finished, g_ff_steer
 internal void ff_grace_from(struct ff_unit *e) {
     uint32_t step = game_steps();
     e->in_at = 0;
+    e->early = 1;   // SETTING OUT AHEAD OF ITS PLACE: till its place has caught up with it once
     e->grace_cap = e->share_at && step - e->share_at <= FF_FRESH ? e->share : 0;
 }
 
@@ -554,11 +633,15 @@ internal void ff_start_block(void *group, const int *idx, int k, vec2 c, vec2 fw
     gr->stopped = gr->fight = 0;
     gr->attack = !g_fo_forced;   // the move message's flag (the slot goals are made forced and get the flag after)
     gr->narrow_to = -1e9f;
+    gr->hold_on = 0;
     gr->conv = 0;
     gr->arc = from >= 0;
     gr->reform = from < 0 && g_fo_has_march;
     gr->prev = from;
     gr->vel = gr->vel_from = gr->turning = gr->dt = gr->side = 0;
+    gr->left = 1e9f;   // how far its way still runs (ff_route_left; a leader step sets it)
+    g_ff_rec_n[gr - g_ff] = 0;
+    g_ff_rec_pl[gr - g_ff] = (int8_t)unit_owner_index(g_fo[lead].u);
     gr->trail_n = gr->trail_at = 0;
     gr->way_rot = gr->face_rot = v2(1, 0);
     gr->onward = v2(0, 0);
@@ -570,12 +653,14 @@ internal void ff_start_block(void *group, const int *idx, int k, vec2 c, vec2 fw
         g_ff[from].through = 1;
         g_ff_arcs++;
     }
-    gr->reach = gr->turn_r = 0;
-    gr->acc = 1e9f;
+    gr->reach = gr->turn_r = gr->swing = 0;
+    gr->acc = gr->slack = 1e9f;
     for (int j = 0; j < k; j++) {   // its least agile member's turning circle at its top speed (a ship's: it can't turn on the
         float w = unit_max_turn(g_fo[idx[j]].u), tr = w > 0 ? unit_max_speed(g_fo[idx[j]].u) / w : 0, a = unit_accel(g_fo[idx[j]].u);   // spot), its slowest acceleration
         if (tr > gr->turn_r) gr->turn_r = tr;
         if (a < gr->acc) gr->acc = a;
+        float sz = unit_get_size(g_fo[idx[j]].u), reach = (float)g_set.formation_catchup_falloff * (sz < FO_MIN_SIZE ? FO_MIN_SIZE : sz);
+        if (reach < gr->slack) gr->slack = reach;   // how far behind its place a unit's catch-up reaches: the least of the march's (THE WING'S DEBT)
     }
     gr->speed = slow;
     gr->step = ~0u;
@@ -642,6 +727,7 @@ internal void ff_start_block(void *group, const int *idx, int k, vec2 c, vec2 fw
         e->w = g_fo[i].w;
         e->home = g_fo[i].at;
         e->step = ~0u;
+        e->fresh = 0;
         ff_grace_from(e);
         e->yaw = g_fo[i].facing;
         e->tries = e->resent = 0;
@@ -1017,16 +1103,23 @@ internal vec2 ff_anchor_now(const struct ff_group *gr, vec2 *way, vec2 *face, fl
 }
 
 // THE TRAIL (the player's "siphon", 2026-11-03: 71 units through a channel 3 tiles wide and 20 long, "the chokepoint
-// handling is very bad, many units get stuck / are separated from the main formation"): a land march's units behind the
+// handling is very bad, many units get stuck / are separated from the main formation"): a march's units behind the
 // anchor take their points on the anchor's trail - the path it came, at their offset back along it, their offset across
 // from the path's heading there - so a column snakes along the route and a corner is turned by each rank where the
-// anchor turned it. Every unit's point a fixed offset from the anchor turned with the facing (as a fleet's still are,
-// and a formation moved as it stands), the body swung round the anchor at a corner, its depth too: the anchor turned
+// anchor turned it. Every unit's point a fixed offset from the anchor turned with the facing (as a formation's moved
+// as it stands still is), the body swung round the anchor at a corner, its depth too: the anchor turned
 // into the channel on the formation's turning circle of 7 tiles, 2-3 tiles outside it inside the wall, and the rear
 // ranks swept through the wall - a quarter of the followers' steps on their own routes, the last unit at 135 s. With
 // the rear on the trail the anchor turns on the formation's half-width (narrowed: the column's) plus FF_INNER instead
 // of its reach. The trail holds the anchor's place at each leader step (ff_trail_push); before it began, straight back
-// along its oldest piece (the way, from rest). A queued march takes the march before's trail on with its anchor
+// along its oldest piece (the way, from rest). A queued march takes the march before's trail on with its anchor.
+// A fleet's too (the player, 2026-12-19, stuckships.scn: "still feels very messy and sluggish" - and: "we probably
+// should have a unified movement system ... so improvements affect everything"): its column, 37 tiles deep for 25
+// ships, was a straight line behind the anchor that swung across the land at each bend of the strait - the ships
+// behind stood for places they couldn't reach (one 15 s inside the strait) - and the march ended as the anchor
+// arrived, 14 of the 25 still in the strait and each on its own from there. With the trail, the drain, the places
+// traded and the facing kept to the way, as on land: 145 ship-seconds standing on the way instead of 287 (296 for
+// 346 back north), the last ship in as before (181 s); in open water no different (tests/probes/fleet_move.eeai)
 internal void ff_trail_push(struct ff_group *gr) {
     if (gr->trail_n) {
         vec2 last = gr->trail[(gr->trail_at - 1 + FF_TRAIL) % FF_TRAIL];
@@ -1052,9 +1145,9 @@ internal vec2 ff_trail_at(const struct ff_group *gr, vec2 anchor, vec2 way, floa
     return vec2_sub(p, vec2_scale(d, back));
 }
 // e's point (its offset off, the across part scaled by `across`: drawn in), *dir the heading of the formation there: a
-// land march's rear on the trail, the rest its offset from the anchor turned with the facing
+// march's rear on the trail, the rest its offset from the anchor turned with the facing
 internal vec2 ff_point(const struct ff_group *gr, vec2 anchor, vec2 way, vec2 face, vec2 off, float across, vec2 *dir) {
-    if (!gr->naval && gr->in_place != 2 && off.y < 0) {
+    if (gr->in_place != 2 && off.y < 0) {
         vec2 p = ff_trail_at(gr, anchor, way, -off.y, dir);
         return vec2_add(p, vec2_scale(v2(dir->y, -dir->x), off.x * across));
     }
@@ -1077,6 +1170,7 @@ internal vec2 ff_point(const struct ff_group *gr, vec2 anchor, vec2 way, vec2 fa
 #define FF_NARROW_LOOK 6.0f    // tiles beyond its front
 #define FF_NARROW_AT ((float)g_set.formation_narrow)   // of the formation's width (formation_narrow, 40%)
 #define FF_WIDEN_AT (FF_NARROW_AT + (1 - FF_NARROW_AT) * 0.5f)   // 70% at 40%
+#define FF_HOLD_NEAR 2.0f      // tiles: a point of the line no further than this from the narrow's end is at it (ONE NARROW, ONCE)
 #define FF_TIGHT_AT 0.4f       // of the formation's width: with less room the column is packed tight (FF_COL_GAP), with more its units keep the formation's own spacing
 internal unsigned g_ff_narrowed;   // steps a formation went narrowed
 internal vec2 ff_off(const struct ff_group *gr, const struct ff_unit *e) { return gr->cols ? e->col : e->off; }
@@ -1201,6 +1295,21 @@ internal void ff_fill_column(struct ff_group *gr, float room, int fresh) {
         at = end;
     }
 }
+// how far the anchor's way still runs: to the point it heads for (q, the leader's waypoint qi) and on along the
+// leader's route to its last waypoint - 1e9 when the route is longer than the waypoints looked at
+internal float ff_route_left(const struct ff_group *gr, ee_unit *l, vec2 q, int qi) {
+    float len = vec2_len(vec2_sub(q, gr->anchor));
+    int nw = l ? unit_get_waypoints_left(l) : 0;
+    vec2 a = q;
+    for (int i = qi + 1; qi >= 0 && i < nw; i++) {
+        float w[3];
+        if (i >= 64) return 1e9f;
+        if (unit_waypoint_at(l, i, w)) break;
+        len += vec2_len(vec2_sub(v2(w[0], w[1]), a));
+        a = v2(w[0], w[1]);
+    }
+    return len;
+}
 // the room from p outward along dir, to lim: how far the ground it may enter goes on unbroken. The passable ground
 // counted along the whole ray before: a wall a tile thick with the open behind it counted as room, and the formation
 // marched with a flank in the wall - and into a channel 3 tiles wide between two walls (the player's "siphon") 71 units
@@ -1303,6 +1412,36 @@ internal float ff_since(uint32_t step) {
     ee_physics *ph = game_physics();
     return (float)(game_steps() - step) * (ph ? physics_get_step_s(ph) : 0.05f);
 }
+// THE QUEUE (the player, 2026-12-19, stuckships.scn: 25 ships sent through a winding strait "still feels very messy
+// and sluggish"): the merge gives each unit before a gap the speed that brings it to the mouth as its place gets
+// there, each by itself - nothing kept two of them apart, and the body before the mouth ran together on the funnel's
+// edge: about ten of the 25 ships in one heap there, 385 ship-seconds of two hulls within 0.8 tiles on the way in, 612
+// on the way back (friendly hulls only push at friendly_collision of their width, they pass through each other's
+// sides). A merging unit goes no faster than a unit of an earlier rank of the column straight ahead of it (within their
+// two widths' half aside, no further ahead than that and FF_QUEUE_LOOK) lets it: that one's speed its way and
+// FF_QUEUE_GAIN of the room still between them - it queues behind the one that goes in before it instead of closing
+// on it; the later rank yields, so no two wait for each other. with: its merge speed, returned no higher. Land
+// units and ships alike: 281 and 385 ship-seconds within 0.8 tiles, the last ship in after 171 s and 172 s (181, 176)
+#define FF_QUEUE_LOOK 2.0f     // tiles
+#define FF_QUEUE_GAIN 1.0f     // tiles/s for each tile of room
+internal float ff_queue(const struct ff_group *gr, const struct ff_unit *e, vec2 here, vec2 a, float with) {
+    int gi = (int)(gr - g_ff);
+    for (int i = 0; i < FF_UNITS; i++) {
+        const struct ff_unit *o = &g_ff_u[i];
+        if (!o->id || o->g != gi || o == e || o->out || o->rel || o->col.y < e->col.y + 0.01f) continue;
+        ee_unit *q = unit_by_id(o->id);
+        if (!q || !unit_alive(q) || unit_get_holder(q)) continue;
+        vec3 p = unit_get_pos(q), f = unit_get_facing(q);
+        vec2 rel = vec2_sub(v2(p.x, p.y), here);
+        float need = (e->cw + o->cw) * 0.5f, al = vec2_dot(rel, a), la = fabsf(rel.x * a.y - rel.y * a.x);
+        if (al <= 0 || la >= need || al >= need + FF_QUEUE_LOOK) continue;
+        float fl = sqrtf(f.x * f.x + f.y * f.y), vq = fl > 0 ? unit_get_speed(q) * (f.x * a.x + f.y * a.y) / fl : 0;
+        float most = (vq > 0 ? vq : 0) + FF_QUEUE_GAIN * (al - need);
+        if (most < 0) most = 0;
+        if (most < with) with = most;
+    }
+    return with;
+}
 // TRADING PLACES (the player, 2026-11-11: "when the group had to narrow on its march they break into chaos on arrival
 // at their destination, could it be that they reform into the original layout then? never updating the destination
 // with the renegotiated position in the formation?" - so it was: each unit kept the spot of the order's layout, and
@@ -1310,7 +1449,20 @@ internal float ff_since(uint32_t step) {
 // its places are given out anew among the units of one type - the type's places front to back, row by row, to its
 // units as far along the line as they are now, a row's left to right as they stand - so the layout stays and nobody
 // walks through the others to an old place. A unit with a new place gets its offset in the march, its spot at the
-// goal and a move there in place of its own (one with orders queued after this move keeps its place)
+// goal and a move there in place of its own (one with orders queued after this move keeps its place).
+// At every march's end since 2026-12-19, narrowed or not (the player: "yes keep units in the march until they are on
+// their spots" - tried six ways, below at the end's test, and this is what came of it): a march that turned on its
+// way, ran through a gap or waited for stragglers arrives in another order than it was laid out in, and from the
+// end each unit crossed the others to the spot of the order's layout. Against none at the end, 3 game_seeds each:
+// the last unit in 4-9 s sooner on land (march_gap 82.0 for 86.9 s, army_march 95.1 for 103.9, march_back 52.4 for
+// 57.3, howitzers through a gap 137.4 for 141.5; slow_back's second leg 74.5 for 64.4 - one gun -, its mean 53.1
+// for 54.9), an open-water fleet's last ship over 9 seeds 143.8 for 159.7 s out and 121.4 for 131.9 back, its
+// ships standing 9.2 and 6.5 s each for 11.9 and 8.4; 2-10% less turning (the queued leg into the pond 2% more)
+// On the way (a column spreading out again: on_the_way) the leader keeps its place: the anchor follows the leader's
+// route to the leader's spot, and a leader given a spot elsewhere led the whole march there. Out of a bowl of walls to
+// a point in a rock (tests/probes/march_bowl.eeai: half the spots lie beyond the rock), the leader traded onto a spot
+// beyond it took the anchor round the rock through a crack one tile wide - "narrowed to a column (room 0.2 of its
+// 8.9 tiles)", the column given up after 61 s, the march 155-168 s long; 80 s with its place kept
 internal unsigned g_ff_traded;   // units given another unit's place
 internal int ff_on_this(const struct ff_unit *e, ee_unit *u);
 // u of gr given its march's move to its spot (e->home) again, in place of what it does - an attack-move's for one
@@ -1329,15 +1481,16 @@ internal int ff_send_home(struct ff_group *gr, struct ff_unit *e, ee_unit *u) {
     if (e->id == gr->leader) ff_set_goal(gr, unit_get_goal(u));
     return 1;
 }
-internal void ff_trade(struct ff_group *gr) {
+internal void ff_trade(struct ff_group *gr, int on_the_way) {
     static int idx[FF_UNITS], slot[FF_UNITS];
     static float prog[FF_UNITS], side[FF_UNITS];
     static struct { vec2 off, home; uint32_t yaw; int order; float w; } was[FF_UNITS];
     int gi = (int)(gr - g_ff), n = 0;
-    if (gr->naval || gr->in_place) return;
+    if (gr->in_place) return;
     for (int i = 0; i < FF_UNITS; i++) {
         struct ff_unit *e = &g_ff_u[i];
         if (!e->id || e->g != gi || e->out || e->rel) continue;
+        if (on_the_way && e->id == gr->leader) continue;
         ee_unit *u = unit_by_id(e->id);
         if (!u || !unit_alive(u) || unit_orders(u) != 1 || !ff_on_this(e, u)) continue;
         vec3 p = unit_get_pos(u);
@@ -1389,7 +1542,7 @@ internal void ff_narrow(struct ff_group *gr, ee_unit *l, vec2 q, int qi) {
     int size = map ? (int)map_get_size(map) : 0;
     if (gr->n < 2 || gr->sp <= 0 || !td || size <= 0 || !sr_alloc((uint32_t)(size * size))) return;
     if (gr->in_place == 2) return;   // a formation moved as it stands: it goes across its facing, the room across its way is no measure of it (form_turn's 104 turned 2.7 tiles away narrowed to a column and drained for 54 s)
-    st_stamp_step();
+    st_stamp_step(l);
     int full = (int)(gr->fw / gr->sp);   // abreast as laid out (about)
     float back = gr->rear;   // its rear: the laid out one's, or the narrowed one's
     if (gr->cols && gr->col_rear < back) back = gr->col_rear;
@@ -1407,8 +1560,38 @@ internal void ff_narrow(struct ff_group *gr, ee_unit *l, vec2 q, int qi) {
     }
     float room = 1e9f, lim = gr->fw * 0.5f + 1, rooms[FF_ROOM_TILES + 1][2], ts[FF_ROOM_TILES + 1];
     vec2 pts[FF_ROOM_TILES + 1], dirs[FF_ROOM_TILES + 1];
-    int nr = ff_line(gr, l, q, qi, back, gr->front + FF_NARROW_LOOK, pts, dirs, ts, FF_ROOM_TILES + 1);
+    // no further than the march goes: the line runs on straight beyond the route's end, and a march that ends before
+    // a rock narrowed to single file for ground it never enters (tests/probes/march_bowl.eeai, its goal in a rock:
+    // 2 tiles before its end "narrowed to a column (room 1.0 of its 8.9 tiles)", 36 tiles deep, and drained there
+    // for 92 s) - as far as the way still runs, and less by the end's radius where its front is no further ahead
+    float look = gr->front + FF_NARROW_LOOK;
+    if (!gr->through && !gr->passed) {
+        float left = ff_route_left(gr, l, q, qi), reach = left - FF_END + gr->front;
+        if (reach > left) reach = left;
+        if (reach < look) look = reach > 0 ? reach : 0;
+    }
+    int nr = ff_line(gr, l, q, qi, back, look, pts, dirs, ts, FF_ROOM_TILES + 1);
     ff_rooms(map, l, td, size, pts, dirs, nr, lim, rooms, FF_NARROW_AT > FF_TIGHT_AT);   // walls across the way only with formation_narrow raised: at 40% march_gap's 3-tile gap read 2.0 so (3.0 by its neighbours), one abreast, the last unit 28 s later
+    // ONE NARROW, ONCE (the player, 2026-12-19: "fix the column flip flop at the wall's end" - tests/probes/march_bowl.eeai:
+    // 51 units round a wall's end, a grove of 3 by 2 tiles two tiles off it, narrowed to a column and spread out
+    // again three times within 5 tiles, every unit to a new place each time). The room is a measure of points a
+    // tile apart, a point's the most of its own and its neighbours' (a tree is passed): a narrow as short as that
+    // gap is one at this step (2.3 tiles of room) and passed at the next (6.9), as the points fall and as the line
+    // runs from the anchor to the point pursued - and a wall a tile thick across the way likewise (march_gap: seen
+    // 7 tiles ahead, gone 1.5 tiles on). Where the narrow it narrowed for ends is kept as a place (hold); once it
+    // has spread out again the points at that place no longer narrow it - until the place is off its line, its
+    // tail past it or its route another way. The units merge and queue for it as before (line_room). Six
+    // game_seeds of march_bowl: one narrowing for three, the last unit in after 139.1 s and 109.8 the mean (139.9,
+    // 109.4), march_gap, army_march and the strait the same to the tenth, the player's 85 archers round the river
+    // 143.8 s for 141.8 over 9 runs (136-148 either way). Tried and worse: the column kept till its tail is
+    // through the narrow (the bowl 180.9 s, march_gap 95.4 for 82.0 - a column 25 tiles deep for a gap 3 long);
+    // till its head is through (march_gap 95.4: the next trees kept it a column to the end); what blocks shallow
+    // and short never a narrow (the bowl 150.2-177.0 s, march_gap 94.0-104.7: no column at all) - the narrowing,
+    // short as it is, gives the places out by who is nearest the gap, and that is what it is good for here
+    int hold_at = -1, narrow_i = -1;
+    for (int i = 0; i < nr && gr->hold_on; i++)
+        if (vec2_dist2(pts[i], gr->hold) < FF_HOLD_NEAR * FF_HOLD_NEAR && (hold_at < 0 || vec2_dist2(pts[i], gr->hold) < vec2_dist2(pts[hold_at], gr->hold))) hold_at = i;
+    if (hold_at < 0) gr->hold_on = 0;
     float narrow_to = -1e9f;   // where the narrow ends: the last point along the line with too little room for the whole formation (the drain lets a unit go past it)
     gr->line_n = nr;
     for (int i = 0; i < nr; i++) {
@@ -1418,8 +1601,9 @@ internal void ff_narrow(struct ff_group *gr, ee_unit *l, vec2 q, int qi) {
         if (rooms[i][0] < 0 || rooms[i][1] < 0) continue;
         float r = rooms[i][0] + rooms[i][1];
         gr->line_room[i] = r;
+        if (gr->hold_on == 2 && !gr->cols && vec2_dist2(pts[i], gr->hold) < FF_HOLD_NEAR * FF_HOLD_NEAR) continue;   // the narrow it has been through
         if (r < room) room = r;
-        if (r < gr->fw * FF_NARROW_AT && ts[i] > narrow_to) narrow_to = ts[i];   // the narrow as it narrows a formation: by the widening's room it ran 4 tiles past the channel's end, and the head waited there in a clump
+        if (r < gr->fw * FF_NARROW_AT && ts[i] > narrow_to) { narrow_to = ts[i]; narrow_i = i; }   // the narrow as it narrows a formation: by the widening's room it ran 4 tiles past the channel's end, and the head waited there in a clump
     }
     gr->narrow_to = narrow_to;
     gr->line_at = gr->anchor;
@@ -1430,12 +1614,14 @@ internal void ff_narrow(struct ff_group *gr, ee_unit *l, vec2 q, int qi) {
     if (narrow && cols < 1) cols = 1;
     if (cols >= full) cols = 0;
     if (cols && gr->cols && cols > gr->cols) cols = gr->cols;
+    if (cols && narrow_i >= 0 && !(gr->hold_on == 2 && vec2_dist2(pts[narrow_i], gr->hold) < FF_HOLD_NEAR * FF_HOLD_NEAR)) { gr->hold = pts[narrow_i]; gr->hold_on = 1; }
+    if (!cols && gr->cols && gr->hold_on == 1) gr->hold_on = 2;
     if (cols) ff_fill_column(gr, room, !gr->cols);
     if (cols != gr->cols && g_log)   // for the player's games: when and where a formation narrowed or spread out again
         fprintf(g_log, "# formation: %d units at %.1f,%.1f %s (room %.1f of its %.1f tiles%s)\n", gr->n, gr->anchor.x, gr->anchor.y,
                 cols ? "narrowed to a column" : "as laid out again", room, gr->fw, cols ? "" : "");
     if (cols && g_log && cols != gr->cols) fprintf(g_log, "# formation: the column %.1f wide, %.1f tiles deep\n", gr->col_w, gr->front - gr->col_rear);
-    if (!cols && gr->cols) ff_trade(gr);
+    if (!cols && gr->cols) ff_trade(gr, 1);
     gr->cols = cols;
     if (cols) g_ff_narrowed++;
 }
@@ -1463,7 +1649,7 @@ internal float ff_side(struct ff_group *gr, ee_unit *l, vec2 q, int qi, int rout
     float s = 0, hw = (gr->cols ? gr->col_w : gr->fw) * 0.5f;
     float de = vec2_len(vec2_sub(gr->end, gr->anchor));
     if (route && !gr->naval && gr->n >= 2 && hw > 0.5f && td && size > 0 && de > gr->reach + FF_LOOK * 2 && sr_alloc((uint32_t)(size * size))) {
-        st_stamp_step();
+        st_stamp_step(l);
         float lim = hw * 2, rooms[FF_ROOM_TILES + 1][2];
         vec2 pts[FF_ROOM_TILES + 1], dirs[FF_ROOM_TILES + 1];
         int n = ff_line(gr, l, q, qi, 0, gr->front + FF_NARROW_LOOK, pts, dirs, NULL, FF_ROOM_TILES + 1);   // ahead: the body behind is where it is
@@ -1496,8 +1682,8 @@ internal float ff_side(struct ff_group *gr, ee_unit *l, vec2 q, int qi, int rout
 // the channel then: on the game's routes they went single file along the wall, each blocked by the one ahead, and the
 // game's detour round a blocker (RepathAroundObstacle keeps a few waypoints and drops the rest) left eight of them at
 // a last waypoint in the channel, their orders done, standing for good (the test's "done" counted them: no orders
-// left). Now a narrowed land formation's anchor stands at its end and the march goes on - the queue drains the column
-// through the narrow - and each unit is let go to its spot on its own route once it is FF_REL_PAST tiles past the
+// left). Now a narrowed formation's anchor (a fleet's too: THE TRAIL) stands at its end and the march goes on - the
+// queue drains the column through the narrow - and each unit is let go to its spot on its own route once it is FF_REL_PAST tiles past the
 // narrow's end (ff_narrow: the last point of the line with too little room for the whole formation, as measured at
 // the last leader step; the units behind still queue up behind it, its progress measured on); the march ends when
 // none is held any more, or after FF_DRAIN_MAX
@@ -1723,6 +1909,89 @@ internal float ff_conv_share(const struct ff_group *gr) {
 // offset from it turned with the facing - heads for ff_pursue's point like a ship: its heading turns no faster than an
 // arc of radius reach + FF_INNER (the innermost unit still walks forward through the turn instead of the formation
 // wheeling round a leader on the route), and it slows in the turn so the outermost unit keeps up within formation_catchup
+// A MARCH'S LAST STEPS: this leader step's
+internal int ff_rec_fix(float v, float scale, int lo, int hi) { int i = (int)lroundf(v * scale); return i < lo ? lo : i > hi ? hi : i; }
+internal void ff_rec_add(struct ff_group *gr, ee_unit *l, vec2 q, int qi, int route, float v, float base, float want_side) {
+    int gi = (int)(gr - g_ff);
+    struct ff_rec *r = &g_ff_rec[gi][g_ff_rec_n[gi]++ % FF_REC];
+    vec3 lp = l ? unit_get_pos(l) : v3(0, 0, 0);
+    r->t = game_time();
+    r->ax = (int16_t)ff_rec_fix(gr->anchor.x, 32, -32768, 32767); r->ay = (int16_t)ff_rec_fix(gr->anchor.y, 32, -32768, 32767);
+    r->qx = (int16_t)ff_rec_fix(q.x, 32, -32768, 32767); r->qy = (int16_t)ff_rec_fix(q.y, 32, -32768, 32767);
+    r->lx = (int16_t)ff_rec_fix(lp.x, 32, -32768, 32767); r->ly = (int16_t)ff_rec_fix(lp.y, 32, -32768, 32767);
+    r->wx = (int8_t)ff_rec_fix(gr->way.x, 127, -127, 127); r->wy = (int8_t)ff_rec_fix(gr->way.y, 127, -127, 127);
+    r->side = (int8_t)ff_rec_fix(gr->side, 16, -127, 127); r->want = (int8_t)ff_rec_fix(want_side, 16, -127, 127);
+    r->swing = (int8_t)ff_rec_fix(gr->swing, 8, -127, 127);
+    r->qi = (int8_t)(qi < -1 ? -1 : qi > 127 ? 127 : qi);
+    r->vel = (uint8_t)ff_rec_fix(v, 100, 0, 255); r->base = (uint8_t)ff_rec_fix(base, 100, 0, 255);
+    r->turning = (uint8_t)ff_rec_fix(gr->turning, 100, 0, 255);
+    r->room_l = (uint8_t)ff_rec_fix(g_ff_side_log[1], 16, 0, 255); r->room_r = (uint8_t)ff_rec_fix(g_ff_side_log[2], 16, 0, 255);
+    r->left = (uint8_t)ff_rec_fix(gr->left, 1, 0, 255);
+    int wp = l ? unit_get_waypoints_left(l) : 0;
+    r->wp = (uint8_t)(wp < 0 ? 0 : wp > 255 ? 255 : wp);
+    r->cols = (uint8_t)(gr->cols > 255 ? 255 : gr->cols);
+    r->flags = (uint8_t)((route ? 1 : 0) | (gr->fight ? 2 : 0) | (gr->drain ? 4 : 0) | (gr->pivot ? 8 : 0) | (gr->through ? 16 : 0) | (gr->passed ? 32 : 0) | (gr->hold_on ? 64 : 0));
+}
+// the march unit id is in: its index, -1 none
+internal int ff_march_of(uint32_t id) {
+    const struct ff_unit *e = ff_find(id, 0);
+    return e && e->g >= 0 && e->g < FF_GROUPS && g_ff[e->g].n > 0 ? e->g : -1;
+}
+// A MARCH'S LAST STEPS: the march of player pl that ended last, within `within` ms, and isn't in seen[] - its
+// index, -1 none (a march over keeps its steps: what its units did is asked after they stand)
+internal int ff_rec_ended(int pl, uint32_t within, const uint8_t *seen) {
+    int best = -1;
+    uint32_t best_t = 0, now = game_time();
+    for (int gi = 0; gi < FF_GROUPS; gi++) {
+        uint32_t n = g_ff_rec_n[gi];
+        if (!n || seen[gi] || g_ff[gi].on || g_ff_rec_pl[gi] != pl) continue;
+        uint32_t t = g_ff_rec[gi][(n - 1) % FF_REC].t;
+        if (now - t <= within && (best < 0 || t > best_t)) { best = gi; best_t = t; }
+    }
+    return best;
+}
+// A MARCH'S LAST STEPS: a unit's line - where it stands, its place in the formation and in the column, its spot at
+// the end, how far ahead of its point (along) and how fast its march asks it (want)
+internal void ff_rec_unit(FILE *f, const struct ff_unit *e) {
+    ee_unit *u = unit_by_id(e->id);
+    vec3 p = u ? unit_get_pos(u) : v3(0, 0, 0);
+    uint32_t step = game_steps();
+    fprintf(f, "# ffmarch %d unit %06x at %.2f %.2f speed %.2f place %.2f %.2f column %.2f %.2f spot %.2f %.2f along %.2f with %.2f want %.2f steered %d ago, own %d out %d rel %d merge %d early %d halt %d close %d tries %d orders %d\n",
+            e->g, e->id & 0xFFFFFF, p.x, p.y, u ? unit_get_speed(u) : 0, e->off.x, e->off.y, e->col.x, e->col.y, e->home.x, e->home.y, e->along, e->with, e->want, e->step == ~0u ? -1 : (int)(step - e->step), e->own, e->out, e->rel, e->merge, e->early, e->halt, e->close, e->tries, u ? unit_orders(u) : -1);
+}
+// A MARCH'S LAST STEPS: unit id's line, if the marches know it
+internal void ff_rec_unit_id(FILE *f, uint32_t id) {
+    const struct ff_unit *e = ff_find(id, 0);
+    if (e) ff_rec_unit(f, e);
+}
+// A MARCH'S LAST STEPS: march gi written to the log - what it is, its leader's route from here, its steps oldest
+// first, and the units still in it as they stand (flags of a step: 1 a route point pursued (else the end), 2 fighting, 4 draining,
+// 8 re-forming on the move, 16 going on to a queued march, 32 past its end, 64 a narrow kept as passed)
+internal void ff_rec_dump(FILE *f, int gi) {
+    const struct ff_group *gr = &g_ff[gi];
+    ee_unit *l = unit_by_id(gr->leader);
+    vec3 lp = l ? unit_get_pos(l) : v3(0, 0, 0);
+    fprintf(f, "# ffmarch %d: P%d's, %d units, on %d live %d, at %u ms; anchor %.2f,%.2f way %.2f,%.2f, end %.2f,%.2f facing %.2f,%.2f; width %.1f front %.1f rear %.1f, columns %d (%.1f wide, rear %.1f), side %.2f, speed %.2f, kind %d, in place %d, attack %d, fight %d, drain %u, through %d, passed %d, pivot %d, naval %d; narrow kept %d at %.1f,%.1f; leader %06x at %.2f,%.2f (%s)\n",
+            gi, g_ff_rec_pl[gi], gr->n, gr->on, gr->live, game_time(), gr->anchor.x, gr->anchor.y, gr->way.x, gr->way.y, gr->end.x, gr->end.y, gr->fwd.x, gr->fwd.y, gr->fw, gr->front, gr->rear, gr->cols, gr->col_w, gr->col_rear, gr->side, gr->speed, gr->kind, gr->in_place, gr->attack, gr->fight, gr->drain, gr->through, gr->passed, gr->pivot, gr->naval,
+            gr->hold_on, gr->hold.x, gr->hold.y, gr->leader & 0xFFFFFF, lp.x, lp.y, !l ? "gone" : !unit_alive(l) ? "dead" : "alive");
+    fprintf(f, "# ffmarch %d route:", gi);
+    for (int i = 0, nw = l ? unit_get_waypoints_left(l) : 0; i < nw && i < 64; i++) {
+        float w[3];
+        if (unit_waypoint_at(l, i, w)) break;
+        fprintf(f, " %.1f,%.1f", w[0], w[1]);
+    }
+    fprintf(f, "\n");
+    uint32_t n = g_ff_rec_n[gi];
+    for (uint32_t i = n > FF_REC ? n - FF_REC : 0; i < n; i++) {
+        const struct ff_rec *r = &g_ff_rec[gi][i % FF_REC];
+        fprintf(f, "# ffmarch %d step %u anchor %.2f %.2f way %.2f %.2f vel %.2f base %.2f turning %.2f side %.2f want %.2f swing %.1f room %.1f %.1f to %.2f %.2f qi %d wp %d left %d leader %.2f %.2f cols %d flags %d\n",
+                gi, r->t, r->ax / 32.0f, r->ay / 32.0f, r->wx / 127.0f, r->wy / 127.0f, r->vel / 100.0f, r->base / 100.0f, r->turning / 100.0f, r->side / 16.0f, r->want / 16.0f, r->swing / 8.0f, r->room_l / 16.0f, r->room_r / 16.0f,
+                r->qx / 32.0f, r->qy / 32.0f, r->qi, r->wp, r->left, r->lx / 32.0f, r->ly / 32.0f, r->cols, r->flags);
+    }
+    for (int i = 0; i < FF_UNITS; i++)
+        if (g_ff_u[i].id && g_ff_u[i].g == gi) ff_rec_unit(f, &g_ff_u[i]);
+}
+
 internal ee_unit *ff_leader(struct ff_group *gr, uint32_t step) {
     ee_unit *l = gr->on ? unit_by_id(gr->leader) : NULL;
     if (gr->step == step) return gr->live ? l : NULL;
@@ -1871,7 +2140,17 @@ internal ee_unit *ff_leader(struct ff_group *gr, uint32_t step) {
                 float dl = vec2_len(d0);
                 if (route && dl > 0.5f) gr->way = gr->face = vec2_scale(d0, 1.0f / dl);
                 int gi = (int)(gr - g_ff), cnt = 0;
-                float lag = 0, most = vec2_dot(vec2_sub(gr->end, gr->anchor), gr->way) - FF_END;
+                // never past the end: no further ahead than the end is away - as the crow flies, the least its route
+                // can be long. Measured along the way it was wrong for a route that sets out away from the end (round
+                // a river, out of a walled bowl): the end lay behind the way, the "most" came out far below zero and
+                // threw the anchor that far back - the player's 85 archers sent 20 tiles north across a river, their
+                // route south-east round it first: the anchor 16 tiles behind them, every one ahead of its place and
+                // waiting for it, 25 s at a standstill ("they seem stuck, only a few moving very slowly", 2026-12-19:
+                // on his save the last archer in after 142 for 160 s, 8 for 32 s standing each). A way straight away
+                // from the end threw it onto the end itself: the march over at its first step, every unit on its own
+                // route (tests/probes/march_bowl.eeai - sooner there, 99 for 140 s, as units by themselves are: no
+                // waiting for the slowest, no formation either)
+                float lag = 0, most = vec2_len(vec2_sub(gr->end, gr->anchor)) - FF_END;
                 vec2 right = v2(gr->way.y, -gr->way.x);
                 for (int i = 0; i < FF_UNITS; i++) {
                     struct ff_unit *e = &g_ff_u[i];
@@ -1928,6 +2207,7 @@ internal ee_unit *ff_leader(struct ff_group *gr, uint32_t step) {
     // where it heads: the route's point ahead, moved across to the side with room (ff_side)
     int route = 0, qi = -1;
     vec2 leg, q = ff_pursue(gr, l, &route, &leg, &qi);
+    gr->left = gr->through || gr->passed || !route ? 1e9f : ff_route_left(gr, l, q, qi);
     float want_side = ff_side(gr, l, q, qi, route, base, dt);
     if (route) q = vec2_add(q, vec2_scale(v2(leg.y, -leg.x), gr->side));
     vec2 to = vec2_sub(q, gr->anchor);
@@ -1942,31 +2222,53 @@ internal ee_unit *ff_leader(struct ff_group *gr, uint32_t step) {
     float ch = vec2_len(vec2_sub(dir, gr->way)), tight = base * dt / r;
     float turning = tight > 0 ? (ch > tight ? 1 : ch / tight) : 0;
     gr->turning += (turning - gr->turning) * FF_TURN_EASE;
-    float v = base * (1 - gr->turning * (1 - k));
+    // THE WING'S DEBT (the player, 2026-12-19: "a formation first move and first arrival should not be much slower
+    // than a single unit being given the same order"): the turn slows the anchor only for what its outer wing can't
+    // make good by itself. The wing's place runs the turn's arc further than the anchor - the half-width x the angle
+    // turned, kept with its side (swing: a turn back the other way pays it off, an S-bend owes nothing) -, and a unit
+    // behind its place catches up by itself: formation_catchup of its speed, within formation_catchup_falloff of its
+    // size (slack: the least of the march's units'; FF_SWING_BACK of the catch-up's speed comes off the debt a step,
+    // below). With this step's turn the debt within that reach: no slowdown; FF_SWING_BAND of the reach beyond it:
+    // the whole (k). Before, every change of heading slowed the march, the wiggles of a route among them - through
+    // a corridor 40 tiles off a group's first unit came in at 64.6 s and half of it by 73.7 s, so at 57.6 and
+    // 61.4 s (a single unit of its slowest type: 81.5 s; the ones ahead of the leader's spot are in first);
+    // howitzers and infantry through a gap at 112.7 and 121.2 s, so 95.7 and 100.1 s (a single howitzer: 98.0 s).
+    // The price: its units trail their places further on the way, 0.4 -> 0.7 tiles there, 0.6 -> 0.9 in the corridor
+    float turn_to = dir.x * gr->way.y - dir.y * gr->way.x, owed = fabsf(gr->swing + (turn_to > 0 ? hw : -hw) * (ch < tight ? ch : tight)) - gr->slack;
+    float slow = gr->pivot || gr->naval || owed <= 0 ? 0 : owed >= FF_SWING_BAND * gr->slack ? 1 : owed / (FF_SWING_BAND * gr->slack);
+    float v = base * (1 - gr->turning * slow * (1 - k));
     // a fleet's speed changes no faster than its slowest-accelerating ship can: the pace rocked it - the ships fell behind,
     // the fleet slowed, they closed in, it sped up, they fell behind again (a ship's speed a sawtooth, a bow wave at every
     // speed-up)
-    float dv = gr->acc * dt;
+    // from rest FF_FIRST_S's gain: a march's first leader step is a single tick long, and the speed it gives holds till
+    // the next - the fleet's places crawled at 0.05 tiles/s till then (1.2 s in a test run), the ships ahead of them waiting
+    float dv = gr->acc * (gr->t0 == step && dt < FF_FIRST_S ? FF_FIRST_S : dt);
     if (gr->naval && gr->acc < 1e8f) v = v > vn + dv ? vn + dv : v < vn - dv ? vn - dv : v;
     // its heading towards dir, no faster than the arc (the chord for the angle: small steps)
     float most = v * dt / r;
     vec2 way0 = gr->way, face0 = gr->face;
     gr->way = ch <= most ? dir : fo_turn(gr->way, dir, most / ch);
     if (ch <= most) gr->pivot = 0;   // on the new leg: its turns at its reach again
+    {   // THE WING'S DEBT: the arc this step's turn adds at the wing, less what a wing behind made good meanwhile
+        float sn = gr->way.x * way0.y - gr->way.y * way0.x, cs = vec2_dot(gr->way, way0), back = FF_SWING_BACK * (g_set.formation_catchup - 1) * gr->speed * dt;
+        gr->swing += hw * fo_atan2(sn, cs);
+        gr->swing = gr->swing > back ? gr->swing - back : gr->swing < -back ? gr->swing + back : 0;
+    }
     gr->at_ms = game_time();
     gr->vel_from = vn;
     gr->vel = v;
+    ff_rec_add(gr, l, q, qi, route, v, base, want_side);
     if (g_ff_watch && g_log)
-        fprintf(g_log, "# ffwatch %u %d anchor %.3f %.3f way %.3f %.3f vel %.3f base %.3f march %.3f turning %.2f k %.2f pace %.2f jam %.2f side %.2f want %.2f seen %.0f room %.1f %.1f\n", gr->at_ms, (int)(gr - g_ff), gr->anchor.x, gr->anchor.y, gr->way.x, gr->way.y, v, base, gr->speed, gr->turning, k, gr->pace, gr->jam, gr->side, want_side, g_ff_side_log[0], g_ff_side_log[1], g_ff_side_log[2]);
+        fprintf(g_log, "# ffwatch %u %d anchor %.3f %.3f way %.3f %.3f vel %.3f base %.3f march %.3f turning %.2f k %.2f pace %.2f jam %.2f side %.2f want %.2f seen %.0f room %.1f %.1f swing %.1f\n", gr->at_ms, (int)(gr - g_ff), gr->anchor.x, gr->anchor.y, gr->way.x, gr->way.y, v, base, gr->speed, gr->turning, k, gr->pace, gr->jam, gr->side, want_side, g_ff_side_log[0], g_ff_side_log[1], g_ff_side_log[2], gr->swing);
     // the anchor at the leader's spot (where this step takes it): the march done, each unit on to its own; going on to a
     // queued march, the anchor goes on and the leader's leg ends there (its arrival starts the next order, which takes the
     // anchor over)
     float de = vec2_len(vec2_sub(gr->end, vec2_add(gr->anchor, vec2_scale(fo_half(way0, gr->way), (vn + v) * 0.5f * dt)))), end_r = gr->in_place == 2 ? FF_END_PLACE : FF_END;
     if (de < end_r && !gr->through) {
-        if (gr->cols && !gr->naval) ff_narrow(gr, l, q, qi);   // the narrow as it lies from the anchor where it stands now (as measured a step before it lay a step's travel back)
-        if (gr->cols && !gr->naval && gr->col_w < gr->fw * FF_TIGHT_AT && ff_held(gr)) {   // narrowed to a tight column: the anchor stands here, the column drains (above); a loose one's units find their spots as an unnarrowed formation's do
+        if (gr->cols) ff_narrow(gr, l, q, qi);   // the narrow as it lies from the anchor where it stands now (as measured a step before it lay a step's travel back)
+        if (gr->cols && gr->col_w < gr->fw * FF_TIGHT_AT && ff_held(gr)) {   // narrowed to a tight column: the anchor stands here, the column drains (above); a loose one's units find their spots as an unnarrowed formation's do
             gr->drain = gr->rel_at = step ? step : 1;
-            ff_trade(gr);
+            ff_trade(gr, 0);
             if (g_log) fprintf(g_log, "# formation: %d units at %.1f,%.1f: at its end narrowed, the column drains past the narrow %.1f tiles back\n", gr->n, gr->anchor.x, gr->anchor.y, -gr->narrow_to);
             gr->vel_from = gr->vel = 0;
             gr->way_from = gr->way;
@@ -1975,6 +2277,16 @@ internal ee_unit *ff_leader(struct ff_group *gr, uint32_t step) {
             gr->dt = dt;
             return l;
         }
+        // KEPT IN THE MARCH TO THEIR SPOTS (the player, 2026-12-19; tried, not kept): the march ends FF_END short of
+        // its end and each unit goes on by itself. Held to their marching places till they came up to them, the anchor
+        // gone on to its end or standing: no sooner in, and a march sent behind itself with a drag facing stood for
+        // minutes - its places are its spots mirrored, some beyond the end on ground no unit enters. The anchor on
+        // to its end with each place turned into its spot over that stretch: the time after the march halved, the
+        // time in all the same or more (the fast ones no longer go ahead over the last tiles), land units turning
+        // 10-50% more (a march rarely arrives facing its final facing: the places turn under the units), only a
+        // fleet in open water a little better. What helps everywhere is the places traded here (ff_trade), and
+        // spots the units can reach (fo_spots_fit)
+        ff_trade(gr, 0);
         gr->on = gr->live = 0;
         gr->linger = step ? step : 1;
         return NULL;
@@ -1986,10 +2298,10 @@ internal ee_unit *ff_leader(struct ff_group *gr, uint32_t step) {
     float span = gr->reach * vec2_len(vec2_sub(gr->fwd, gr->way)) * 1.5708f / spd;
     span = span < FF_SETTLE ? FF_SETTLE : span > FF_SETTLE_MAX ? FF_SETTLE_MAX : span;
     vec2 want = gr->in_place == 2 ? gr->fwd : left >= span || gr->through || gr->reform ? gr->way : fo_turn(gr->way, gr->fwd, 1 - left / span);
-    if (!gr->naval && gr->in_place != 2) want = gr->way;   // a land march faces its way to the end: its rear is on the trail, a wheel into the final facing would swing the front alone - each unit turns on its spot
+    if (gr->in_place != 2) want = gr->way;   // a march faces its way to the end: its rear is on the trail, a wheel into the final facing would swing the front alone - each unit turns on its spot
     float swing = FF_SWING * spd / (gr->reach > 1 ? gr->reach : 1) * dt;
     ch = vec2_len(vec2_sub(want, gr->face));
-    gr->face = ch <= swing || gr->naval ? want : fo_turn(gr->face, want, swing / ch);
+    gr->face = ch <= swing ? want : fo_turn(gr->face, want, swing / ch);
     ff_narrow(gr, l, q, qi);
     gr->way_from = way0;
     gr->face_from = face0;
@@ -2175,12 +2487,18 @@ internal void ff_linger_tick(void) {
         vec3 p = unit_get_pos(u);
         float d = vec2_len(vec2_sub(e->home, v2(p.x, p.y))), slop = unit_get_size(u) * FF_HOME_SLOP;
         if (d <= (slop > FF_HOME_MIN ? slop : FF_HOME_MIN) || (!marching && d > (gr->stopped ? FF_HOME_FAR : FF_HOME_LOST))) continue;   // stopped by the player: its units stay where they stand, only one pushed off its spot steps back
+        // A WALK BACK THAT DIDN'T HELP is its last: a unit its neighbours press off its spot (a howitzer among infantry,
+        // 0.35-0.45 tiles off) stood no nearer after the walk than before it - it turned out of the press, circled for
+        // 12 s and was pressed off again, three times over (howitzers and infantry through a gap: the last unit in at
+        // 132 s, at 117 s so; a mixed group through a corridor 88 and 72 s). One that came nearer (within FF_HOME_GAIN
+        // of how far off it was) walks again
+        if (!marching && e->tries > 0 && d > e->back_d * FF_HOME_GAIN) { e->tries = FF_HOME_TRIES; continue; }
         // pushed off its spot: straight there only (a spot behind a wall would send it round it); given up on further
         // off: by a route (the goal's own path request, the mod's route with land_routes)
         ee_map *map = game_map();
         int size = map ? (int)map_get_size(map) : 0;
         if (size <= 0 || !sr_alloc((uint32_t)(size * size))) return;
-        st_stamp_step();
+        st_stamp_step(u);
         if (!sr_pass(map, u, td, size, (int)floorf(e->home.x), (int)floorf(e->home.y)) || (d <= FF_HOME_FAR && !sr_clear(map, u, td, size, p.x, p.y, e->home.x, e->home.y))) { if (marching) e->resent = FF_HOME_TRIES; else e->tries = FF_HOME_TRIES; continue; }
         if (marching) { g_ff_resent++; e->resent++; }
         else if (d > FF_HOME_FAR) g_ff_walks_lost++;
@@ -2195,7 +2513,7 @@ internal void ff_linger_tick(void) {
         unit_assign_goal(u, g, 0, 0);
         unit_set_state(u, 0x1F40);
         unit_type_goal_assigned(td, u);
-        if (!marching) e->tries++;
+        if (!marching) { e->tries++; e->back_d = d; }
         g_ff_walks++;
     }
 }
@@ -2211,7 +2529,7 @@ internal struct ff_group *ff_march(struct ff_unit *e, ee_unit *u, uint32_t step,
         if (ff_leader(n, step)) {   // its leg before ended where it stands, if it hasn't reached it
             if (p->goal && unit_orders(u) >= 2 && !ff_is_goal(unit_order_at(u, 0), p->goal_at, p->goal_yaw)
                 && ff_is_goal(unit_order_at(u, 1), p->goal_at, p->goal_yaw)) ff_finish_leg(u);
-            e->g = p->g; e->off = p->off; e->order = p->order; e->w = p->w; e->home = p->home; e->yaw = p->yaw; e->tries = e->resent = 0; e->step = ~0u; e->pend = p->after; e->out = 0; e->rel = 0; e->prog_at = 0; e->lag_at = 0; ff_grace_from(e);
+            e->g = p->g; e->off = p->off; e->order = p->order; e->w = p->w; e->home = p->home; e->yaw = p->yaw; e->tries = e->resent = 0; e->step = ~0u; e->fresh = 0; e->pend = p->after; e->out = 0; e->rel = 0; e->prog_at = 0; e->lag_at = 0; ff_grace_from(e);
         }
         else if (!n->on) e->pend = p->after;   // given up: on to the one behind it
     }
@@ -2273,6 +2591,7 @@ internal void ff_reroute(ee_unit *u) {
 #define FF_JAM_S 2.0f          // s: held up this long before it counts as a jam (a bump in the crowd braked the whole formation for a leader step)
 internal void ff_drop_out(struct ff_unit *e, ee_unit *u) {
     e->out = 1;
+    e->fresh = 0;
     g_ff_out++;
     ff_reroute(u);
 }
@@ -2285,7 +2604,15 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
     uint32_t step = game_steps();
     ee_unit *l;
     struct ff_group *gr = ff_march(e, u, step, &l);
-    if (!gr || e->out) { if (g_ff_watch && g_log) fprintf(g_log, "# ffaim %u %06x %s\n", game_time(), (unsigned)unit_get_serial(u) & 0xFFFFFF, !gr ? "nomarch" : "out"); return 0; }
+    if (!gr || e->out) {
+        if (g_ff_watch && g_log) fprintf(g_log, "# ffaim %u %06x %s\n", game_time(), (unsigned)unit_get_serial(u) & 0xFFFFFF, !gr ? "nomarch" : "out");
+        // THE MARCH OVER (its leader arrived): a unit steered till now goes on to its spot by its own route - planned
+        // anew from where it stands, as at the drain's release: the one it has is the order's, and a waypoint of that
+        // which the march passed more than FF_DROP aside is still on it (fleet_move's way back: a ship 5 tiles from
+        // its spot sailed 17 tiles back down the channel to one and came again, in 70 s after the march's end)
+        if (!gr && e->g >= 0 && !g_ff[e->g].on && e->fresh) { e->fresh = 0; ff_reroute(u); }
+        return 0;
+    }
     vec2 way, face;
     float vel;
     vec2 anchor = ff_anchor_now(gr, &way, &face, &vel), dir;
@@ -2311,6 +2638,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
             if (go > FF_AHEAD || go <= 0) go = FF_AHEAD;
             aim[0] = here.x + dirf.x * go; aim[1] = here.y + dirf.y * go; aim[2] = pos[2];
             e->step = step;
+            e->fresh = 1;
             e->lag_at = 0;
             g_ff_closing++;
             return 1;
@@ -2322,7 +2650,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
     e->merge = 0;
     if (gr->drain) vel = gr->speed;   // the anchor stands at its end, the column's places move on (gr->conv)
     if (gr->drain) {   // the column drains (ff_leader): past the narrow a unit is let go to its spot on its own route, the ones behind queue up behind it still
-        if (!e->rel && (e->prog > gr->narrow_to + FF_REL_PAST || e->prog > gr->front - 1.0f || (!e->ahead && ff_since(gr->rel_at) >= FF_DRAIN_STALL))) { e->rel = 1; gr->rel_at = step ? step : 1; g_ff_released++; ff_reroute(u); }   // or at the column's front: no further to go (the goal inside the narrow); or the front rank of a drain that let nobody go for FF_DRAIN_STALL: the goal inside an enclosure, the line narrow to its end, the front rank standing short of a place in the far wall (the player, 2026-11-03: the last units waited till the others had reached their spots)
+        if (!e->rel && (e->prog > gr->narrow_to + FF_REL_PAST || e->prog > gr->front - 1.0f || (!e->ahead && ff_since(gr->rel_at) >= FF_DRAIN_STALL))) { e->rel = 1; e->fresh = 0; gr->rel_at = step ? step : 1; g_ff_released++; ff_reroute(u); }   // or at the column's front: no further to go (the goal inside the narrow); or the front rank of a drain that let nobody go for FF_DRAIN_STALL: the goal inside an enclosure, the line narrow to its end, the front rank standing short of a place in the far wall (the player, 2026-11-03: the last units waited till the others had reached their spots)
         if (e->rel) return 0;
     }
     vec2 off = ff_off(gr, e);
@@ -2334,7 +2662,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
     // its point on ground it may not enter (a formation wider than the channel it passes): drawn in across towards the
     // formation's line, its rank kept - the formation narrows there (the outer ships went their own way, away from it)
     if (td && size > 0 && sr_alloc((uint32_t)(size * size))) {
-        st_stamp_step();
+        st_stamp_step(u);
         for (int k = 3; k >= 0 && !sr_pass(map, u, td, size, (int)floorf(pt.x), (int)floorf(pt.y)); k--)
             pt = ff_point(gr, anchor, way, face, off, (float)k * 0.25f, &dir);
     }
@@ -2361,7 +2689,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
     // (fd: the way at its point - the trail's heading for a point on the trail, else the way the formation moves: a
     // formation moved as it stands moves across its facing, and along the facing a unit beside its point counted as
     // ahead of it, form_turn's drag 35.8 s instead of 24.5)
-    vec2 fd = !gr->naval && gr->in_place != 2 && off.y < 0 ? dir : way;
+    vec2 fd = gr->in_place != 2 && off.y < 0 ? dir : way;
     vec2 base = pt, rel = vec2_sub(v2(pos[0], pos[1]), pt);
     float lon = vec2_dot(rel, fd), away = vec2_len(d);
     if (lon > 0) {
@@ -2418,14 +2746,14 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
             e->merge = 1;
         }
     }
-    if (gr->naval) {
-        float lat = fabsf(vec2_dot(rel, v2(fd.y, -fd.x)));
+    if (gr->naval) {   // beside the point it steers from (base), not beside its place: a merging ship's place lies far back round the bend, and two "distances aside" of it ahead put its aim up to 24 tiles on, on land - about 15% of the ticks before the strait's mouth a waiting ship had no point to steer at and ran on by its own route at its full speed
+        float lat = fabsf(vec2_dot(vec2_sub(v2(pos[0], pos[1]), base), v2(fd.y, -fd.x)));
         if (ahead < 2 * lat) ahead = 2 * lat < FF_FAR ? 2 * lat : FF_FAR;
     }
     int ok = 0, why = 1;
     vec2 at = vec2_add(base, vec2_scale(fd, ahead));
     if (away <= FF_FAR && td && size > 0 && sr_alloc((uint32_t)(size * size))) {
-        st_stamp_step();
+        st_stamp_step(u);
         for (float ah = ahead; !ok; ah *= 0.5f) {
             if (ah < FF_AHEAD) ah = FF_AHEAD;
             vec2 c = vec2_add(base, vec2_scale(fd, ah));
@@ -2466,7 +2794,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
             v *= fade;
             vec2 ld = vec2_scale(beside, 1.0f / bl), dest = vec2_add(v2(pos[0], pos[1]), vec2_scale(ld, bl < 1 ? bl : 1));
             if (td && size > 0 && sr_alloc((uint32_t)(size * size))) {
-                st_stamp_step();
+                st_stamp_step(u);
                 vec2 on = vec2_sub(at, vec2_scale(beside, fade));   // and steers the formation's way from where it is: the drift closes what is left
                 vec2 hull = vec2_add(v2(pos[0], pos[1]), vec2_scale(ld, unit_get_size(u) * 0.5f + 1.0f));   // room for its hull that side: drifted to the shore's edge it lost its clear line, took its own route and was given up on there
                 if (sr_pass(map, u, td, size, (int)floorf(dest.x), (int)floorf(dest.y)) && sr_pass(map, u, td, size, (int)floorf(hull.x), (int)floorf(hull.y)) && sr_pass(map, u, td, size, (int)floorf(on.x), (int)floorf(on.y)) && sr_clear(map, u, td, size, pos[0], pos[1], on.x, on.y)) {
@@ -2485,15 +2813,19 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
     // wheeling fleet go faster, the inner slower - else the outer ones fell behind in every arc)
     float spin = gr->dt > 0 ? gr->face_rot.y / gr->dt : 0;
     vec2 r = vec2_sub(pt, anchor), vp = vec2_add(vec2_scale(way, vel), vec2_scale(v2(-r.y, r.x), spin));
-    if (!gr->naval && gr->in_place != 2 && off.y < 0) vp = vec2_scale(dir, vel);   // on the trail: along it
+    if (gr->in_place != 2 && off.y < 0) vp = vec2_scale(dir, vel);   // on the trail: along it
     e->with = vec2_dot(vp, a);
+    // a column's unit far behind its place (the merge above: it walks along the line in its file) is behind by the way
+    // along the line, not by its place's distance along its aim: round a bend that is nothing, at the corner less than
+    // nothing - a ship held up in the strait's bend stood there 47 s "ahead of its place" till the game dropped its move
+    if (gr->cols && gr->in_place != 2 && lead < -FF_LAG_LINE) { e->along = -lead; e->with = vel; }
     if (e->merge) {   // to the mouth as its place gets there; past it (or none ahead), slower the further ahead of its place it is
         // (its way aside counts half: it walks in at an angle; and no slower than a unit in the narrow that far ahead
         // of its place - at the mouth it eased in instead of standing for its place and lurching after it)
         float over = lead - FF_MERGE_MIN, in = 1 - over / FF_MERGE_EASE;
         float share = merge_d < 1e8f ? (merge_d > 0 ? (merge_d + 0.5f * merge_aside) / (merge_d + over) : 0) : 1 - lead / FF_CREEP;
         if (merge_d < 1e8f && in > share) share = in;
-        e->with = vel * (share > 1 ? 1 : share > 0 ? share : 0);
+        e->with = ff_queue(gr, e, v2(pos[0], pos[1]), a, vel * (share > 1 ? 1 : share > 0 ? share : 0));
     }
     // fallen behind (no catch-up share left, its point ahead) and asking for its top speed (ff_speed) it counts for the
     // pace with the speed it actually goes - in a jam at a gap the formation waits at the jam's speed (the player: its limited throughput, and then they don't run
@@ -2554,7 +2886,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
     if (e->waited > 0 && straggling && !jammed && (gr->pace_next < 0 || now < gr->pace_next)) gr->pace_next = now;
     if (!ok && g_ff_watch && g_log) fprintf(g_log, "# ffaim %u %06x own why %d at %.1f,%.1f pt %.1f,%.1f\n", game_time(), (unsigned)unit_get_serial(u) & 0xFFFFFF, why, at.x, at.y, pt.x, pt.y);
     if (!ok) {   // its own route for now: from where it stands, when it steered at its point till now (at most every FF_REROUTE_S)
-        if (e->step != ~0u && step - e->step <= 3 && (!e->rerouted_at || ff_since(e->rerouted_at) >= FF_REROUTE_S)) {
+        if (e->fresh && (!e->rerouted_at || ff_since(e->rerouted_at) >= FF_REROUTE_S)) {
             // the march goes on through its leg's end and that lies behind: the leg ends here (its next order takes it
             // on from where it stands) - a citizen carried round the corner walked back to its first leg's spot
             float end[3];
@@ -2563,6 +2895,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
                 ff_finish_leg(u);
             else ff_reroute(u);
             e->rerouted_at = step ? step : 1;
+            e->fresh = 0;
         }
         g_ff_own[e->own = why]++;
         return 0;
@@ -2570,6 +2903,7 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
     st_drop_passed(u, map, td, size, pos[0], pos[1], FF_DROP, 0);
     aim[0] = at.x; aim[1] = at.y; aim[2] = pos[2];
     e->step = step;
+    e->fresh = 1;
     g_ff_steered++;
     return 1;
 }
@@ -2582,6 +2916,8 @@ internal int fo_follow_aim(ee_unit *u, const float *pos, float *aim) {
 // FF_STAND_STEP times its size, then walks that off at FF_WALK_MIN of its top speed or more, and stands again. Only
 // the two animations are changed, and only for a unit this held (halt 2: its walk put back when it goes on, leaves
 // the merge or the march)
+#define FF_STROLL 0.5f         // of its march's speed (SETTING OUT AHEAD OF ITS PLACE)
+#define FF_STROLL_MOST 0.8f    // of it at most (a fast unit's least walk: just over FF_STAND_AT of its own speed)
 #define FF_STAND_AT 0.25f
 #define FF_STAND_STEP 2.0f
 #define FF_WALK_MIN 0.5f
@@ -2615,6 +2951,15 @@ internal float ff_stand(struct ff_unit *e, ee_unit *u, float want, float top, fl
     return 0;
 }
 
+// s, no more than a merging unit's speed (most) when it isn't steered this tick (no clear line to its point: its own
+// route for now) - down to it by its own deceleration: on its own route it ran at its full speed into the bodies
+// waiting before the mouth, past the places of those the merge held back
+internal float ff_merge_cap(ee_unit *u, float s, float most) {
+    ee_physics *ph = game_physics();
+    float v = unit_get_speed(u), acc = ph ? physics_get_step_s(ph) * unit_accel(u) : 0.01f, lo = v - acc > most ? v - acc : most;
+    return s < lo ? s : lo;
+}
+
 // the land models' speed step: the leader at the march's speed (the slowest member's top speed), less while a member
 // lags (formation_wait); a follower that steered this step at its point's speed (the leader's) its way plus
 // FF_GAIN for each tile behind it - while behind up to formation_catchup (or formation_reform) of its own top speed (the slowest ones could never catch up at their top speed,
@@ -2635,9 +2980,26 @@ internal float ff_speed_step(ee_unit *u, float s, float angle) {
     if (!gr) { if (g_ff_watch && g_log) fprintf(g_log, "# ffspd %u %06x nomarch s %.3f\n", game_time(), (unsigned)unit_get_serial(u) & 0xFFFFFF, s); ff_walk_on(e, u); return s; }
     float top = unit_max_speed(u), want, cap = top;
     if ((e->halt || e->debt > 0) && step - e->step > 1) ff_walk_on(e, u);   // no longer steered (its own route, let go): it walks
-    if (e->step == ~0u || step - e->step > FF_KEEP) { if (g_ff_watch && g_log) fprintf(g_log, "# ffspd %u %06x own s %.3f since %u\n", game_time(), (unsigned)unit_get_serial(u) & 0xFFFFFF, s, e->step == ~0u ? 0 : step - e->step); ff_walk_on(e, u); return s; }   // steered at its point lately (a ship isn't every tick)
+    if (e->step == ~0u || step - e->step > FF_KEEP) { if (g_ff_watch && g_log) fprintf(g_log, "# ffspd %u %06x own s %.3f since %u\n", game_time(), (unsigned)unit_get_serial(u) & 0xFFFFFF, s, e->step == ~0u ? 0 : step - e->step); ff_walk_on(e, u); return e->merge && e->prog_at && step - e->prog_at <= 1 ? ff_merge_cap(u, s, e->with) : s; }   // steered at its point lately (a ship isn't every tick)
     want = e->with + FF_GAIN * e->along;   // its point's speed its way, and closing
     if (e->merge) want = e->with;   // a column's unit ahead of its place: the merge's speed (fo_follow_aim)
+    // SETTING OUT AHEAD OF ITS PLACE (the player, 2026-12-19: "a formation first move and first arrival should not be
+    // much slower than a single unit being given the same order"): a unit that stands ahead of its place when its
+    // march begins - a group's front half does, the places are laid out round its middle - waited for its place to
+    // come up: its speed falls with its lead, and under a quarter of its own it stands (STAND OR WALK). Half of a
+    // mixed group's dragoons moved 1.5 s after a single one, the last 6.5 s; howitzers among infantry 5.5 and 9.7 s,
+    // a fleet's battleships 3.9 and 15.3 s. Till its place has caught up with it once (early) it strolls ahead at
+    // FF_STROLL of the march's speed - no less than what keeps it from standing (just over FF_STAND_AT of its own top
+    // speed), a fast unit's no more than FF_STROLL_MOST of the march's: its place must still gain on it. Every
+    // type's middle unit moves 0.2 s after the order so, the last one within 4 s. Not with the march's end nearer
+    // than its lead (it would walk past its spot and back), nor merging into a column, closing in on a fight,
+    // draining, or in a formation moved as it stands
+    if (e->early) {
+        float lo = FF_STROLL * gr->speed, least = (FF_STAND_AT + 0.05f) * top;
+        if (lo < least) lo = least < FF_STROLL_MOST * gr->speed ? least : FF_STROLL_MOST * gr->speed;
+        if (e->along >= 0 || want >= lo || e->merge || e->close || gr->fight || gr->drain || gr->in_place == 2) e->early = 0;
+        else if (e->with >= 0 && gr->left > FF_END - e->along) want = lo;
+    }
     if (e->close) want = e->close == 1 ? top : 0;   // closing in on the fight: at its top speed, standing once in its range
     if (e->along > 0) cap = top * (1 + ff_boost(e, u, step));   // near its place only, or in the re-form's grace
     if (want > cap) want = cap;
@@ -2657,6 +3019,11 @@ internal float ff_speed_step(ee_unit *u, float s, float angle) {
     float v = unit_get_speed(u), acc = ph ? physics_get_step_s(ph) * unit_accel(u) : 0.01f;
     if (g_ff_watch && g_log) fprintf(g_log, "# ffspd %u %06x ff s %.3f ang %.2f want %.3f v %.3f along %.2f with %.3f acc %.3f\n", game_time(), (unsigned)unit_get_serial(u) & 0xFFFFFF, s, angle, want, v, e->along, e->with, acc);
     return v < want ? (v + acc < want ? v + acc : want) : (v - acc > want ? v - acc : want);
+}
+// is u's speed the march's now (ff_speed_step), not the game's own step's
+internal int ff_steers(ee_unit *u) {
+    struct ff_unit *e = g_ff_on && u ? ff_find((uint32_t)unit_get_serial(u), 0) : NULL;
+    return e && e->g >= 0 && e->step != ~0u && game_steps() - e->step <= FF_KEEP;
 }
 // a ship's sideways drift into its place this step (collide.c): 1 and *v its speed, tiles a second - 0: none
 internal int ff_drift(ee_unit *u, vec2 *v) {
@@ -2702,7 +3069,9 @@ internal void ff_turn(ee_unit *u, const float *left, float *rate, float *heading
 internal float __thiscall hook_ff_speed(void *model, ee_unit *u, float dist, float angle) { return ff_speed(u, physics_model_speed_step(model, u, dist, angle), angle); }
 
 internal void groupmove_new_game(void) {
+    fo_send_hook();
     memset(g_ff, 0, sizeof g_ff);
+    memset(g_ff_rec_n, 0, sizeof g_ff_rec_n);
     g_ff_ticked = ~0u;
     memset(g_ff_u, 0, sizeof g_ff_u);
     memset(g_ff_p, 0, sizeof g_ff_p);
@@ -2713,6 +3082,176 @@ internal void groupmove_new_game(void) {
     g_ff_resumed = 0;
 }
 
+// SPOTS ON GROUND THEIR UNITS MAY ENTER (fo_spots_fit). The layout is geometry alone: rows round the clicked point,
+// whatever lies there. A spot of it on ground its unit can't enter - a ship's on the island its fleet was sent beside,
+// a soldier's in a pond or a house - was a goal the game gave up on within seconds of the march's end, wherever the
+// unit was by then, and the linger walks nobody to such a spot (fleet_move, Small Islands: 5-6 of 16 ships sent to a
+// point off an island lay idle more than a tile from their spots, up to 10 tiles; a dreadnought's spot 3 tiles
+// inland. 16 howitzers sent to a point in a pond: 11 stood 1-4 tiles from their spots). The formation's ground is the
+// clicked point's: what its unit type may enter and reaches from there inside the layout's box - the point itself
+// not such ground, or not of the land or the sea the units are on (the game's areas: an islet in the pond, a lake
+// on the island), from the nearest tile that is - not the yard behind the wall beside it. A spot off that ground
+// moves to a place on it that no other spot is nearer to than FO_FIT_GAP of the two units' widths: the
+// nearest, each tile of the way there from the spots that fit counted as a tile further (by the distance alone half
+// the howitzers took the pond's far shore, 10 tiles round it from their formation). A land unit's place is one of
+// its formation's own grid - its spot moved by whole widths of its along the rows and the ranks, its body clear of
+// the tiles it can't enter - so the moved ones stand as close as the formation does (the player, 2026-12-26: "it
+// could be packed tighter, it wastes lots of space now" - a tile's middle each, they stood a tile apart, twice the
+// ground of a line of infantry); a ship's a tile's middle, a hull's radius off the shore where it can be (each tile
+// nearer costs as two further away). And none further forward than the formation's front as laid out - the clicked
+// point, where the drag's arrow starts (the player: "it should never end up before the direction drag arrow, there
+// is usually a reason why they are only ordered so far"; a circle has no front): the ground itself taken from behind
+// that line where there is some, a spot with no place behind it left as laid out. By the units' order in the group
+// and the map alone: the same on every PC. Its place in the march follows (the offsets are the spots'). No such ground
+// within FO_FIT_R of the point: as laid out (the game's business, as before)
+#define FO_FIT_BOX 128     // tiles: the layout's box with its margin, at most (a wider one keeps its spots)
+#define FO_FIT_R 12        // tiles: as far as a spot moves, at most
+#define FO_FIT_GAP 0.45f   // x the two units' widths: two spots no nearer than this
+#define FO_FIT_TYPES 32    // unit types of a group looked at (the rest keep their spots)
+internal unsigned g_fo_fitted;   // spots moved so
+internal int fo_spot_free(int n, int k, vec2 p, const uint8_t *bad) {
+    for (int j = 0; j < n; j++) {
+        float gap = FO_FIT_GAP * (g_fo[k].w + g_fo[j].w);
+        if (j != k && !bad[j] && vec2_dist2(g_fo[j].at, p) < gap * gap) return 0;
+    }
+    return 1;
+}
+// the box's tiles u's type may enter that are reached from `from` (box indexes, n of them, in queue) and still 0 in
+// `mark`: set to v there (way: counting up from v along the way, 255 and more as 255)
+internal void fo_fit_flood(uint8_t *mark, uint16_t *queue, int n, uint8_t v, int way, ee_map *map, ee_unit *u, ee_unit_type *td, int size, int x0, int y0, int bw, int bh) {
+    static const int nx[4] = { 1, -1, 0, 0 }, ny[4] = { 0, 0, 1, -1 };
+    for (int head = 0; head < n; head++) {
+        int at = queue[head], x = at % bw, y = at / bw;
+        for (int d = 0; d < 4; d++) {
+            int px = x + nx[d], py = y + ny[d];
+            if (px < 0 || py < 0 || px >= bw || py >= bh || mark[py * bw + px] || !sr_pass(map, u, td, size, x0 + px, y0 + py)) continue;
+            mark[py * bw + px] = (uint8_t)(!way ? v : mark[at] < 255 ? mark[at] + 1 : 255);
+            queue[n++] = (uint16_t)(py * bw + px);
+        }
+    }
+}
+internal int fo_spots_fit(int n, vec2 c, vec2 fwd, int circle) {
+    static uint8_t ground[FO_FIT_BOX * FO_FIT_BOX], way[FO_FIT_BOX * FO_FIT_BOX], bad[FO_MAX];
+    static uint16_t queue[FO_FIT_BOX * FO_FIT_BOX];
+    ee_map *map = game_map();
+    int size = map ? (int)map_get_size(map) : 0, moved = 0, types = 0;
+    if (size <= 0 || !sr_alloc((uint32_t)(size * size))) return 0;
+    vec2 lo = c, hi = c;
+    for (int i = 0; i < n; i++) {
+        vec2 a = g_fo[i].at;
+        lo = v2(a.x < lo.x ? a.x : lo.x, a.y < lo.y ? a.y : lo.y);
+        hi = v2(a.x > hi.x ? a.x : hi.x, a.y > hi.y ? a.y : hi.y);
+        bad[i] = 0;
+    }
+    int x0 = (int)floorf(lo.x) - FO_FIT_R, y0 = (int)floorf(lo.y) - FO_FIT_R, x1 = (int)floorf(hi.x) + FO_FIT_R, y1 = (int)floorf(hi.y) + FO_FIT_R;
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 >= size ? size - 1 : x1; y1 = y1 >= size ? size - 1 : y1;
+    int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw <= 0 || bh <= 0 || bw > FO_FIT_BOX || bh > FO_FIT_BOX) return 0;
+    // the front: as far forward as the layout's foremost spot (its front row, on the clicked point)
+    vec2 right = v2(fwd.y, -fwd.x);
+    float front = 1e9f;
+    if (!circle) {
+        front = -1e9f;
+        for (int i = 0; i < n; i++) { float d = vec2_dot(vec2_sub(g_fo[i].at, c), fwd); if (d > front) front = d; }
+        front += 0.01f;
+    }
+    #define FO_FIT_AT(p) (((int)floorf((p).y) - y0) * bw + (int)floorf((p).x) - x0)
+    ee_unit_type *seen[FO_FIT_TYPES];
+    for (int i = 0; i < n; i++) {
+        ee_unit *u = g_fo[i].u;
+        ee_unit_type *td = unit_get_type_data(u);
+        int known = !td || !sr_wants(u);
+        for (int t = 0; t < types && !known; t++) known = seen[t] == td;
+        if (known || types >= FO_FIT_TYPES) continue;
+        seen[types++] = td;
+        // this type's tiles: a cache of its own (the tiles' cache knows one kind of unit)
+        sr_stamp();
+        g_sr_ship = sr_is_ship(u);
+        g_sr_radius = g_sr_ship ? unit_type_get_formation_size(td) * 0.5f : 0;
+        if (g_sr_ship && g_sr_radius < 0.35f) g_sr_radius = 0.35f;
+        if (g_sr_radius > SR_RADIUS_MAX) g_sr_radius = SR_RADIUS_MAX;
+        // the formation's ground: from the clicked point's tile - or the nearest to it - that the type may enter and
+        // that is of the land (the sea, the space) its unit stands on
+        vec3 up = unit_get_pos(u);
+        int akind = g_sr_ship == 1 ? 1 : g_sr_ship == 2 ? 3 : 2, cx = (int)floorf(c.x), cy = (int)floorf(c.y), sx = -1, sy = -1;
+        unsigned area = map_area(iv2((int)floorf(up.x), (int)floorf(up.y)), akind);
+        float nearest = 1e9f;
+        for (int any_side = 0; any_side < 2 && sx < 0; any_side++)   // behind the front first: the side the formation is ordered to
+            for (int r = 0; r <= FO_FIT_R && nearest > (float)r - 0.5f; r++)
+                for (int dy = -r; dy <= r; dy++)
+                    for (int dx = -r; dx <= r; dx += abs(dy) == r || !r ? 1 : 2 * r) {
+                        int x = cx + dx, y = cy + dy;
+                        vec2 m = v2((float)x + 0.5f, (float)y + 0.5f);
+                        float d = vec2_len(vec2_sub(m, c));
+                        if (x < x0 || y < y0 || x > x1 || y > y1 || d >= nearest || (!any_side && vec2_dot(vec2_sub(m, c), fwd) > front + 0.5f)) continue;
+                        if (!sr_pass(map, u, td, size, x, y) || (area && map_area(iv2(x, y), akind) != area)) continue;
+                        nearest = d; sx = x; sy = y;
+                    }
+        if (sx < 0) continue;
+        memset(ground, 0, (size_t)(bw * bh));
+        ground[(sy - y0) * bw + sx - x0] = 1;
+        queue[0] = (uint16_t)((sy - y0) * bw + sx - x0);
+        fo_fit_flood(ground, queue, 1, 1, 0, map, u, td, size, x0, y0, bw, bh);
+        int any = 0;
+        for (int k = i; k < n; k++)
+            if (unit_get_type_data(g_fo[k].u) == td && !ground[FO_FIT_AT(g_fo[k].at)]) bad[k] = any = 1;
+        if (!any) continue;
+        // the way to each of its tiles from the spots that fit (any unit's on it; none: from the ground's first tile)
+        memset(way, 0, (size_t)(bw * bh));
+        int from = 0;
+        for (int k = 0; k < n; k++) {
+            int at = FO_FIT_AT(g_fo[k].at);
+            if (bad[k] || !ground[at] || way[at]) continue;
+            way[at] = 1;
+            queue[from++] = (uint16_t)at;
+        }
+        if (!from) { way[(sy - y0) * bw + sx - x0] = 1; queue[from++] = (uint16_t)((sy - y0) * bw + sx - x0); }
+        fo_fit_flood(way, queue, from, 1, 1, map, u, td, size, x0, y0, bw, bh);
+        for (int k = i; k < n; k++) {
+            if (bad[k] != 1 || unit_get_type_data(g_fo[k].u) != td) continue;
+            vec2 a = g_fo[k].at, best_at = a;
+            int tx = (int)floorf(a.x), ty = (int)floorf(a.y);
+            float best = 1e9f;
+            // a ship: ring by ring round its tile, a ring's tiles lie its number less half a tile away or further
+            for (int r = 0; g_sr_ship && r <= FO_FIT_R && best > (float)r - 0.5f; r++)
+                for (int dy = -r; dy <= r; dy++)
+                    for (int dx = -r; dx <= r; dx += abs(dy) == r || !r ? 1 : 2 * r) {
+                        int x = tx + dx, y = ty + dy;
+                        if (x < x0 || y < y0 || x > x1 || y > y1 || !way[(y - y0) * bw + x - x0]) continue;
+                        vec2 p = v2((float)x + 0.5f, (float)y + 0.5f);
+                        float d = vec2_len(vec2_sub(p, a)) + (float)(way[(y - y0) * bw + x - x0] - 1);
+                        if (d >= best || vec2_dot(vec2_sub(p, c), fwd) > front) continue;
+                        d += 2 * sr_crowded(map, g_fo[k].u, td, size, x, y);
+                        if (d < best && fo_spot_free(n, k, p, bad)) { best = d; best_at = p; }
+                    }
+            // a land unit: its formation's grid, ring by ring round its spot - a ring's places lie its number of
+            // widths away or further; its body (half its size to each side, short of a tile) on tiles it may enter
+            float w = g_fo[k].w, half = unit_get_size(g_fo[k].u) * 0.5f;
+            if (half > 0.45f) half = 0.45f;
+            for (int r = 1; !g_sr_ship && (float)r * w <= (float)FO_FIT_R && best > (float)r * w; r++)
+                for (int rank = -r; rank <= r; rank++)
+                    for (int file = -r; file <= r; file += abs(rank) == r ? 1 : 2 * r) {
+                        vec2 p = vec2_add(a, vec2_add(vec2_scale(right, (float)file * w), vec2_scale(fwd, (float)rank * w)));
+                        int x = (int)floorf(p.x), y = (int)floorf(p.y);
+                        if (x < x0 || y < y0 || x > x1 || y > y1 || !way[(y - y0) * bw + x - x0]) continue;
+                        float d = vec2_len(vec2_sub(p, a)) + (float)(way[(y - y0) * bw + x - x0] - 1);
+                        if (d >= best || vec2_dot(vec2_sub(p, c), fwd) > front) continue;
+                        int clear = 1;
+                        for (int q = 0; q < 4 && clear; q++) {
+                            int qx = (int)floorf(p.x + (q & 1 ? half : -half)), qy = (int)floorf(p.y + (q & 2 ? half : -half));
+                            clear = qx >= x0 && qy >= y0 && qx <= x1 && qy <= y1 && ground[(qy - y0) * bw + qx - x0];
+                        }
+                        if (clear && fo_spot_free(n, k, p, bad)) { best = d; best_at = p; }
+                    }
+            bad[k] = 2;   // left where it is (none found): no spot of the others' either
+            if (best < 1e8f) { g_fo[k].at = best_at; bad[k] = 0; moved++; }
+        }
+    }
+    #undef FO_FIT_AT
+    g_fo_fitted += (unsigned)moved;
+    return moved;
+}
+
 internal void __thiscall hook_formation_slots(void *f, void *group, void *slots) {
     formation_slots(f, group, slots);
     g_fo_slots = NULL;
@@ -2720,6 +3259,9 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
     int n = formation_slot_count(slots), kind = g_set.formation_kind >= 0 ? g_set.formation_kind : formation_get_kind(f);   // (tests: a kind's layout without its button)
     for (int i = 0; i < n; i++) fo_unmarch(fslot_get_unit(formation_slot(slots, i)));   // the units of the new group
     if (!g_fo_on || n < 2 || n > FO_MAX || kind < 0 || kind > FORMATION_OUTWARD_CIRCLE) return;
+    int rally = g_fo_rally;   // EVERYONE TO THE POINT: a block round it whatever the button says, its rows and spacing a short line's
+    if (rally) kind = FORMATION_SHORT_LINE;
+    float pad = FO_PAD[kind], aspect = rally ? 1.0f : fo_aspect(kind);
     vec3 c3 = formation_get_center(f);
     vec2 c = v2(c3.x, c3.y), mean = v2(0, 0), now = v2(0, 0);   // now: where they stand
     int from_last = 0;
@@ -2734,8 +3276,8 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
         if (last && goal_is_location(last)) { p = goal_target(last, u->u); from_last++; }   // queued: from its last order's point
         u->p = u->from = v2(p.x, p.y);
         float s = unit_get_size(u->u);
-        u->w = (s < FO_MIN_SIZE ? FO_MIN_SIZE : s) * FO_PAD[kind];
-        u->rank = fo_rank(u->u);
+        u->w = (s < FO_MIN_SIZE ? FO_MIN_SIZE : s) * pad;
+        u->rank = rally ? -(int)(unit_speed(u->u) * 100.0f) : fo_rank(u->u);   // everyone to the point: the fastest furthest in - they are there first, the others stop short of them
         mean = vec2_add(mean, u->p);
         g_fo_order[i] = i;
     }
@@ -2776,6 +3318,7 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
     float most = -1e30f;
     for (int i = 0; i < n; i++) { float d = vec2_dot(game_at[i], fwd); if (d > most) most = d; }
     for (int i = 0; i < n; i++) if (vec2_dot(game_at[i], fwd) > most - 0.3f) front++;
+    if (rally) front = 0;   // no front row to be as wide as the game's
     float tl = vec2_len(to);
     if (facing == 0) fwd = tl > 0.5f ? vec2_scale(to, 1.0f / tl) : v2(0, 1);
     if (reface) {   // the units' facing on arrival: the drag's angle of the new way, atan2(-x, y)
@@ -2797,7 +3340,7 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
     if (!circle) {   // the rows in the facing's frame, as a re-form in place lays them (the places are laid out again below)
         vec2 m = v2(0, 0);
         for (int i = 0; i < n; i++) { vec2 d = vec2_sub(g_fo[i].p, mean); g_fo[i].along = vec2_dot(d, fwd); g_fo[i].across = vec2_dot(d, right); }
-        fo_rows(g_fo_order, n, kind, front);
+        fo_rows(g_fo_order, n, kind, front, aspect);
         for (int i = 0; i < n; i++) { m = vec2_add(m, g_fo[i].at); g_fo_order[i] = i; }
         m = vec2_scale(m, 1.0f / (float)n);
         for (int i = 0; i < n; i++) { float d = vec2_len(vec2_sub(g_fo[i].at, m)); if (d > spread) spread = d; }
@@ -2811,7 +3354,7 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
     // game's own walk (tests/probes/form_turn.eeai). The formation's size as laid out here, not the group's spread where
     // it stands (a few stragglers 15 tiles ahead made a 35-tile move "in place") nor the game's own slots (its grid is
     // twice as wide). A circle never marches (below)
-    int in_place = gl < 2 * spread;
+    int in_place = rally || gl < 2 * spread;   // (everyone to the point: no march either, from however far)
     // the formation they stand in, fitted to them in its frame as it stands (A RE-FORM FITS, fo_fit) and turned as a whole
     // when the turn moves its outermost unit no further
     // than formation_wheel (ff_wheels, as a queued move goes on in the same formation) - turned further it is laid out
@@ -2821,7 +3364,7 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
     // face the way to the point (a click in the game's view comes as a drag facing that way: one within FO_CLICK of it
     // is a click here, a real drag never; the player, 2026-11-02: the turn is the game's and intended, the keeping "worth saving as a
     // setting")
-    int same = in_place && !g_fo_queued && !circle && g_ff_on ? ff_same_group(n) : -1;
+    int same = in_place && !g_fo_queued && !circle && !rally && g_ff_on ? ff_same_group(n) : -1;
     if (same >= 0 && g_ff[same].kind != kind) same = -1;   // another button: its layout (the player, 2026-11-03: "selecting the formation buttons no longer works, they are stuck in the one they loaded with" - the offsets kept were the old kind's)
     if (same >= 0 && g_set.formation_keep_facing && clicked) {
         fwd = g_ff[same].fwd;
@@ -2856,15 +3399,25 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
         if (sr_first_leg(g_fo[nr].u, g_fo[nr].p, c, spread + FF_LOOK, area, &leg)) wf = leg;
     }
     g_fo_way = wf;
+    // REAR RANK FIRST: a way off the facing by more than a wheel, but within one of the facing's opposite - sent
+    // behind itself with its facing kept, or out of a yard whose way leads back first - is marched as the formation
+    // will stand, its rear rank ahead: the march's places are the final ones seen from the way (below, once they are
+    // laid out). A march layout of its own, rows by the way, had the types' bands the other way round than the final
+    // one, and at the end every unit crossed the formation to its spot, 7-8 tiles through the others (18 tiles back,
+    // tests/probes/march_back.eeai: the last unit in at 54.8 s, at 52.3 s so, the first at 36.8 for 39.4 s)
+    int rear_first = 0;
     if (g_ff_on && !circle && !in_place && gl > 0.5f && !ff_wheels(spread, vec2_dot(wf, fwd))) {
-        vec2 wr = v2(wf.y, -wf.x);
-        for (int i = 0; i < n; i++) {
-            vec2 d = vec2_sub(g_fo[i].p, mean);
-            g_fo[i].along = vec2_dot(d, wf);
-            g_fo[i].across = vec2_dot(d, wr);
+        rear_first = ff_wheels(spread, -vec2_dot(wf, fwd));
+        if (!rear_first) {
+            vec2 wr = v2(wf.y, -wf.x);
+            for (int i = 0; i < n; i++) {
+                vec2 d = vec2_sub(g_fo[i].p, mean);
+                g_fo[i].along = vec2_dot(d, wf);
+                g_fo[i].across = vec2_dot(d, wr);
+            }
+            fo_rows(g_fo_order, n, kind, front, aspect);
+            for (int i = 0; i < n; i++) { g_fo_march[i] = g_fo[i].at; g_fo_order[i] = i; }
         }
-        fo_rows(g_fo_order, n, kind, front);
-        for (int i = 0; i < n; i++) { g_fo_march[i] = g_fo[i].at; g_fo_order[i] = i; }
         g_fo_has_march = 1;
     }
     // the places: by where the units stand along the facing - following under 45 degrees off it, along the way they
@@ -2879,13 +3432,16 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
         g_fo[i].across = vec2_dot(d, pr);
         g_fo[i].p = vec2_sub(g_fo[i].p, c);   // the circles' angles: around the point
     }
-    if (circle) fo_rings(g_fo_order, n); else fo_rows(g_fo_order, n, kind, front);
+    if (circle) fo_rings(g_fo_order, n); else fo_rows(g_fo_order, n, kind, front, aspect);
     // A RE-FORM FITS (fo_fit): a re-form in place fitted to where the units stand; one that corrects at most a tenth of
     // its units by more than FO_FIT_STANDS moves as it stands (a march, ff_in_place: the strays steer to their places on
     // the way), else each unit takes its own way to its place
-    if (in_place && !circle && fo_fit(n) * 10 > n) same = -1;
-    // the front row (a wedge's tip) on the clicked point, as the game's: the mouse gives the front line; a circle around it
+    if (in_place && !circle && !rally && fo_fit(n) * 10 > n) same = -1;
+    for (int i = 0; i < n && rear_first; i++) g_fo_march[i] = vec2_scale(g_fo[i].at, -1);   // REAR RANK FIRST: the way is the facing's opposite, its right the facing's left
+    // the front row (a wedge's tip) on the clicked point, as the game's: the mouse gives the front line; a circle around
+    // it, and everyone sent to the point: the block's middle on it
     vec2 mid = v2(0, 0);
+    for (int i = 0; i < n && rally; i++) if (g_fo[i].at.y * 0.5f < mid.y) mid.y = g_fo[i].at.y * 0.5f;
     // each unit's spot, and the slots moved there (the game pairs units with them by these points)
     for (int i = 0; i < n; i++) {
         struct fo_unit *u = &g_fo[i];
@@ -2910,6 +3466,15 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
         p.y = g_fo[i].at.y;
         fslot_set_pos(s, p);
     }
+    int fitted = fo_spots_fit(n, c, fwd, circle || rally);   // (after the game's pairing read the slots as laid out: the units keep their spots' order)
+    for (int i = 0; fitted && i < n; i++) {
+        void *s = formation_slot(slots, i);
+        vec3 p = fslot_get_pos(s);
+        p.x = g_fo[i].at.x;
+        p.y = g_fo[i].at.y;
+        fslot_set_pos(s, p);
+    }
+    if (fitted && g_log) fprintf(g_log, "# formation: %d of %d spots lay off the ground its units can enter there: moved onto it\n", fitted, n);
     g_fo_slots = slots;
     g_fo_group = (ee_active_group *)group;
     g_fo_n = n;
@@ -2919,6 +3484,8 @@ internal void __thiscall hook_formation_slots(void *f, void *group, void *slots)
     // a circle takes its places by the units' own routes, as the game's own (one ring round the point: 109 units a
     // ring of 19 tiles, marched as a formation 38 tiles wide it was narrowed for the terrain and still forming at 150 s)
     if (g_ff_on) { ff_start(group, n, c, fwd, right, g_fo_queued, arc); if (in_place || circle) ff_in_place(same >= 0); }
+    if (rally) g_fo_rallies++;
+    if (rally && g_log) fprintf(g_log, "# formation: a double click: everyone to the point, no formation (the %u.)\n", g_fo_rallies);
     // a line a move (the player's games: what a reported layout or march did)
     if (g_log) fprintf(g_log, "# formation: %d units, kind %d, %s%d from their last order%s, from %.1f,%.1f to %.1f,%.1f facing %.2f,%.2f (%s), %.1f tiles (the formation's radius %.1f), %s%d marches%s%s\n",
                        n, kind, g_fo_queued ? "queued, " : "", from_last, reface ? " (the click's facing turned to their way)" : "", mean.x, mean.y, c.x, c.y, fwd.x, fwd.y, facing == 0 ? "click" : "drag", gl, spread, same >= 0 ? "in place as it stands, " : in_place ? "in place, " : "", g_ff_on ? g_ff_count : 0, g_fo_forced ? "" : ", an attack-move", g_ff_on ? g_ff_no_march : "");
@@ -2953,7 +3520,7 @@ internal void *__thiscall hook_slot_goal(ee_goal *g, float *pt, uint32_t a, uint
             }
             break;
         }
-    if (g_fo_group && g_set.formation_march && !g_ff_on) fo_march(g_fo_group);
+    if (g_fo_group && g_set.formation_march && !g_ff_on && !g_fo_rally) fo_march(g_fo_group);
     g_fo_group = NULL;
     return goal_move_at(g, pt, a, b, c, facing, e, f);
 }

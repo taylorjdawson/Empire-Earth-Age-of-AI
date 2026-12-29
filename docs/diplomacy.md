@@ -9,6 +9,29 @@ peace or alliances. With the mod:
 - **Peace and alliances:** an AI judges peace offers by its opinion of you, the strength of both sides, how
   recently you attacked it and its character. Tribute buys goodwill. AIs ally against a much stronger enemy,
   and a disloyal one may betray a weak ally. Nothing changes in scenarios or with locked teams.
+- **Beside its allies:** before an AI gives in to an enemy - to a demand, or of its own accord when it is beaten - it
+  counts the allies that are at war with that enemy too, and the enemy's allies against it. A loyal AI holds out longer
+  beside an ally, up to twice as long. An ally that kills nothing of the enemies' while it loses units, or while an
+  enemy's army is in its town, counts less by the minute, and after 5 such minutes no more. An AI that would give in even with your help doesn't offer you an alliance against that enemy.
+- **A war nobody fights:** everyone begins at war with everyone, so an AI tells a war with fighting from one
+  without: units lost between the two in the last 10 minutes, or soldiers at the other's base. It demands
+  vassalage only of one it is fighting. In a war that has been quiet for 10 minutes it may offer peace - to those
+  it has no quarrel with (its personality's `quiet` row: by default one it likes, or one stronger than itself; a
+  calm character an equal too) - and it takes your peace proposal more readily. One it has been at peace with for
+  10 minutes and is far stronger than (its `demand_vassal`), and would have as a vassal, it may offer its
+  protection: you become its vassal for the share of your income it asks. Both are offers on the diplomacy
+  screen, withdrawn after 5 minutes without an answer; refusing the protection costs nothing.
+- **A mine it wants:** an AI that is short of gold, iron or stone and has no mine of it left to settle claims one a
+  neighbour holds, beside its land or across the water. The
+  diplomacy screen shows it beside how it sees you: "Wants a mine of yours: Iron". It is no part of its opinion of
+  you. While it is short of the resource in its bank too, it makes you one trade offer that names the mine; a deal that
+  brings it some, or a share of your income, lets the claim rest for 30 minutes. Without one it may, after 10 minutes
+  or more, demand the resource once of a neighbour it is at peace with, or else war (its personality's `claim` row: by
+  default of an equal rival, of those it dislikes and of the weak) - your minimap flares at the mine then. An ally, and
+  an AI that finds you too strong, only offers the trade; one at war with you says nothing. Several AIs' offers and
+  demands come at least 5 minutes apart. A claim of 10 minutes or more without a deal also makes it likelier that the
+  AI ends its peace with you (`claim_war`), and at war with you its attacks from beside the mine go there first. The
+  claim ends when it finds another mine, needs none or you give yours up.
 - **Offers to you are messages:** an AI offering you an alliance (or peace inside your block) only says so; it
   stays at war until you set it to allied (2 minutes), and only then turns allied itself. An alliance offer waits
   5 minutes for your answer (Accept or Reject on the diplomacy screen): left unanswered, the AI withdraws it with
@@ -26,12 +49,54 @@ peace or alliances. With the mod:
   ("set us allied"); accept and it pays and stays loyal. Proud personalities hold out longer. It
   has no time limit but no cease-fire either: the AI fights on until you accept, spending what it needs
   (you get what its stock still holds), and withdraws the offer once it holds its own again.
+  You can demand it yourself on the diplomacy screen, with a share of its income: from about four times its
+  strength on it listens (beaten in its own town, from the strength it gives in at by itself), and the stronger you
+  are, the larger a share it takes. Refusing, it says that it might serve you for less, or that it fights on.
+- **Haggling:** on the diplomacy screen an AI says how far off an offer was, not its price, and shows what it thinks
+  of you in words and signs. Close to a deal it makes a counter-offer (a card, 3 minutes): more than the least it
+  would take, the more the greedier it is, and coming down as you go up. Refused offers annoy it - it asks more for
+  a few minutes: little for an offer better than your last, most for an insult or the same again; pride adds,
+  forgiveness shortens it. It isn't part of its opinion of you, and a deal ends it. `diplomacy_numbers` shows the
+  numbers, for testing.
   A vassal has no diplomacy of its own: no offers, no betrayal, and whoever asks it for peace is sent to its lord.
-  It still defends itself, and a lord who attacks his vassal sets it free.
+  Its wars and peaces are its lord's: at war with whoever the lord is at war with, at peace with everyone else, and
+  whoever attacks a vassal is at war with its lord. That holds for you as a vassal too. A computer player's vassal
+  tells whoever it is drawn into a war or a peace with that its lord is the reason. A vassal that turns on its
+  lord is free, and so is one its lord attacks.
+- **A vassal someone else is fighting:** whoever fought a player in the last 10 minutes and is at peace with its new
+  lord chooses: peace with the vassal, or war with its lord too. An AI decides at once: its side's strength against
+  theirs, more willing the more aggressive it is, the more of the fighting was its own and the less it likes the lord. You
+  get a message and the lord's proposal (3 minutes: accepted or not answered it is peace, refused it is war with
+  both). Before it takes a vassal an AI looks at who would fight for it: too strong for the two of them, and it
+  doesn't; nor does it take one that a friend or protector of its fought more than it did.
+- **A lord's protection:** an AI lord sends soldiers when enemies on its vassal's land are more than the vassal can deal
+  with, over land and while its own land is safe. A lord - you too - that kills none of its vassal's enemies for 5 minutes in
+  which the vassal loses units costs itself the vassal's goodwill, minute by minute.
+- **A vassal's freedom:** a vassal that has grown about as strong as its lord asks to be set free - the two stay allied,
+  and the share it paid ends. If it dislikes its lord it threatens war and rebels when refused. You can free a vassal as a
+  gift or for a price, and ask your own lord for your freedom, on the diplomacy screen.
+- **Peace between others:** the diplomacy screen's "Peace with" asks a player for peace with someone it is at war with, who
+  isn't part of the deal. An AI weighs it as a peace that enemy offers itself, and adds a quarter of its opinion of you
+  (`attitude.mediate`); a tribute or a threat in the same offer comes on top. The enemy has to agree too and is asked at
+  once. If it refuses, the first one's word stands for 5 minutes: any deal in which the other agrees closes both, and what
+  was promised is paid only then. You can give the same yourself: your peace with a friend of theirs, for a price. A vassal
+  leaves it to its lord, and an ally with a grudge can stand in the way, as with any peace. Of whoever made the peace an AI
+  thinks better, the more the stronger its enemy's side was (not if it was threatened into it); whoever breaks one an AI
+  made within 30 minutes loses that AI's goodwill too, and a human who made it is told.
+- **An AI in the middle:** at war with neither of two others who fight, an AI brings about peace when the one losing is its
+  protector, friend or ward (`attitude.peacemaker`); one it doesn't care for, and doesn't dislike, may buy it
+  (`sell_peace`, `peace_fee`). In a fought war one side wants the peace and the other rarely does, so the one that wants it
+  pays the other's price, of all its resources and as far as the peace is worth that to it; the payment goes straight
+  across as the peace is made (in the proposal: "900 Food - Engineer Vauban"). The fee comes on top. For a friend there is no fee, and the AI in the middle adds what is
+  missing, as far as the peace is worth that to it. Whoever paid thanks it half as much. It speaks up only where it
+  expects a yes from the computer players among the two, so what reaches you is a real offer - with half of what the peace is
+  worth to the other side, when that side wants it. You are asked first, the other side after your yes. The same two are asked
+  again after 10 minutes, 20 and 40 after failures; you by any AI no sooner than after 5. You have 3 minutes to answer;
+  only refusing a plea for a friend costs a little goodwill.
 - **Reputation:** breaking an alliance is seen by every AI - each thinks worse of the traitor, the more loyal it
   is (twice as much if the victim is its own ally). Attacking your own vassal is three times as bad, and right after
   accepting its capitulation (taking the tribute, then attacking) five times.
-- **Victory over vassals:** vassals at war with each other would keep the game running for ever. Once every
+- **Victory over vassals:** your vassals are at peace with each other, not allied, which would keep the game running for ever. Once every
   other player has capitulated to you, you are told so; play on as long as you like, and type `sieg` (or
   `victory`) in the chat to end the game as the winner. Resigning or exiting from the menu then counts as
   a victory too.
@@ -42,6 +107,10 @@ peace or alliances. With the mod:
 - **Surrender:** an AI that has lost all its citizens and can't train new ones resigns (with a last line),
   instead of leaving its last buildings for you to hunt down (`surrender`, not in scenarios). It gives up to
   whoever destroyed the most of it lately, and doesn't capitulate or take sides in a war once it is beyond saving.
+- **Capitulating in time:** an AI is beaten when an enemy's army stays by its main town, or stands on its built-up land with
+  more soldiers than it has left, and a tenth of its buildings are gone. How many times stronger the enemy must be
+  follows its pride, caution and how it sees that enemy (`attitude.yield_<role>`), and sinks the fewer
+  soldiers it has left against theirs on its land.
 
 ## Personalities and texts
 
@@ -93,11 +162,11 @@ peace or alliances. With the mod:
   you heard, else the only one that got it. In single player a line nobody will answer gets a system line saying
   why (no AI named, the filter reaches none or not the one you named, the model can't be reached; with the AI voice
   off, once a game: the AIs don't read the chat). Words only: the model decides
-  nothing, and an AI can't be talked into anything - it knows its real terms for peace (the tribute that would buy
-  it, by the same rules that decide, or why no price would: its pride after your declaration, an ally's veto, a
+  nothing, and an AI can't be talked into anything - it knows its terms for peace (the tribute it asks - somewhat
+  more than the rules that decide would take -, or why no price would: its pride after your declaration, an ally's veto, a
   grudge too deep), so it can name its price and its words match what it will do. Tribute amounts and names must survive the rewording, else the fixed line is shown;
   without a server (or too slow, `timeout`) the fixed lines show as before. Only on your PC - in multiplayer each
-  player's own model (or none). `character=` in a personality file adds a few words about it for the model.
+  player's own model (or none). `character =>` in a personality file adds a few words about it for the model.
   - **The model decides** (`decide=1`, single player, a model with tool calls): your peace offers are answered by
     the model, and in the chat it can make peace, declare war on you or send you a tribute - real deals ("pay me
     1000 and we have peace" holds if it says so). The rules only limit it: what isn't possible right now (its

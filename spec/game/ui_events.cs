@@ -1035,7 +1035,15 @@ unsafe struct EEUIELEChatKeyboardFocus
 [@base(typeof(UIEvent)), size((ee)0x10, (aoc)0x10), vtable((ee)0x00830C30, (aoc)0x0084652C)]
 unsafe struct EEUIELEDecChangeColor
 {
+    /// the colour it steps from (an index of the game's colour table, game.colors_begin): the slot's
+    [offset(0xC), found(c)]
+    int32 color;
+
+    /// the setup screen's colour square, right click (ui.trigger_right_button_up on the row's UIDualButton): the
+    /// colour one back from color (0 to 15), the server told, the square's colour set; color is the slot's, set by the
+    /// row's update (0x5CC14A)
     [address((ee)0x005CA33E, (aoc)0x005DAE32), overrides(typeof(UIEvent))]
+    [vtable_site("change_color_dec")]
     extern uint32 execute(UIForm* form, uint32 arg);
 }
 
@@ -1157,7 +1165,9 @@ unsafe struct EEUIELEGameUnitLimit
 [@base(typeof(UIEvent)), vtable((ee)0x00830D34, (aoc)0x00846630)]
 unsafe struct EEUIELEGameVariant
 {
-    [address((ee)0x005CF682, (aoc)0x005E0391), overrides(typeof(UIEvent))]
+    /// the setup screen's game variant chosen: the list's n-th selectable one of game.game_variants into the lobby's
+    /// setup (ee_setup.variant), sent to the other PCs
+    [address((ee)0x005CF682, (aoc)0x005E0391), overrides(typeof(UIEvent)), vtable_site("le_variant")]
     extern uint32 execute(UIForm* form, uint32 arg);
 }
 
@@ -1172,7 +1182,13 @@ unsafe struct EEUIELEGameWondersForVictory
 [@base(typeof(UIEvent)), size((ee)0x10, (aoc)0x10), vtable((ee)0x00830C44, (aoc)0x00846540)]
 unsafe struct EEUIELEIncChangeColor
 {
+    /// the colour it steps from (an index of the game's colour table, game.colors_begin): the slot's
+    [offset(0xC), found(c)]
+    int32 color;
+
+    /// ... left click (ui.trigger_button_up): the colour one on (past 15 back to 0)
     [address((ee)0x005CA237, (aoc)0x005DAD59), overrides(typeof(UIEvent))]
+    [vtable_site("change_color_inc")]
     extern uint32 execute(UIForm* form, uint32 arg);
 }
 

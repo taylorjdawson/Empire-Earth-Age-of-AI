@@ -46,7 +46,9 @@
 #define SR_PIECE_TRIP 16                // tiles: a trip this long or longer may get a piece
 #define SR_PIECE_PRIORITY 3             // budgets a step may spend on the units already holding a piece
 #define SR_PIECE_SLOTS 4096
+#define SR_PIECE_SHIP 10                // tiles of a piece a ship sails (A SHIP'S PIECE)
 #define SR_JOIN_NEAR 24                // tiles from its start a kept route must pass to be joined
+#define SR_JOIN_WAY 36                  // tiles' cost its own way to a kept route may take: no farther
 #define SR_JOIN_SLACK 8                 // tiles' cost it looks on for a better join once it reached the route
 #define LR_WIDEN 1.5f                   // tiles: a land route's corner moved at most this far (land_widen)
 #define LR_LOOK 3                       // tiles around a corner looked at for what blocks
@@ -63,15 +65,35 @@ internal unsigned g_sr_routed, g_sr_passed;   // routes given, requests left to 
 internal unsigned g_sr_tiles;           // tiles the searches expanded, all
 internal const uint8_t *g_sr_danger;    // this search's danger map (danger_routes), NULL: none
 internal int g_lr_corridor, g_sr_corr;   // route_corridor; this search keeps to the corridor (game/reachmap.c)
+internal unsigned g_lr_no_way_cut;      // trips with no land route handed to the game's search with SR_NO_WAY_NODES a tile
 internal unsigned g_lr_corr[7];         // land searches: in a corridor, no land route (cut short), searched again without it, can't tell: the type, the start, the goal; searched again in vain
-#define SR_CORRIDOR_TRIP 16             // tiles: a shorter trip searches as before
+#define SR_CORRIDOR_TRIP 16             // tiles: a shorter trip searches without a corridor (but no further than its walking region)
+// A TRIP WITH NO WAY IN, LEFT TO THE GAME (2026-12-25): its search may look at the trip's length in tiles x 375 nodes
+// (x 140 past 16 tiles), x 40 only when the target is on another of the game's continents (0x4A0E2F) - a target
+// closed in on the same land (a tree or a mine whose free tiles lie in a pocket among trees and buildings, a spot
+// behind a wall) got the full search: some 4500 a game minute on the player's 264-minute save, finished at once when
+// the unit ran out of waypoints (NextWaypointRetrieved, EEUnitClass::vf39 0x61B677 -> 0x4A1015) - half of all the
+// units' own AI. The reach map knows such a trip goes nowhere, so the game's search gets the other continent's 40.
+// It still ends at the nearest spot reached, and it still fails as the game's own. Tried first: a route of the mod's
+// own to the tile of the unit's region nearest the target - the gatherers there asked again and again (2300 a minute
+// already standing on it), the simulation's time grew by the minute, 12-13 s a game minute -> 17-18 by the sixth.
+#define SR_NO_WAY_NODES 40              // nodes a tile of the trip
+internal int g_sr_no_way;               // the request sr_request left to the game has no land route (the reach map's)
+internal int sr_no_way_limit(const int *from, const int *to, int limit) {   // the node limit to hand the game's search on
+    if (!g_sr_no_way || limit >= 1 || !from || !to) return limit;
+    float dx = (float)(to[0] - from[0]), dy = (float)(to[1] - from[1]);
+    int d = (int)lroundf(sqrtf(dx * dx + dy * dy));
+    g_lr_no_way_cut++;
+    return (d > 1 ? d : 1) * SR_NO_WAY_NODES;
+}
 internal struct {
     uint32_t n;                         // tiles (the map's size squared) the arrays hold
     uint32_t gen;                       // this search's stamp: an entry of another is unset
     uint32_t *seen, *closed;            // stamps
     int32_t *g, *parent;
     uint32_t pgen;                      // the passable cache's stamp: gen's at the last sr_stamp (a formation's searches for wider ways share it)
-    uint8_t *pass;                      // 1 passable, 2 not (valid with seen_pass == pgen)
+    uint8_t *pass;                      // 1 passable, 2 not (valid with seen_pass == pgen and pass_kind == g_sr_kind)
+    uint8_t *pass_kind;                 // whose answer: g_sr_kind when it was given
     uint32_t *seen_pass;
     uint8_t *clr;                       // sr_width of the tile (valid with clr_at == cgen)
     uint32_t *clr_at, cgen;
@@ -89,13 +111,16 @@ internal struct {
 // kinds, ship or not with its sea mode and hull radius, danger map; an army of several types shares them - searches
 // towards the target only till it meets the kept route (SR_JOIN_MAX tiles), then a little further for a cheaper join
 // (its own way there plus the route's rest), and takes the route on from there, pulled straight as one. Not met: a
-// search of its own, kept in turn.
-#define SR_KINDS 18                     // the type's terrain bytes (unit_type +0x5D6 .. +0x5E7)
+// search of its own, kept in turn. Nor one near only as the crow flies (SR_JOIN_WAY, 2026-12-15): a citizen beside its
+// goal but for a cliff walked 45 tiles to a kept route and 120 on along it, where its own way round was 95 in all.
+// The terrain kinds are compared by the bytes the game sets (terrain_kinds()): until 2026-12-19 by 18, five of them
+// whatever the heap had held - a man and a woman on their way to one place shared a route in one game and not in the
+// same game played again, and the PCs of a multiplayer game fell out of sync over it.
 typedef struct {
     ee_map *map;
     ee_player *owner;
     const uint8_t *danger;
-    uint8_t kinds[SR_KINDS];
+    uint8_t kinds[TERRAIN_KINDS_MAX];
     int ship, sea_mode, n;              // n: tiles, start to goal
     float radius;
     uint32_t goal, at, mark;            // at: game time kept; mark: its tiles' stamp in on_path
@@ -130,12 +155,12 @@ internal int sr_wants(ee_unit *u) { return u && ((g_sr_on && sr_is_ship(u)) || (
 
 internal int sr_alloc(uint32_t n) {
     if (n <= g_sr.n) return 1;
-    free(g_sr.seen); free(g_sr.closed); free(g_sr.g); free(g_sr.parent); free(g_sr.pass); free(g_sr.seen_pass); free(g_sr.heap); free(g_sr.f);
+    free(g_sr.seen); free(g_sr.closed); free(g_sr.g); free(g_sr.parent); free(g_sr.pass); free(g_sr.pass_kind); free(g_sr.seen_pass); free(g_sr.heap); free(g_sr.f);
     free(g_sr.on_path); free(g_sr.path_mark); free(g_sr.clr); free(g_sr.clr_at);
     g_sr.seen = calloc(n, 4); g_sr.closed = calloc(n, 4); g_sr.g = calloc(n, 4); g_sr.parent = calloc(n, 4);
-    g_sr.pass = calloc(n, 1); g_sr.seen_pass = calloc(n, 4); g_sr.heap = calloc(n, 4); g_sr.f = calloc(n, 4);
+    g_sr.pass = calloc(n, 1); g_sr.pass_kind = calloc(n, 1); g_sr.seen_pass = calloc(n, 4); g_sr.heap = calloc(n, 4); g_sr.f = calloc(n, 4);
     g_sr.on_path = calloc(n, 4); g_sr.path_mark = calloc(n, 4); g_sr.clr = calloc(n, 1); g_sr.clr_at = calloc(n, 4);
-    g_sr.n = g_sr.seen && g_sr.closed && g_sr.g && g_sr.parent && g_sr.pass && g_sr.seen_pass && g_sr.heap && g_sr.f &&
+    g_sr.n = g_sr.seen && g_sr.closed && g_sr.g && g_sr.parent && g_sr.pass && g_sr.pass_kind && g_sr.seen_pass && g_sr.heap && g_sr.f &&
              g_sr.on_path && g_sr.path_mark && g_sr.clr && g_sr.clr_at ? n : 0;
     g_sr.gen = g_sr.pgen = g_sr.cgen = 0;
     g_sr.mark = 0;
@@ -152,10 +177,15 @@ internal void sr_stamp_search(void) {   // the search's stamps alone: what is pa
         g_sr.gen = g_sr.pgen = 1;
     }
 }
+// whose answers the tiles' cache gives and takes now: 0 a search's unit (sr_stamp: the cache its own), 1 .. a kind of
+// unit of this step's steering (st_stamp_step), ST_KIND_NONE one of more kinds than the step can number (never cached)
+#define ST_KIND_NONE 255
+internal uint8_t g_sr_kind;
 internal void sr_stamp(void) {
     sr_stamp_search();
     g_sr.pgen = g_sr.gen;
     g_sr_need = 0;
+    g_sr_kind = 0;
 }
 
 // the game's tile test for u (0x41D36A) with the naval movement's test of the water (EEPMNaval::vf21), but for the
@@ -163,8 +193,9 @@ internal void sr_stamp(void) {
 internal int sr_pass_tile(ee_map *map, ee_unit *u, ee_unit_type *td, int size, int x, int y) {
     if (x < 0 || y < 0 || x >= size || y >= size) return 0;
     uint32_t i = (uint32_t)(y * size + x);
-    if (g_sr.seen_pass[i] == g_sr.pgen) return g_sr.pass[i] == 1;
+    if (g_sr.seen_pass[i] == g_sr.pgen && g_sr.pass_kind[i] == g_sr_kind && g_sr_kind != ST_KIND_NONE) return g_sr.pass[i] == 1;
     g_sr.seen_pass[i] = g_sr.pgen;
+    g_sr.pass_kind[i] = g_sr_kind;
     g_sr.pass[i] = 2;
     if (x + y == map_get_edge_sum(map) || x + y == map_get_edge_sum_2(map) || y - x == map_get_edge_diff(map) || x - y == map_get_edge_diff(map)) return 0;
     ee_tile *tile = map_tile_of(map, x, y);
@@ -351,7 +382,7 @@ internal sr_shared *sr_kept_for(ee_map *map, ee_unit *u, ee_unit_type *td, uint3
     for (int k = 0; k < SR_SHARED; k++) {   // the one that passes nearest: an army's units come from all over the map
         sr_shared *e = &g_sr_kept[k];
         if (!(e->n > 0 && e->goal == goal && e->map == map && e->owner == owner && e->danger == g_sr_danger && e->ship == g_sr_ship &&
-              e->sea_mode == mode && e->radius == g_sr_radius && !memcmp(e->kinds, unit_type_terrain_ok_at(td), SR_KINDS) &&
+              e->sea_mode == mode && e->radius == g_sr_radius && !memcmp(e->kinds, unit_type_terrain_ok_at(td), (size_t)terrain_kinds()) &&
               now >= e->at && now - e->at <= SR_SHARED_MS)) continue;
         for (int i = 0; i < e->n; i++) {
             int dx = abs((int)(e->tiles[i] % (uint32_t)size) - sx), dy = abs((int)(e->tiles[i] / (uint32_t)size) - sy);
@@ -374,7 +405,7 @@ internal void sr_keep(ee_map *map, ee_unit *u, ee_unit_type *td, uint32_t goal, 
     for (int k = 0; k < n; k++) { e->tiles[k] = path[n - 1 - k]; e->g[k] = g_sr.g[path[n - 1 - k]]; }
     e->map = map; e->owner = unit_get_owner(u); e->danger = g_sr_danger; e->ship = g_sr_ship;
     e->sea_mode = g_sr_ship ? unit_get_sea_mode(u) : 0; e->radius = g_sr_radius;
-    memcpy(e->kinds, unit_type_terrain_ok_at(td), SR_KINDS);
+    memcpy(e->kinds, unit_type_terrain_ok_at(td), (size_t)terrain_kinds());
     e->goal = goal; e->at = game_time(); e->n = n;
     e->mark = 0;   // marked when first joined
 }
@@ -422,7 +453,7 @@ internal int sr_join(ee_map *map, ee_unit *u, ee_unit_type *td, int size, sr_sha
             if (step < 0 || g_sr.closed[j] == g_sr.gen) continue;
             if (g_sr_corr && !rm_in_corridor((int)j % size, (int)j / size)) continue;   // route_corridor: off the coarse route
             int g = g_sr.g[i] + step;
-            if (g_sr.seen[j] == g_sr.gen && g >= g_sr.g[j]) continue;
+            if (g > SR_JOIN_WAY * SR_COST_STRAIGHT || (g_sr.seen[j] == g_sr.gen && g >= g_sr.g[j])) continue;
             g_sr.seen[j] = g_sr.gen;
             g_sr.g[j] = g;
             g_sr.parent[j] = (int32_t)i;
@@ -439,7 +470,8 @@ internal int sr_join(ee_map *map, ee_unit *u, ee_unit_type *td, int size, sr_sha
 }
 
 // the A* from tile sx,sy to tx,ty: its tiles, goal back to start, into path; 0: none found. partial: a first piece
-// only, at most that many tiles searched, up to the tile nearest the target (*whole 0 then)
+// only, at most that many tiles searched, up to the tile nearest the target (*whole 0 then) - in a corridor by the cells
+// left on its coarse route: the tile nearest by the straight line was the dead end behind the target's cliff
 internal int sr_find(ee_map *map, ee_unit *u, ee_unit_type *td, int size, int sx, int sy, int tx, int ty, uint32_t *path, int path_max, int *expanded,
                      int partial, int *whole) {
     uint32_t start = (uint32_t)(sy * size + sx), goal = (uint32_t)(ty * size + tx);
@@ -473,6 +505,7 @@ internal int sr_find(ee_map *map, ee_unit *u, ee_unit_type *td, int size, int sx
         int x = (int)i % size, y = (int)i / size;
         if (partial) {   // the piece's end: the tile searched nearest the target
             int hx = abs(tx - x), hy = abs(ty - y), h = hx > hy ? hx : hy;
+            if (g_sr_corr) { int left = rm_corridor_left(x, y); h = left < 0 ? 0x7FFFFFFF : left * 1024 + (h < 1023 ? h : 1023); }
             if (near_h < 0 || h < near_h) { near_h = h; nearest = i; }
         }
         for (int d = 0; d < 8; d++) {
@@ -682,7 +715,12 @@ internal int sr_search(ee_unit *u, int *from, int *to, void *caller, int sectors
     int dxt = abs(tx - sx), dyt = abs(ty - sy);
     uint32_t serial = unit_get_serial(u), slot = serial % SR_PIECE_SLOTS;
     int holds = g_sr_piece_holder[slot] == serial;
-    unsigned allowed = holds ? SR_PIECE_PRIORITY * SR_STEP_TILES : SR_STEP_TILES;
+    // A SHIP'S PIECE (2026-12-16, the player's game: his P4 put nobody ashore in 55 minutes): a piece ends at the tile
+    // searched nearest the target as the crow flies - on land the corridor leads it, at sea it is the head of whichever
+    // bay points there. The transports sailed into it, found no way on and went round the whole continent from there,
+    // past their trip's time. So a ship goes before the new ones too (there are few of them), and of a piece it
+    // does get it sails SR_PIECE_SHIP tiles only, then asks for the rest
+    unsigned allowed = holds || g_sr_ship ? SR_PIECE_PRIORITY * SR_STEP_TILES : SR_STEP_TILES;
     int piece = g_sr_budget && g_sr_budget_used >= allowed && (dxt > dyt ? dxt : dyt) >= SR_PIECE_TRIP ? SR_PIECE_TILES : 0;
     sr_shared *kept = g_sr_share && !(ff_lead_area(u) > 0) ? sr_kept_for(map, u, td, start, goal) : NULL;   // a formation's leader searches for itself (sr_wide)
     if (kept) {
@@ -693,9 +731,16 @@ internal int sr_search(ee_unit *u, int *from, int *to, void *caller, int sectors
     if (!joined) {
         // route_corridor: a land trip searched along the reach map's coarse route only; no land route at all -> left to
         // the game at once; the corridor failing (a building, a wall in the way) -> searched again without it
-        int corr = g_lr_corridor && !g_sr_ship && (dxt > dyt ? dxt : dyt) >= SR_CORRIDOR_TRIP ? rm_corridor(sx, sy, tx, ty, u) : -1;
-        if (corr == 0) { g_lr_corr[1]++; if (g_log && g_sr_log) fprintf(g_log, "# shiproute: %06x %d,%d -> %d,%d: no land route (reach map) - the game's\n", serial & 0xFFFFFF, sx, sy, tx, ty); return 0; }
-        if (g_lr_corridor && !g_sr_ship && corr < 0 && (dxt > dyt ? dxt : dyt) >= SR_CORRIDOR_TRIP) g_lr_corr[2 - corr]++;
+        // ... and a short trip into another walking region (a target closed in by buildings, walls, cliffs, water) is
+        // left to the game at once too, as a long one: it searched its 4096 tiles first, in vain - some 50 such trips a
+        // second of game time, 85% of all the tiles searched (the player's 264-minute game, 2026-12-24: units by the
+        // dozen asking again and again for a spot closed in among buildings). The game's own search takes them to the
+        // nearest spot they can reach, as before.
+        int trip = dxt > dyt ? dxt : dyt, corr = -1, ns, nt;
+        if (g_lr_corridor && !g_sr_ship)
+            corr = trip >= SR_CORRIDOR_TRIP ? rm_corridor(sx, sy, tx, ty, u, g_sr_danger) : rm_walk_joins(sx, sy, tx, ty, u, &ns, &nt) == 0 ? 0 : -1;
+        if (corr == 0) { g_lr_corr[1]++; g_sr_no_way = 1; if (g_log && g_sr_log) fprintf(g_log, "# shiproute: %06x %d,%d -> %d,%d: no land route (reach map) - the game's\n", serial & 0xFFFFFF, sx, sy, tx, ty); return 0; }
+        if (g_lr_corridor && !g_sr_ship && corr < 0 && trip >= SR_CORRIDOR_TRIP) g_lr_corr[2 - corr]++;
         g_sr_corr = corr == 1;
         if (g_sr_corr) g_lr_corr[0]++;
         n = sr_find(map, u, td, size, sx, sy, tx, ty, path, 65536, &expanded, piece, &whole);
@@ -726,7 +771,10 @@ internal int sr_search(ee_unit *u, int *from, int *to, void *caller, int sectors
             if (m >= 2) { n = m; memcpy(path, again, (size_t)m * 4); }
             else g_sr_need = 0;   // no such way from here: the shortest
         }
-        if (!whole) { g_sr_pieces++; g_sr_piece_holder[slot] = serial; }
+        if (!whole) {
+            g_sr_pieces++; g_sr_piece_holder[slot] = serial;
+            if (g_sr_ship && n > SR_PIECE_SHIP + 1) { memmove(path, path + n - (SR_PIECE_SHIP + 1), (SR_PIECE_SHIP + 1) * sizeof *path); n = SR_PIECE_SHIP + 1; }   // goal first: its first tiles are the last
+        }
         else if (g_sr_share && !g_sr_need) sr_keep(map, u, td, goal, path, n);   // a wider way is the formation's, not the next unit's
     }
     if (whole && holds) g_sr_piece_holder[slot] = 0;
@@ -808,10 +856,15 @@ internal struct { unsigned n, tiles, longest_tiles; double ms, longest_ms; int l
 internal int sr_request(ee_unit *u, int *from, int *to, void *caller, int sectors) {
     static uint32_t corr_logged;
     uint32_t now = game_time();
+    g_sr_no_way = 0;
     if (g_lr_corridor && g_log && (now < corr_logged || now - corr_logged >= 60000)) {   // route_corridor's count, once a game minute
         corr_logged = now;
-        fprintf(g_log, "# route corridor: %u searches in a corridor (%u searched again without it, %u of them in vain), %u with no land route, couldn't tell: %u the type, %u the start, %u the goal\n",
-                g_lr_corr[0], g_lr_corr[2], g_lr_corr[6], g_lr_corr[1], g_lr_corr[3], g_lr_corr[4], g_lr_corr[5]);
+        static unsigned tiles0, routes0;
+        static double ms0;
+        fprintf(g_log, "# route corridor: %u searches in a corridor (%u searched again without it, %u of them in vain), %u with no land route, couldn't tell: %u the type, %u the start, %u the goal;"
+                " the last minute's land searches %u, %u tiles (ships' too), %.0f ms; %u left to the game with its other continent's node limit\n",
+                g_lr_corr[0], g_lr_corr[2], g_lr_corr[6], g_lr_corr[1], g_lr_corr[3], g_lr_corr[4], g_lr_corr[5], g_lr_routes - routes0, g_sr_tiles - tiles0, g_lr_ms - ms0, g_lr_no_way_cut);
+        tiles0 = g_sr_tiles; routes0 = g_lr_routes; ms0 = g_lr_ms;
     }
     if (sr_wants(u) && from && to) {
         int land = !sr_is_ship(u);
@@ -842,10 +895,10 @@ internal int sr_request(ee_unit *u, int *from, int *to, void *caller, int sector
     return 0;
 }
 internal void __thiscall hook_path_request(void *mgr, ee_unit *u, int *from, int *to, int sync, int limit, int sectors, void *ctx) {
-    if (!sr_request(u, from, to, __builtin_return_address(0), sectors)) path_mgr_request(mgr, u, from, to, sync, limit, sectors, ctx);
+    if (!sr_request(u, from, to, __builtin_return_address(0), sectors)) path_mgr_request(mgr, u, from, to, sync, sr_no_way_limit(from, to, limit), sectors, ctx);
 }
 internal void __thiscall hook_path_request_aoc(void *mgr, ee_unit *u, int *from, int *to, int sync, int limit, int sectors, void *ctx, int skip_try) {
-    if (!sr_request(u, from, to, __builtin_return_address(0), sectors)) path_mgr_request_aoc(mgr, u, from, to, sync, limit, sectors, ctx, skip_try);
+    if (!sr_request(u, from, to, __builtin_return_address(0), sectors)) path_mgr_request_aoc(mgr, u, from, to, sync, sr_no_way_limit(from, to, limit), sectors, ctx, skip_try);
 }
 
 internal void __thiscall hook_group_sector_route(ee_group *group, int *from, int *to, void *units) {
@@ -884,6 +937,7 @@ internal int st_circle_clear(ee_unit *u, float cx, float cy, float r) {
     int size = map ? (int)map_get_size(map) : 0;
     if (!td || size <= 0 || !sr_alloc((uint32_t)(size * size))) return 0;
     sr_stamp();
+    g_sr_ship = sr_is_ship(u);
     int x0 = (int)floorf(cx - r), x1 = (int)floorf(cx + r), y0 = (int)floorf(cy - r), y1 = (int)floorf(cy + r);
     for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++) {
@@ -920,13 +974,41 @@ internal ee_unit *g_st_aim_unit;         // this tick's unit steered at a point 
 internal int g_st_aim_id;                 // its serial: a unit freed since and another at its address isn't it
 internal float g_st_aim_dist, g_st_aim_x, g_st_aim_y;
 
-// the stamp of the tiles' cache once a step: the clear lines of all ships in a step share it (a route search takes
-// its own)
-internal void st_stamp_step(void) {
+// the stamp of the tiles' cache once a step: the clear lines of a step's steering share it (a route search takes its
+// own) - each KIND of unit its own answers. What a tile answers depends on who asks: the owner (a gate lets its own
+// through), the type's terrain, a ship's water (g_sr_ship, its sea mode). Until 2026-12-19 the cache knew the tile
+// alone, and whoever asked first in a step answered for all the units steered in it: where a soldier's clear line
+// had crossed the beach the water there was "not passable" for the ships of that step, the beach "passable" for a
+// ship whose place lay on it (its own route for a tick, or its place not drawn in off the land); the water's depth
+// was tested or not by what the last route search had been for (g_sr_ship was the search's, left as it was), and
+// the width a formation's leader had searched its wider way with (g_sr_need) held for every unit steered after it
+// in that step. A step's kinds are numbered as they come; more than ST_KINDS: the rest uncached
+#define ST_KINDS 64
+internal void st_stamp_step(ee_unit *u) {
     static unsigned last = ~0u;
+    static struct { ee_player *owner; int ship, mode; uint8_t kinds[TERRAIN_KINDS_MAX]; } kind[ST_KINDS];
+    static int kinds;
+    static ee_unit_type *last_td;   // the unit before's type and owner: the same kind again
+    static ee_player *last_owner;
+    static uint8_t last_kind;
     ee_physics *ph = game_physics();
     unsigned step = ph ? physics_get_steps(ph) : 0;
-    if (step != last || g_sr.gen == 0) { sr_stamp(); last = step; }
+    if (step != last || g_sr.gen == 0) { sr_stamp(); last = step; kinds = 0; last_td = NULL; }
+    ee_unit_type *td = unit_get_type_data(u);
+    ee_player *owner = unit_get_owner(u);
+    g_sr_need = 0;
+    g_sr_ship = sr_is_ship(u);
+    if (td && td == last_td && owner == last_owner) { g_sr_kind = last_kind; return; }
+    int ship = g_sr_ship, mode = ship ? unit_get_sea_mode(u) : 0, k = 0;
+    for (; td && k < kinds; k++)
+        if (kind[k].owner == owner && kind[k].ship == ship && kind[k].mode == mode && !memcmp(kind[k].kinds, unit_type_terrain_ok_at(td), (size_t)terrain_kinds())) break;
+    if (td && k == kinds && kinds < ST_KINDS) {
+        kind[k].owner = owner; kind[k].ship = ship; kind[k].mode = mode;
+        memcpy(kind[k].kinds, unit_type_terrain_ok_at(td), (size_t)terrain_kinds());
+        kinds++;
+    }
+    g_sr_kind = td && k < kinds ? (uint8_t)(k + 1) : ST_KIND_NONE;
+    last_td = td; last_owner = owner; last_kind = g_sr_kind;
 }
 
 // SETTLING (`ship_drift`, its second part; the player, 2026-11-23: "giving ships the ability to slowly move sideways
@@ -948,7 +1030,7 @@ internal struct { uint32_t id, step; float fwd; vec2 push; } g_st_set[ST_SET_UNI
 internal unsigned g_st_settled;          // ticks a ship slid to its spot
 internal vec2 fo_dir(float a);           // groupmove.c
 internal ee_goal *st_pass_through(ee_unit *u, float *onward);
-internal void st_stamp_step(void);
+internal void st_stamp_step(ee_unit *u);
 // u settles this step: 1, *face the way it turns to - its speed along its bow and its push kept for the step's other hooks
 internal int st_settle(ee_unit *u, const float *pos, vec2 *face) {
     ee_goal *g = unit_get_goal(u);
@@ -972,7 +1054,7 @@ internal int st_settle(ee_unit *u, const float *pos, vec2 *face) {
     int size = map ? (int)map_get_size(map) : 0;
     if (pl > 0.001f) {   // the water it is pushed over: a tile it may enter
         if (!td || size <= 0 || !sr_alloc((uint32_t)(size * size))) return 0;
-        st_stamp_step();
+        st_stamp_step(u);
         float look = dist < 0.7f ? dist : 0.7f;
         float hull = unit_get_size(u) * 0.5f + 0.5f;   // and room for its hull that side
         if (!sr_pass(map, u, td, size, (int)floorf(pos[0] + push.x / pl * look), (int)floorf(pos[1] + push.y / pl * look)) || !sr_pass(map, u, td, size, (int)floorf(pos[0] + push.x / pl * hull), (int)floorf(pos[1] + push.y / pl * hull))) return 0;
@@ -1064,7 +1146,7 @@ internal ee_goal *st_pass_through(ee_unit *u, float *onward) {
     int size = map ? (int)map_get_size(map) : 0;
     float end[3];
     if (!td || size <= 0 || !sr_alloc((uint32_t)(size * size)) || unit_waypoint_at(u, 0, end)) return NULL;
-    st_stamp_step();
+    st_stamp_step(u);
     vec3 t = goal_target(next, u);
     if (!sr_clear(map, u, td, size, end[0], end[1], t.x, t.y)) return NULL;
     onward[0] = t.x; onward[1] = t.y; onward[2] = t.z;
@@ -1124,7 +1206,7 @@ internal void __thiscall hook_ship_turn_towards(void *model, ee_unit *u, float *
     int on = model_kind(model) == MODEL_LAND ? g_lt_on : g_st_on;
     ee_goal *next = on && u ? st_pass_through(u, onward) : NULL;
     if (on && !facing && td && size > 0 && w > 0 && (wps >= 2 || next) && sr_alloc((uint32_t)(size * size))) {
-        st_stamp_step();
+        st_stamp_step(u);
         float reach = ST_AHEAD * unit_max_speed(u) / w;
         st_drop_passed(u, map, td, size, pos[0], pos[1], reach / ST_AHEAD, model_kind(model) == MODEL_LAND ? ST_END_TURNS * reach / ST_AHEAD : 0);   // (a ship keeps the hull's margin to its end too)
         // the leg's end passed (or within a turning radius) on the way to the next order's target: it moves onto the
@@ -1226,20 +1308,26 @@ internal void sr_step_timed(double ms) {
     memset(&g_sr_step, 0, sizeof g_sr_step);
 }
 
-// A ship whose goal is gone (the unit's goal_object empty, as the unit's removal leaves it): the game's step reads through it
-// and dies (the player's game of 2026-11-09, 0x54EF1D, a game of 153 minutes). It stands for that step instead.
-internal void __thiscall hook_naval_step(ee_physics_model *model, ee_unit *u) {
+// A unit whose goal is gone (its goal_object empty, as the unit's removal leaves it): the game's step reads through it
+// and dies (a ship in the player's game of 2026-11-09, 0x54EF1D, a game of 153 minutes; a land unit in a replay of the one
+// of 2026-12-16, 0x54DBED, after 272; the submarines' step reads the same way). It stands for that step instead.
+internal int step_no_goal(ee_unit *u) {
     static int told;
-    if (unit_get_goal_object(u)) { physics_model_naval_step(model, u); return; }
+    if (unit_get_goal_object(u)) return 0;
     if (g_log && told < 5) {
         told++;
-        fprintf(g_log, "# ship: P%d type %d at %.1f min has no goal in its step: left standing\n", unit_owner_index(u),
+        fprintf(g_log, "# step: P%d type %d at %.1f min has no goal in its step: left standing\n", unit_owner_index(u),
                 unit_type_id(u), game_time() / 60000.0);
     }
+    return 1;
 }
+internal void __thiscall hook_naval_step(ee_physics_model *model, ee_unit *u) { if (!step_no_goal(u)) physics_model_naval_step(model, u); }
+internal void __thiscall hook_sub_step(ee_physics_model *model, ee_unit *u) { if (!step_no_goal(u)) physics_model_sub_step(model, u); }
+internal void __thiscall hook_land_step(ee_physics_model *model, ee_unit *u) { if (!step_no_goal(u)) physics_model_land_step(model, u); }
 
 internal void shiproute_install(const char *autotest_ini) {
-    if (!patch_naval_step(hook_naval_step) && g_log) fprintf(g_log, "# ship: the step's guard FAILED\n");
+    if (patch_naval_step(hook_naval_step) + patch_sub_step(hook_sub_step) + patch_land_step(hook_land_step) < 4 && g_log)
+        fprintf(g_log, "# step: the guard of a step without a goal FAILED\n");
     g_st_on = g_set.ship_turns;
     g_lt_on = g_set.land_turns;
     int lt = g_lt_on || (g_set.formations && g_set.formation_follow) ? patch_land_turn_towards(hook_ship_turn_towards) : 0;   // formation_follow steers there too

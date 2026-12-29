@@ -173,14 +173,14 @@ def prepare(j):   # what can be wrong with a run, said before it queues
     # the test ini = tests/config/autotest.ini + -IniExtra; an extra key replaces the same key from the file (the DLL
     # reads the first occurrence)
     extra = [x for x in j.ini.split(',') if x]
-    # the game mode (dll/test/randmap.c): game_mode one of three; map_size, the key that wrote the mode under a map
+    # the game mode (dll/test/randmap.c): game_mode one of four; map_size, the key that wrote the mode under a map
     # size's name until 2026-11-30 (a test without it played Scenarios, map_size=1 Tournament), refused
     for x in extra:
         m = re.match(r'\s*(map_size|game_mode)\s*=\s*(.*?)\s*$', x)
         if m and m.group(1) == 'map_size':
-            return 'map_size is gone: game_mode=standard|tournament|scenarios (default standard) for the mode, map_scale for the size'
-        if m and m.group(2).lower() not in ('standard', 'tournament', 'scenarios'):
-            return 'game_mode must be standard, tournament or scenarios'
+            return 'map_size is gone: game_mode=standard|tournament|scenarios|age_of_ai (default standard) for the mode, map_scale for the size'
+        if m and m.group(2).lower() not in ('standard', 'tournament', 'scenarios', 'age_of_ai'):
+            return 'game_mode must be standard, tournament, scenarios or age_of_ai'
     for i, x in enumerate(extra):
         m = re.match(r'\s*setup\s*=(.*)$', x)
         if not m:
@@ -329,6 +329,14 @@ def log_has_autotest(path):
 def archive(j, sdir):   # the log into local\work\, gzipped: ~7 times smaller (scripts/results/logs.py reads both)
     log_file = os.path.join(sdir, 'ageofai_log.csv')
     dest = os.path.join(j.repo, 'local', 'work', 'autotest_%s_s%d%s.csv' % (time.strftime('%Y%m%d_%H%M%S'), j.slot, j.tag))   # the slot: two runs may end in the same second
+    # the sync trace (autotest sync_trace) beside the log, sync_ for autotest_ .. .csv in its name: the slot is
+    # this run's only until here, a script that fetched it from there later found the next game's (mp.sh, 2026-12-19: "out of sync")
+    trace = os.path.join(sdir, 'synctrace.txt')
+    if os.path.exists(trace):
+        try:
+            shutil.move(trace, os.path.join(os.path.dirname(dest), 'sync_%s.txt' % os.path.basename(dest)[len('autotest_'):-4]))
+        except OSError as e:
+            j.say('warning: the sync trace not kept: %s' % e)
     if not os.path.exists(log_file):
         return dest
     shutil.move(log_file, dest)
@@ -503,6 +511,10 @@ def play(j, slot_h):
             kept = os.path.join(work, 'slot%d_left_%s.csv' % (j.slot, time.strftime('%Y%m%d_%H%M%S')))
             shutil.move(log_file, kept)
             j.say('kept the previous log: ' + kept)
+        try:
+            os.remove(os.path.join(sdir, 'synctrace.txt'))   # one left by a killed server's run: not this one's
+        except OSError:
+            pass
         wait_reservation(j)
         t0 = time.time()
         with start_lock:

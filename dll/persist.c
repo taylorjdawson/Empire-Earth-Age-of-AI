@@ -4,10 +4,11 @@
 // colours; what the mod rebuilds by itself (income rates, defence layout, siege, threat) needs nothing. Lost without
 // this file: opinions and grudges, alliance times, who capitulated to whom, pending offers and promised tribute, the
 // "already said" flags of the situations, the army accounts of the budget, the language model's memories (what it
-// and you, and the AIs among themselves, said - block llm_memory), who killed which types of whose and when (kill_log),
+// and you, and the AIs among themselves, said - block llm_memory), the diplomacy screen's talk (block talk) and the offers written on it (drafts), who killed which types of whose and when (kill_log),
 // what each AI's personality remembers (its fields, let at a file's top - persona_state, matched by name on load), the
 // mod's armies (who is in the force, whether it is out - the game saves only the members' ai_held), the scripts
-// (setup.eeai, a test's: their sources, variables, triggers and timers - block scripts, test/scripts.c).
+// (setup.eeai, a test's: their sources, variables, triggers and timers - block scripts, test/scripts.c), the wrecks
+// going down and the corpses kept past the game's time (block remains, engine/collect_remains.c).
 //
 // Every save goes through 0x540ACA cdecl(UString *file, int, int, UString folder by value) -> 0 on success
 // (save dialog EEASaveGame::vf1, autosave, quicksave, the network save message: 4 call sites, all redirected). After a
@@ -18,8 +19,11 @@
 // other layouts just starts fresh for those). All times inside are game times, which the save restores.
 // Layout: the size alone let a struct changed to the same size through (fields reordered, int <-> float) - its
 // bytes became other values. Each block carries a hash of its variable's definition, the structs it names and the
-// macros of its sizes (scripts/build/persist_layout.py -> persist_layout.h, run by build.sh). Files of format 1 (no
+// macros of its sizes (scripts/build/persist_layout.py -> persist_layout.h, run by build.sh); a variable block of one
+// type's entries (k_var_types) carries its type's, by its typedef. Files of format 1 (no
 // layout word: the saves made before it) are read as they always were, blocks matched by tag and size only.
+// A block of an earlier era of the players' number (its tables by player PLAYER_SLOTS long then: 16 before
+// 2026-12-18) is copied into the tables now through its type of then (persist_layout.py ERAS -> k_layout_era).
 // On OpenEE64 the same bytes go into the saved game itself, the game's place for a module's own state (below,
 // "OPENEE64: THE STATE IN THE SAVE ITSELF"): no file beside it.
 internal int g_persist = 1;   // ageofai.ini [general] save_state
@@ -27,13 +31,13 @@ internal const struct { const char *tag; void *p; size_t n; } k_blocks[] = {
 #define B(x) { #x, &x, sizeof x }
     B(g_diplo_seen), B(g_diplo_prev), B(g_diplo_due), B(g_war_since), B(g_ally_since), B(g_peace_due),
     B(g_peace_refused), B(g_offer_t), B(g_offer_last), B(g_opinion), B(g_mem), B(g_regard), B(g_cause_last), B(g_war_betrayal), B(g_diplo_answers),
-    B(g_pressure), B(g_offer_kind), B(g_promise), B(g_capit_last), B(g_demand_last), B(g_peace_since), B(g_ally_strain), B(g_ally_idle), B(g_lord), B(g_own_prev), B(g_ws), B(g_sit),
+    B(g_lc_hem),   // ai/landclaim.c HEMMED IN: whose land lies round each AI's
+    B(g_pressure), B(g_offer_kind), B(g_truce), B(g_promise), B(g_capit_last), B(g_demand_last), B(g_peace_since), B(g_ally_strain), B(g_ally_idle), B(g_lord), B(g_own_prev), B(g_ws), B(g_sit),
     B(g_no_citizens_since), B(g_bud), B(g_talk_last), B(g_talk_any), B(g_offer_ignored), B(g_lord_since),
-    B(g_kills), B(g_kills_min), B(g_kills_min_t), B(g_attack_sent), B(g_hist), B(g_offer_vs), B(g_hlog), B(g_hum),
+    B(g_kills), B(g_kills_light), B(g_kills_min), B(g_kills_min_t), B(g_attack_sent), B(g_hist), B(g_offer_vs), B(g_hlog), B(g_hum),
     B(g_scen_game),   // econ.c: a scenario's game (game_ai_scenarios) - the save's own flags don't tell
     B(g_cp_off),   // engine/civ_powers.c: a game without AoC's civilization powers (skirmish_civ_powers)
     B(g_nv_acc),   // navy.c: the navy account (the map kind is found again)
-    B(g_intel),   // intel.c: what each AI remembers (honest_vision) - unit pointers dropped on load, buildings matched again
     B(g_armies),  // armies.c: the force - its members and whether it is out (the game saves only their ai_held); pointers found again by id
     B(g_ho_human), B(g_ho_ai),   // test/takeover.c: a handover's observer (kept in) and its stand-in
     B(g_pl),   // plans.c: each AI's strategy plan, its levers and when it was picked (a loaded game plays on with it)
@@ -45,30 +49,60 @@ internal const struct { const char *tag; void *p; size_t n; } k_blocks[] = {
     B(g_gate_lock),   // ai/gatelock.c: the gates the AIs locked (the lock itself is in the game's save)
     B(g_found), B(g_found_town), B(g_found_ntown),   // ai/founding.c: the search for the first town, its parties and what it gave up - pointers found again by id
     B(g_neutral),   // game/neutral.c: the neutral stances (the game's array holds 0 for them)
-    B(g_tr_pend), B(g_tr_threat), B(g_tr_made), B(g_tr_share), B(g_trade), B(g_contact),   // ai/treaty.c: the proposals waiting for a human, the threats; ai/trade.c: the trade offers made, the minutes short; ai/contact.c: who has met whom
+    B(g_tr_pend), B(g_tr_threat), B(g_tr_made), B(g_tr_share), B(g_tr_free), B(g_trade), B(g_haggle), B(g_mediate), B(g_lc), B(g_tsp), B(g_sch), B(g_frf), B(g_fight_obs), B(g_contact), B(g_deeds),   // ai/treaty.c: the proposals waiting for a human, the threats; ai/trade.c: the trade offers made, the minutes short; ai/landclaim.c: the AIs' claims on others' mines; ai/trespass.c: the warnings and ultimatums over trespass; ai/friendly.c: the protests over friendly fire; ai/airstrike.c: the enemy fighters' fire at its bombers, expected and taken; ai/contact.c: who has met whom
 #undef B
 };
 internal uint8_t *llm_mem_save(uint32_t *size);              // llm.c: the language model's memories (variable size)
 internal void llm_mem_load(const uint8_t *p, uint32_t size);
+internal uint8_t *talk_save(uint32_t *size);                 // chat.c: the talk with each player (the diplomacy screen's)
+internal void talk_load(const uint8_t *p, uint32_t size);
+internal uint8_t *ds_drafts_save(uint32_t *size);            // screens/diplomacy.c: the offers you wrote and haven't sent
+internal void ds_drafts_load(const uint8_t *p, uint32_t size);
+internal uint8_t *persona_set_save(uint32_t *size);          // persona_set.c: the personalities themselves
+internal void persona_set_load(const uint8_t *p, uint32_t size);
 internal uint8_t *persona_state_save(uint32_t *size);        // persona.c: the personalities' fields (let), per AI
 internal void persona_state_load(const uint8_t *p, uint32_t size);
 internal uint8_t *persona_pick_save(uint32_t *size);         // persona.c: which AI has which personality, whether the game gives them
 internal void persona_pick_load(const uint8_t *p, uint32_t size);
-// the blocks of a variable size: their own format, checked as they are read (no layout hash)
+internal uint8_t *game_rules_save(uint32_t *size);           // engine/game_rules.c: the rules of an "Age of AI" variant's game
+internal void game_rules_load(const uint8_t *p, uint32_t size);
+internal uint8_t *uc_remains_save(uint32_t *size);           // engine/collect_remains.c: the wrecks and the corpses kept
+internal void uc_remains_load(const uint8_t *p, uint32_t size);
+// the blocks of a variable size: their own format, checked as they are read (a layout hash only by k_var_types)
 internal const struct { const char *tag; uint8_t *(*save)(uint32_t *size); void (*load)(const uint8_t *p, uint32_t size); } k_var_blocks[] = {
     { "llm_memory", llm_mem_save, llm_mem_load },
+    { "talk", talk_save, talk_load },   // chat.c
+    { "drafts", ds_drafts_save, ds_drafts_load },   // screens/diplomacy.c
     { "kill_log", kill_log_save, kill_log_load },   // diplo.c
+    { "g_intel", intel_save, intel_load },   // intel.c: what each AI remembers (honest_vision) - buildings matched to their units again
+#ifndef EE_MOD_NATIVE   // (OpenEE64: a game plays its synced files, the host's - eeaimod.c game_synced_personalities)
+    { "personalities", persona_set_save, persona_set_load },   // persona_set.c - before the two that name one of them
+#endif
     { "persona_state", persona_state_save, persona_state_load },   // persona.c
     { "persona_pick", persona_pick_save, persona_pick_load },   // persona.c
+    { "game_rules", game_rules_save, game_rules_load },   // engine/game_rules.c
     { "scripts", scripts_state_save, scripts_state_load },   // test/scripts.c: the scripts, their variables, triggers and timers
+    { "remains", uc_remains_save, uc_remains_load },   // engine/collect_remains.c: the corpses kept and the wrecks going down
+};
+// the variable blocks of one type's entries: its layout hashed as a fixed block's (persist_layout.py: its typedef, the
+// types it holds and the macros of its sizes) - a save's block of another layout is not read
+internal const struct { const char *tag, *type; } k_var_types[] = {
+    { "remains", "uc_saved" },
 };
 struct persist_head { char magic[8]; uint32_t version, game_time; uint64_t ees_size; FILETIME ees_time; };
 #define PERSIST_FORMAT 2   // 1: blocks {tag[32], size, bytes}; 2: {tag[32], size, layout, bytes}
-#define PERSIST_MAX_BLOCK (64u << 20)   // more is a broken file (the largest block, g_intel, is ~0.9 MB)
+#define PERSIST_MAX_BLOCK (64u << 20)   // more is a broken file (the largest, g_intel, is 0.7 MB and 32 bytes a unit remembered)
 #include "persist_layout.h"
-internal uint32_t block_layout(const char *tag) {   // 0: no hash (k_var_blocks: their own format, checked as they are read)
+internal uint32_t block_layout(const char *tag) {   // 0: no hash (a variable block not in k_var_types: its own format, checked as it is read)
     for (size_t i = 0; i < sizeof k_layout / sizeof *k_layout; i++) if (!strcmp(k_layout[i].tag, tag)) return k_layout[i].hash;
     return 0;
+}
+// a block saved while the tables by player had another size (base/players.h: a save of before 16 players, its
+// tables 16 long - player 16 none): its entry of k_layout_era, by its size and layout (format 1: its size) -> -1 none
+internal int block_era(const char *tag, uint32_t n, uint32_t lay, int v1) {
+    for (size_t i = 0; i < sizeof k_layout_era / sizeof *k_layout_era; i++)
+        if (k_layout_era[i].load && !strcmp(k_layout_era[i].tag, tag) && k_layout_era[i].size == n && (v1 || k_layout_era[i].hash == lay)) return (int)i;
+    return -1;
 }
 
 internal int ees_stamp(const char *ees, uint64_t *size, FILETIME *t) {
@@ -123,7 +157,7 @@ internal uint8_t *persist_bytes(const struct persist_head *h, size_t *size) {
         uint32_t mn;
         uint8_t *mp = k_var_blocks[i].save(&mn);
         if (!mp) continue;
-        persist_put_block(&b, k_var_blocks[i].tag, mp, mn, 0);
+        persist_put_block(&b, k_var_blocks[i].tag, mp, mn, block_layout(k_var_blocks[i].tag));
         free(mp);
     }
     if (b.bad) { free(b.p); return NULL; }
@@ -220,12 +254,20 @@ internal void persist_blocks(const uint8_t *p, size_t len, int v1, const char *w
         len -= head;
         if (n > PERSIST_MAX_BLOCK || n > len) { broken = 1; break; }
         size_t i = 0, j = 0;
+        int e;
         while (i < sizeof k_blocks / sizeof *k_blocks && strcmp(k_blocks[i].tag, tag)) i++;
         while (j < sizeof k_var_blocks / sizeof *k_var_blocks && strcmp(k_var_blocks[j].tag, tag)) j++;
-        if (j < sizeof k_var_blocks / sizeof *k_var_blocks) { k_var_blocks[j].load(p, n); got++; }
+        if (j < sizeof k_var_blocks / sizeof *k_var_blocks && !v1 && lay != block_layout(tag)) {
+            skipped++;
+            if (g_log) fprintf(g_log, "# persist: block %s skipped (another layout)\n", tag);
+        } else if (j < sizeof k_var_blocks / sizeof *k_var_blocks) { k_var_blocks[j].load(p, n); got++; }
         else if (i < sizeof k_blocks / sizeof *k_blocks && k_blocks[i].n == n && (v1 || lay == block_layout(tag))) {
             memcpy(k_blocks[i].p, p, n);
             got++;
+        } else if (i < sizeof k_blocks / sizeof *k_blocks && (e = block_era(tag, n, lay, v1)) >= 0) {
+            k_layout_era[e].load(p);   // AN EARLIER ERA'S: its tables by player the size they had then, copied over
+            got++;
+            if (g_log) fprintf(g_log, "# persist: block %s of %d player slots taken into %d\n", tag, k_layout_era[e].slots, PLAYER_SLOTS);
         } else {
             skipped++;
             if (g_log) fprintf(g_log, "# persist: block %s skipped (%s)\n", tag, i == sizeof k_blocks / sizeof *k_blocks ?

@@ -74,6 +74,8 @@ changes the simulation: in a lockstep game different values make the PCs' games 
 
 ## Scenario editor and camera
 
+- A quit from the scenario editor (Alt+F4, Exit) no longer crashes now and then: the game deleted its communications
+  while the editor's simulation, which drains them between steps, could still be reading them (engine/clear_game.c).
 - `[editor] editor_uiscale` (own renderer, not with `editor_resolution=ee`): `ee` / `aoc` the panels, buttons and texts as large as at 800x600 / 1024x768, or any
   size as an expression of the language (`1280x720`, `aoc * 150%`), the picture still drawn at `editor_resolution`. The game is told the smaller size - its layout, its mouse and its surfaces' coordinates
   stay as they are, that size is offered to it as a display mode (it quits at a switch to a size it wasn't offered) - and the renderer's target is the
@@ -123,7 +125,9 @@ changes the simulation: in a lockstep game different values make the PCs' games 
 
 - `[general] lead_targets=1` (default): ranged units and towers aim where a moving target will be when the
   projectile comes down, not where it stood when it was fired. Before, slow projectiles (arrows, catapults,
-  cannon balls) missed nearly everything walking across their line of fire.
+  cannon balls) missed nearly everything walking across their line of fire. Uphill the game brakes a unit every other
+  step; the aim counts its mean pace there (by its speed at one moment the shot came down before or behind it). A
+  target that turns or stops while the shot is in the air is missed.
 - `[general] spread_missiles=1` (default): AA towers and other missile launchers stop wasting missiles on an
   aircraft the missiles already on their way will destroy; they take another target in range or hold the shot.
   `lead_missiles=1` (off by default) makes homing missiles intercept instead of chase.
@@ -204,6 +208,17 @@ changes the simulation: in a lockstep game different values make the PCs' games 
   and their average health as its bar; a left click keeps that kind alone selected, a right click takes it out (the
   game's own selection message, the one its control-click sends). The units inside a selected transport or building
   stay a card each (a click lets that one out). `0` = the original.
+- `[general] gather_places=1` (default): citizens right-clicked onto a silo (Granary), a mine or a forage patch all went -
+  a silo gave each a field while it had one and walked the rest to its side, a mine's or a patch's seventh and later stood
+  beside it waiting.
+  Now only the free places are filled, by the nearest of the selected citizens, and those leave the selection; the rest
+  stay selected and keep what they did, ready for the next click. Citizens still on their way count
+  as well (the game counted only those at work, so a second click filled the same places again). The populate button the
+  same: the citizens a building still lacks to be full - its next tier: a Settlement 5, a Town Center 15; a Capitol 50 -
+  go in and leave the selection, where the game sent all. One of them that gives its walk up on the way - the game's
+  movement script does, at a crowded door or with no way found, and the citizen stood before the building for good -
+  is given the command again once it stands idle, up to 5 times, unless the player has selected it again or given it
+  another order. `0` = the original.
 - `[general] transport_split=1` (default): units right-clicked onto a transport - a ship, a helicopter or a land
   transport (cargo truck, staff car, siege tower, Trojan Horse), mixed too, or a fortress. With transports of more
   than one type selected the game's command broke (it tried to load the clicked transport into another one, and
@@ -285,8 +300,11 @@ changes the simulation: in a lockstep game different values make the PCs' games 
 - `[general] land_collide=1` (default): the same for land units and hovercraft - circles as
   big as the game's size for them (a citizen 0.3 tiles, infantry 0.5, a tank 1), pushed apart gently instead of
   slowed and jumped back, a unit walking into another veers off and slides past, and a standing unit of the same
-  player steps aside. Units at work (gathering, building) are walked through as in the game, so citizens at a mine
-  don't wall it off. Units at rest drift apart too, so a crowd that stopped on one spot (after a melee fight, say)
+  player steps aside. Units at work (gathering, building) walk through others and are walked through, so nobody
+  walls off a mine or a carcass - in the game two at the same work stop each other. Gatherers who have arrived step
+  off one another, within reach of their resource; builders and repairers within their tile by the building. A citizen that finds none of the eight places round an animal's meat
+  free, and no other animal, stays with the meat while there is food in it (dll/engine/meat.c); in the game it stopped,
+  and the idle ones round the meat kept the places taken. Units at rest drift apart too, so a crowd that stopped on one spot (after a melee fight, say)
   doesn't stay one blob. Tanks through a block of standing infantry: about a quarter of the overlap, the deepest 0.79 ->
   0.24 tiles. In multiplayer every PC needs the same setting.
 - `[general] formations=1` (default; 0 the game's grid): a group sent somewhere took up the formation's grid - only 5
@@ -312,7 +330,9 @@ changes the simulation: in a lockstep game different values make the PCs' games 
   allows, so the head spreads out past the gap while the tail is still in it, given out by how far along each unit
   already is, so the ones nearest the gap go first and nobody crosses the body to a place beyond it, and a queue: each
   rank closes up behind the one ahead and moves when it moves, and the ones waiting for their turn creep on with it
-  instead of standing till their place comes to them; a column still in the gap when its head reaches the
+  instead of standing till their place comes to them; spread out again, it doesn't narrow for the same spot a
+  second time (a gap a few tiles long is a narrow at one step and passed at the next, as the measure's points
+  fall: 51 units went column, line, column three times round a wall's end); a column still in the gap when its head reaches the
   goal keeps draining through it, each unit let go to its spot once it is past the narrow (before, the march ended
   there and the units left in the gap were the game's again: single file, and some stood for good, their orders given
   up); a unit whose move the game drops in the press at a gap's mouth (it stands idle, its order gone) is sent on to
@@ -329,11 +349,19 @@ changes the simulation: in a lockstep game different values make the PCs' games 
   of losing its outer units; the formation keeps off an edge the leader's route hugs (a shore, a wood, a wall: the
   route is found for one unit) - it runs beside the route, by as much as gives every unit room, where the other side
   has it, and down the middle of a corridor narrower than itself; its rear ranks follow the path its head took, so a
-  column snakes through a channel and round its corners instead of the whole body swinging as one, and it turns on
+  column snakes through a channel and round its corners instead of the whole body swinging as one (a fleet's too,
+  with the drain and the places traded at the goal, since 2026-12-19: its column was a straight line behind the lead
+  ship that swung across the land at each bend of a strait, and its march ended as the lead arrived; units waiting
+  before a gap queue behind the one that goes in before them instead of running together at its mouth), and it turns on
   its width, not its depth; a group whose route sets out another way than straight for the point forms up facing the
   route's first stretch and sets out along its leader's route from the first step, no turn on the spot; units march as one formation when the gaps between them are under 4 tiles (their sizes
-  counted, so a fleet of large ships stays one); near the goal each goes to its own spot, and one the game gives up on
-  short of it (its route cut by its detour round a blocker) walks back to it.
+  counted, so a fleet of large ships stays one); a spot the layout puts on ground its unit can't enter, or can't
+  reach from the clicked point without leaving such ground (a ship's on the island its fleet is sent beside, a
+  soldier's in a pond, on an islet in it or behind a wall), is moved to the nearest free ground beside the spots
+  that fit - the game gave such a unit up wherever it was when the march ended; near the goal the spots are handed
+  out anew among the units of one type by where each is (the front spots to those furthest along, a row's left to
+  right as they stand: nobody crosses the others to the spot of the order's layout) and each goes to its own, and
+  one the game gives up on short of it (its route cut by its detour round a blocker) walks back to it.
   The formation goes at the slowest unit's speed, turning like a ship (no unit walks backwards in a turn: it slows
   in a turn so its outermost units keep up, eased in and out over a few seconds - a bend in the route costs a little,
   only a sustained turn the whole), facing
@@ -341,7 +369,9 @@ changes the simulation: in a lockstep game different values make the PCs' games 
   outermost unit further than `formation_wheel` tiles); a shift-queued turn within that keeps the formation. A fleet turns together: its formation swings to the
   new course at once and every ship turns on its own circle to its new place, instead of the whole fleet wheeling
   round in one wide arc; a ship ahead of its place slows for it instead of turning back, one beside it merges at a
-  shallow angle. From rest the formation is laid over the group where it fits best along the way and sets out at
+  shallow angle. From rest the formation is laid over the group where it fits best along the way (also where the
+  way first leads away from the goal: it was laid as far behind the group as the goal lay behind the way then, and
+  the group stood until its places had come up to it) and sets out at
   once: a unit standing behind its place closes on it, one standing ahead of its place faces the way and waits for
   it to come up (the inner flank of a wheel) - nobody walks back through the formation, and the slowest units are
   in their places within half the formation's depth.
@@ -359,6 +389,10 @@ changes the simulation: in a lockstep game different values make the PCs' games 
   the point: the facing of a move the game's view doesn't mark as a real drag counts as a click when within 10
   degrees of that way; a real drag's facing always wins, however near the way it points - the game marks it in the
   move's message, its together flag, the same on every PC).
+  A second right-click on the same point within 0.4 seconds (`formation_double_click=1`) sends everyone straight
+  there instead: no formation and no march, each unit by its own route at its own speed to a place in a block round
+  the point, the fastest furthest in. The second click's message carries the mark (a facing no drag gives), so every
+  PC of a multiplayer game lays it out the same; a single click, a drag and shift-queued points are untouched.
   A march goes on after a load: a saved game, a scenario played with orders given in the editor, the editor's Test
   after the scenario was read back - the units kept their orders, but the march is the mod's own and wasn't saved, and
   each unit walked to its spot on its own. Now the units whose orders are one group move's (one player's, one facing,

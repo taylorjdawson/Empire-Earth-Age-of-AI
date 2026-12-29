@@ -245,6 +245,7 @@ internal inline void ui_control_set_trigger_event(ee_ui_control *c, unsigned lon
 // what a list's selection runs, what a button's click runs (NULL none)
 internal inline void *ui_control_select_event(ee_ui_control *c) { return ui_control_trigger_event(c, value_ui_trigger_select); }
 internal inline void *ui_control_click_event(ee_ui_control *c) { return ui_control_trigger_event(c, value_ui_trigger_button_up); }
+internal inline void *ui_control_right_click_event(ee_ui_control *c) { return ui_control_trigger_event(c, value_ui_trigger_right_button_up); }   // (a dual button's)
 // a list's selection or a button's click as the player's (UIControl::FireTriggerEvent: its event queued, the UI runs it)
 internal inline void ui_control_fire(ee_ui_control *c, unsigned long code) {
     ((void (__thiscall *)(ee_ui_control *, unsigned long))*(void **)data_ui_imports_iat_control_fire_trigger_event)(c, code);
@@ -253,6 +254,8 @@ internal inline void ui_control_fire_select(ee_ui_control *c) { ui_control_fire(
 internal inline void ui_control_fire_click(ee_ui_control *c) { ui_control_fire(c, value_ui_trigger_button_up); }
 // a button's click (released over it) runs ev (an event: ui_event_own)
 internal inline void ui_button_on_click(ee_ui_control *b, void *ev) { ui_control_set_trigger_event(b, value_ui_trigger_button_up, ev); }
+// ... its right click (a dual_button_new's only)
+internal inline void ui_button_on_right_click(ee_ui_control *b, void *ev) { ui_control_set_trigger_event(b, value_ui_trigger_right_button_up, ev); }
 // a form's controls (UIForm.controls: an array by their index, controls_n long - the game setup screen's 272 controls
 // then empty slots): how many slots, the i-th (NULL an empty one)
 internal inline unsigned ui_form_control_count(const ee_ui_form *f) { return f && ui_form_get_controls(f) ? ui_form_get_controls_n(f) : 0; }
@@ -294,8 +297,10 @@ internal inline ee_ui_control *ui_form_control_by_event(const ee_ui_form *f, uns
     return NULL;
 }
 // THE GAME SETUP SCREEN (form 26 - the lobby too: built from the UI database, its controls by their index): its map
-// type list and its Cancel button, found by their events (EEUIELEGameMapType, EEUIELECancel)
+// type list, its list of game variants and its Cancel button, found by their events (EEUIELEGameMapType,
+// EEUIELEGameVariant, EEUIELECancel)
 internal inline ee_ui_control *setup_screen_map_list(const ee_ui_form *f) { return ui_form_control_by_event(f, value_ui_trigger_select, vt_eeuiele_game_map_type); }
+internal inline ee_ui_control *setup_screen_variant_list(const ee_ui_form *f) { return ui_form_control_by_event(f, value_ui_trigger_select, vt_eeuiele_game_variant); }
 internal inline ee_ui_control *setup_screen_cancel(const ee_ui_form *f) { return ui_form_control_by_event(f, value_ui_trigger_button_up, vt_eeuiele_cancel); }
 // a button (Low-Level Engine.dll's UIButton, its vtable) with its three pictures (GEBitmaps, NULL none: the pressed
 // one the normal one), not added to its form yet: id its id (ui_control.id: the form finds its group by it), index
@@ -307,6 +312,12 @@ internal inline ee_ui_control *button_new(unsigned long id, void *normal, void *
     if (!b) return NULL;
     typedef void *(__thiscall *ctor_fn)(void *, unsigned long, void *, void *, void *, const float *, ee_ui_form *, unsigned long, unsigned long);
     (*(ctor_fn *)data_ui_iat_button_ctor)(b, id, normal, focused, pressed, rect, form, index, border);
+    return b;
+}
+// a button without pictures that takes a right click too (UIDualButton: a UIButton in all else)
+internal inline ee_ui_control *dual_button_new(unsigned long id, const float rect[4], ee_ui_form *form, unsigned long index, unsigned long border) {
+    void *b = game_new(size_ui_dual_button);
+    if (b) ui_dual_button_init(b, id, NULL, NULL, NULL, (void *)rect, form, index, border);
     return b;
 }
 // a control's background: its colour (a GEColor: r, g, b floats) and opacity, by UIControl::GetBgColor and
@@ -362,24 +373,103 @@ internal inline void ui_form_place(ee_ui_form *f, float left, float right, float
     l->v[0] = left, l->v[1] = right, l->v[2] = top, l->v[3] = bottom;
     for (int i = 0; i < 4; i++) l->kind[i] = 4;
 }
-// the size it is designed for: the window's own (its controls are in the window's pixels). The gold panel's open
-// (EEUIBGenericBackground 0x63EFEC) scales its texture by the window over it - 0, a form made in code's, draws it black
+// its place set to the window's pixels left, top, right, bottom (the right and bottom ones inclusive, as a control's):
+// its fractions for the next layout and, shown, its rectangle at once. A form's rectangle is what the forms below it
+// leave out of their texts (UIManager reset_clipped_forms; the game reckons that only as forms open and close): a form
+// of the whole window let no text of the screen behind it be drawn (the player 2026-12-18) - and one the form on top
+// covers whole as that opens is closed (UIManager::RemoveClippedForms)
+internal inline void ui_form_cover(ee_ui_form *f, float left, float top, float right, float bottom) {
+    ee_window *win = game_window();
+    float w = win ? (float)window_get_width(win) : 0, h = win ? (float)window_get_height(win) : 0;
+    if (!f || w <= 0 || h <= 0) return;
+    ui_form_place(f, left / w, (right + 1) / w, top / h, (bottom + 1) / h);
+    if (ui_form_get_left(f) == left && ui_form_get_top(f) == top && ui_form_get_right(f) == right && ui_form_get_bottom(f) == bottom)
+        return;
+    static ts_cs_fn enter, leave;
+    if (!enter) enter = ts_cs_import("?Enter@TSCriticalSection@@QAEXXZ"), leave = ts_cs_import("?Leave@TSCriticalSection@@QAEXXZ");
+    ee_uim *m = (ee_uim *)ui_manager();
+    void *lock = m && enter && leave ? uim_get_draw_lock(m) : NULL;   // (the drawing reads the clip rectangles: Push's)
+    if (lock) enter(lock);
+    ui_form_set_left(f, left), ui_form_set_top(f, top), ui_form_set_right(f, right), ui_form_set_bottom(f, bottom);
+    if (lock && ui_current_form(m) == f) uim_reset_clipped_forms(m);
+    if (lock) leave(lock);
+}
+// the size it is designed for: the window's own (its controls are in the window's pixels). A panel's open
+// (EEUIBGenericBackground 0x63EFEC, ui_panel_new) scales its frame by the window over it - 0, a form made in code's,
+// draws it black
 internal inline void ui_form_set_design_size(ee_ui_form *f, int w, int h) {
     ui_form_set_designed_width(f, (uint32_t)w);
     ui_form_set_designed_height(f, (uint32_t)h);
 }
-// the game's gold panel behind it, as the message boxes have it (textures\EEGenericBack_Gold in their tint over the
-// form's whole layout; the background's constructor adds it to the form). 0: no memory
-internal inline int ui_form_gold_panel(ee_ui_form *f) {
+// a GETextureDescription as the interface's own pictures are loaded with (UIManager::LoadTexture's, the editor's)
+struct ui_texture_desc { uint32_t kind, zero, value, zero2; uint8_t flag[4]; };
+internal inline struct ui_texture_desc ui_texture_desc_of(ee_ui_form *f) {
+    return (struct ui_texture_desc){ 1, 0, uim_get_texture_desc_value(ui_form_get_manager(f)), 0, { 0, 0, 1, 1 } };
+}
+// A PANEL OF THE GAME'S behind a form's controls (EEUIBGenericBackground, as the message boxes and the setup screen's
+// options have it): rgb at opacity over its rectangle, then parts of its texture's frame (1 the edges, 2 the corner
+// ornaments: 3 theirs) - textures\EEGenericBack the setup screen's, textures\EEGenericBack_Gold the message boxes'
+// (in ui_dialog_tint). The background's constructor adds it to the form; its place the form's whole layout until
+// ui_panel_place. NULL: no memory
+internal inline ee_dialog_back *ui_panel_new(ee_ui_form *f, const char *texture, const float *rgb, float opacity, uint32_t parts) {
     ee_dialog_back *b = game_new(size_eeuib_generic_background);
-    if (!b) return 0;
-    struct { uint32_t kind, zero, value, zero2; uint8_t flag[4]; } desc = { 1, 0, uim_get_texture_desc_value(ui_form_get_manager(f)), 0, { 0, 0, 1, 1 } };
+    if (!b) return NULL;
+    struct ui_texture_desc desc = ui_texture_desc_of(f);
+    __attribute__((aligned(8))) uint8_t name[GAME_STRING_ROOM] = { 0 };
+    float rgb3[3] = { rgb[0], rgb[1], rgb[2] };
+    uint32_t op, one;
+    float f1 = 1;
+    memcpy(&op, &opacity, 4), memcpy(&one, &f1, 4);
+    ustring_init(name);
+    ustring_set(name, texture);
+    dialog_back_init(b, 0, name, &desc, ui_form_layout_at(f), f, 0, rgb3, 1, op, one, one, parts);
+    ustring_free(name);
+    return b;
+}
+// its place in window pixels (its layout's four offsets from the window's left and top edge, kind 0): its rectangle
+// made of it now and at every open and new resolution, as the form's
+internal inline void ui_panel_place(ee_dialog_back *b, float left, float top, float right, float bottom) {
+    struct { float v[4]; uint32_t kind[4]; } *l = (void *)dialog_back_layout_at(b);
+    l->v[0] = left, l->v[1] = right, l->v[2] = top, l->v[3] = bottom;
+    for (int i = 0; i < 4; i++) l->kind[i] = 0;
+    ui_background_relayout_background((ee_ui_background *)b);
+}
+// THE SCENARIO EDITOR'S PARCHMENT for a form of the mod's: the picture as the editor has it, over the whole window - a
+// part of it drawn lies on the editor's own without a seam. Nothing loaded yet. NULL: no memory
+internal inline ui_full_background *ui_parchment_new(ee_ui_form *f) {
+    ui_full_background *b = game_new(size_ui_full_background);
+    if (!b) return NULL;
     __attribute__((aligned(8))) uint8_t name[GAME_STRING_ROOM] = { 0 };
     ustring_init(name);
-    ustring_set(name, "textures\\EEGenericBack_Gold");
-    dialog_back_init(b, 0, name, &desc, ui_form_layout_at(f), f, 0, (float *)ui_dialog_tint_at(), 1, 0x3F800000u, 0x3F800000u, 0x3F800000u, 3);
+    ustring_set(name, "textures\\Scenfull");
+    ui_full_background_init(b, name, 4, 3, f, 800, 600);
     ustring_free(name);
-    return 1;
+    return b;
+}
+internal inline void ui_parchment_load(ui_full_background *b, ee_ui_form *f) {
+    struct ui_texture_desc desc = ui_texture_desc_of(f);
+    ui_full_background_load_background(b, &desc);
+}
+// a panel's open, close and draw the mod's: its class's vtable copied (a background's has 7 slots), its RTTI pointer
+// before it, into vt - the first time, own's functions put in and the class's kept in orig - and made the panel's
+#define UI_BACK_VT_ROOM 12
+struct ui_panel_calls { ui_background_open_fn open; ui_background_close_fn close; ui_background_draw_background_fn draw; };
+internal inline void ui_panel_own(void **vt, ee_dialog_back *b, const struct ui_panel_calls *own, struct ui_panel_calls *orig) {
+    if (!orig->open) {
+        memcpy(vt, *(void ***)b - 1, UI_BACK_VT_ROOM * sizeof *vt);
+        void **open = &vt[1 + slot_ui_background_open], **close = &vt[1 + slot_ui_background_close], **draw = &vt[1 + slot_ui_background_draw_background];
+        *orig = (struct ui_panel_calls){ (ui_background_open_fn)*open, (ui_background_close_fn)*close, (ui_background_draw_background_fn)*draw };
+        *open = (void *)own->open, *close = (void *)own->close, *draw = (void *)own->draw;
+    }
+    *(void ***)b = vt + 1;
+}
+// drawn anew in the next frame - with what lies over it: a menu draws only where something changed (its form's dirty
+// rectangles: the backgrounds there, then its controls), over the last picture. The scale its frame is drawn at (open
+// sets the window over the form's designed size: 1 for a form designed at the window's)
+internal inline void ui_panel_redraw(ee_dialog_back *b, ee_ui_form *f, float scale) {
+    dialog_back_set_scale_x(b, scale), dialog_back_set_scale_y(b, scale);
+    float r[4] = { dialog_back_get_bottom(b), dialog_back_get_left(b), dialog_back_get_right(b), dialog_back_get_top(b) };
+    ((void (__thiscall *)(void *, const float *, ee_ui_form *))*(void **)data_ui_imports_iat_manager_add_dirty_rectangle)(ui_form_get_manager(f), r, f);
 }
 // a control into a form made in code: into its slot (its index) and the form's group 0 (drawn and under the mouse
 // in the group's order: the later over the earlier)
@@ -452,6 +542,49 @@ internal inline void **edit_box_vtable_copy(void **vt, int room) {
 }
 // the left mouse button's release's slot in such a copy, and the box's whole text selected (what is typed next replaces it)
 internal inline void **edit_box_vtable_mouse_up(void **vt) { return &vt[1 + slot_ui_control_mouse_l_button_up]; }
+// A PICTURE OF THE MOD'S OWN PIXELS on the interface (screens/map_options.c: the map's preview; screens/terrain_colour.c:
+// the colour picker's parts): a texture of side x side made as the engine makes a font's (GEFontBitmap::
+// CreateNewFontTexture: the screen's surface, a texture of it), 32 bits a pixel, with the interface's pictures' settings
+// (UIManager::LoadTexture), and a GEBitmap that draws it - a button's picture. NULL: not made. Filled (w x h pixels,
+// 0x00RRGGBB, the top row first) into its top left corner, then drawn that corner alone, shown_w x shown_h pixels
+internal inline ee_bitmap *ui_picture_new(ee_ui_form *f, uint32_t side, ee_texture **texture) {
+    ee_uim *m = ui_form_get_manager(f);
+    ee_rasterizer *r = m ? uim_get_rasterizer(m) : NULL;
+    ee_texture_mgr *tm = r ? rasterizer_get_texture_manager(r, uim_get_screen(m)) : NULL;
+    ee_screen *scr = tm ? texture_mgr_get_screen(tm) : NULL;
+    uint32_t desc[9] = { 5, 0, 0, side, side, 0, 0, 32, 0 };   // (a texture, ARGB)
+    ee_surface *s = NULL;
+    if (!scr || screen_create_surface(scr, desc, &s) || !s) return NULL;
+    ee_texture *t = texture_mgr_make_texture(tm, s);
+    ee_bitmap *b = t ? game_new(size_ge_bitmap) : NULL;
+    if (!b) return NULL;
+    texture_set_stage_alpha_mode(t, 2, 0xFFFFFFFFu);
+    texture_set_stage_color_mode(t, 2, 0xFFFFFFFFu);
+    texture_set_stage_min_filter_mode(t, 1, 0xFFFFFFFFu);
+    texture_set_stage_mag_filter_mode(t, 1, 0xFFFFFFFFu);
+    bitmap_init(b);
+    bitmap_set_texture(b, t, uim_get_screen(m));
+    *texture = t;
+    return b;
+}
+internal inline int ui_picture_fill_wh(ee_bitmap *b, ee_texture *t, uint32_t side, const uint32_t *px, uint32_t w, uint32_t h, float shown_w, float shown_h) {
+    void *at = NULL;
+    uint32_t pitch = 0;
+    if (!b || !t || w > side || h > side || texture_lock(t, &at, &pitch) || !at) return 0;
+    for (uint32_t y = 0; y < h; y++) {
+        uint32_t *o = (uint32_t *)((uint8_t *)at + y * pitch);
+        for (uint32_t x = 0; x < w; x++) o[x] = px[y * w + x] | 0xFF000000u;
+    }
+    texture_unlock(t);
+    float ex = (float)w / (float)side, ey = (float)h / (float)side, c[4][2] = { { 0, 0 }, { ex, 0 }, { 0, ey }, { ex, ey } };
+    bitmap_set_texture_coordinates(b, c[0], c[1], c[2], c[3]);
+    bitmap_set_xy_scale(b, shown_w / (float)side, shown_h / (float)side);
+    return 1;
+}
+// ... a square one, n x n shown shown pixels wide and high
+internal inline int ui_picture_fill(ee_bitmap *b, ee_texture *t, uint32_t side, const uint32_t *px, uint32_t n, float shown) {
+    return ui_picture_fill_wh(b, t, side, px, n, n, shown, shown);
+}
 // A CONTROL'S DRAWING CUT TO A RECTANGLE (the mod's screens: a column scrolled by pixels, its rows cut at its edges):
 // set around a control's draw_polygons and draw_text - left, top, right, bottom in the interface's pixels. The own
 // renderer cuts what is drawn meanwhile (engine/render_3d.c: a scissor; it sets able), the text hook a text's rectangle

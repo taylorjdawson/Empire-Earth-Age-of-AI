@@ -31,7 +31,7 @@ unsafe struct ee_epoch_techs
 }
 
 /// a tech, tech_tree_lookup
-[c_type("ee_tech")]
+[c_type("ee_tech"), vtable((ee)0x0083085C, (aoc)0x00846150)]
 unsafe struct EETechTreeNode
 {
     /// (vf6 sets it)
@@ -84,6 +84,19 @@ unsafe struct EETechTreeNode
 
     [offset(0x24), found(v)]
     uint8* kids_begin;
+
+    /// EETechTreeNode::vf3, thiscall(node, resource 2 food .. 6 iron, maker, factor): what it costs its tree's player now,
+    /// before the Cheat's percentage (EEPlayer.adjust_cost) - the data's costs (a maker in the data's own list of prices
+    /// by maker: that list's), x the player's price factor of the type (a civilization's bonus), a Wonder's (category 4)
+    /// x 1 + record 80 for every epoch since its own; AoC x the space mines' bonus of a space yard's. Every payment
+    /// (EEPlayer::vf45) and can it pay (0x556FAA) asks it: a building site with maker 0x20, a queue with its building's
+    /// type +0x4B8
+    [slot(3), address((ee)0x005BE8B4, (aoc)0x005CEF26), vtable_site("tech_price")]
+    extern int32 price(int32 resource, int32 maker, float32 factor);
+
+    /// its research time, the data's (+0x58)
+    [slot(4), address((ee)0x005BE76B, (aoc)0x005CEE02)]
+    extern int32 research_time();
 
     /// AoC's takes an argument: called in the 2017 update only
     [address((ee)0x005BF335, (aoc)0x005CFA53)]
@@ -249,9 +262,14 @@ unsafe struct EETechTree
     extern void ui_refresh(uint8 timer);
 }
 
-/// the tech tree's epoch records, TT + 8 + epoch * 0x54
-unsafe struct ee_tt_epoch
+/// the tech tree's epoch records, TT + 8 + epoch * 0x54: nodes of their own kind
+[@base(typeof(EETechTreeNode)), c_type("ee_tt_epoch"), vtable((ee)0x00830838, (aoc)0x0084612C)]
+unsafe struct EETechTreeEpoch
 {
+    /// an epoch's research time: the data's for a human player, half of it for a computer player
+    [address((ee)0x005BD685, (aoc)0x005CE0EB), overrides(typeof(EETechTreeNode)), vtable_site("epoch_time")]
+    extern int32 research_time();
+
     /// the tech tree code's reads (unchanged)
     [offset(0x8), found(v)]
     ee_tech_data* tech_data;
@@ -263,6 +281,55 @@ unsafe struct ee_tt_epoch
     /// the tech tree code's reads (unchanged)
     [offset(0x48), found(v)]
     int32 done;
+}
+
+/// the techs of the priests and the prophets: dbtechtree.dat's ids, the same in both builds (15022 on and the last three
+/// of the priests' objects AoC's only: none in the 2017 update's tree). By their effects (dbeffects.dat): the unit's hit
+/// points, speed, range, power and what it can convert; the Temple's are its area's, which keeps calamities out
+[c_prefix("TECH")]
+enum holy_tech : int32
+{
+    /// the Priest (unit type 1)
+    priest = 1076,
+    ceremonial_burial = 2052,
+    mythology = 3070,
+    polytheism = 3071,
+    excommunication = 5061,
+    inquisition = 6018,
+    indulgences = 6060,
+    printing_press = 7083,
+    reformation = 8060,
+    missionaries = 8085,
+    religious_tolerance = 9061,
+    radio_services = 10060,
+    televangelism = 11061,
+    religious_resurgence = 12060,
+    virtual_services = 13060,
+    mind_control = 14050,
+    faith_healing = 15022,
+    /// the priest of a civilization with the power Emissaries (unit type 724)
+    emissary = 1040,
+    /// the tower that converts, of one with the power Priest Tower (unit type 752)
+    priest_tower = 1051,
+
+    /// the Prophet (unit type 216)
+    prophet = 1077,
+    mysticism = 1078,
+    sandals = 1079,
+    shamanism = 2053,
+    oracle = 4011,
+    sainthood = 5013,
+    prophecy = 5060,
+    tarot = 7060,
+    astrology = 7061,
+    occultism = 8061,
+    quantum_theology = 15023,
+
+    /// the Temple's area
+    ancestor_worship = 2051,
+    monotheism = 4060,
+    crusades = 6061,
+    sunday_school = 9060,
 }
 
 /// tech's data of the game, places in its code and numbers

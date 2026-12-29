@@ -88,6 +88,7 @@ Everything the personalities' expressions have (numbers, `70%`, texts with `{pla
 | `20s`, `19.5min` | a time - a number of seconds (`19.5min` is 1170, as `70%` is 0.7) |
 | `unit.b_guard_tower_bronze` | a unit or building type - its number and its identifier ([units.md](units.md)) |
 | `kind.towers` | one of the game's families - every type of it, whatever the epoch ([units.md](units.md)): `p3.count(kind.towers)` |
+| `gender.female`, `gender.male` | an AI's gender, as `p.gender` has it (a human's: none) - `p.gender == gender.female` |
 | `resource.gold`, `resource.all` | a resource: food, wood, stone, gold, iron (1..5), all (0) - `give(2, 500, resource.gold)` |
 | `(a: int, b: float) => value`, `(i: int) => { ... }`, `() => ...` | a function: one value after `=>`, or statements in `{ }` with `return` - its parameters with their types ("Types") |
 | `game.player(3)`, `game` | objects - "Objects" below; `player(3)` with `using aoai.game` |
@@ -104,7 +105,7 @@ Everything the personalities' expressions have (numbers, `70%`, texts with `{pla
 
 Every value has a type the check works out when the file is read - nothing to write for it: a variable has its
 `let`'s. `int` (`5`, `p.gold`, `game.minutes`), `float` (`5.0`, `.72`, `70%`, `20s`, `game.time`, an opinion), `bool`
-(`true`, `a > b`, `p.alive`), `text`, `vec2` .. `vec4`, `epoch`, `color`, `unit type` (`unit.x`, `kind.x`), lists of
+(`true`, `a > b`, `p.alive`), `text`, `vec2` .. `vec4`, `epoch`, `color`, `gender`, `unit type` (`unit.x`, `kind.x`), lists of
 one of them, records, functions, triggers, and the game's objects (player, game, slot, unit).
 
 - An int goes where a float belongs, never the other way: `let n = 5` then `n = n * 1.5` is a mistake - `int(...)`
@@ -726,16 +727,16 @@ script's names (they don't exist yet) - only its own `let`s, and the players to 
 |---|---|
 | `game.slots`, `game.slot(2)` | the players to be by number (the human and computer slots in order) - only here; `game.players` after |
 | `s.number`, `s.human` | the player it becomes; 1: a human's |
-| `s.persona = persona.fuchs` | a computer's personality: `persona.<its file>` (personalities\fuchs.eeai) - an unknown one a mistake when the file is read |
+| `s.persona = persona.livia` | a computer's personality: `persona.<its file>` (personalities\livia.eeai) - an unknown one (or an abstract family: `persona.fuchs`) a mistake when the file is read |
 | `s.color = color.red`, `= rgb(40, 200, 120)` | its colour: one of the game's, or (a computer's) its own |
 
 ```
 game.setup(() => {
-    game.slot(2).persona = persona.fuchs
+    game.slot(2).persona = persona.livia
     game.slot(3).color = rgb(40, 200, 120)
     for s in game.slots {
         if !s.human && s.number > 3 {
-            s.persona = persona.haendler
+            s.persona = persona.benedict
         }
     }
 })
@@ -747,7 +748,7 @@ scripts at the game's start now (setup=...); a dry run leaves the setup out.
 
 Only a skirmish gives its computer players personalities by itself (since 2026-11-16): a scenario's and a campaign's
 keep their own names and have none - no personality's lines, name or civilization - unless a script gives one, with the
-`persona` command: `persona(2, "fuchs")` (player 2 is personalities\fuchs.eeai from now on: its name, civilization and
+`persona` command: `persona(2, "livia")` (player 2 is personalities\livia.eeai from now on: its name, civilization and
 lines), in setup.eeai's `on_scenario()` / `on_campaign()` or a scenario's own script. A saved game keeps who had which.
 
 ## setup.eeai: every game's script
@@ -809,6 +810,10 @@ where `f` waits). Nothing is worked out a second time.
 Not saved: a function of a text (a personality's) held in a script's variable (told in the log). A script that saves
 the game in the middle of its own turn (not the pipe's `save`, which is done after it) doesn't go on after the load -
 told; what it started does. A test with its own `setup=` scripts keeps to them - the save's are left out there.
+
+The personalities go the same way (the block `personalities`, dll/voice/persona_set.c): the compiled code of every text
+they lead to, their tables, their bases and the namespaces' names (`aoai.unitkinds` ...), which a saved script asks for
+too - only the words (`aoai.word`) and the system lines are the ones of today. `persona reload` reads the files instead.
 
 `script state` (a pipe command) saves the scripts and reads them back at once, as a save and its load do; `script
 state save <file>` / `script state load <file>` (a path without spaces) carry them from one game to another.

@@ -598,6 +598,9 @@ internal void in_draw(const in_ctx *c, void *tex, vec3 col, float alpha, const D
 internal int g_uh_on;   // render_units.c: a broken ship's half is drawn - its parts are its own (uh_part)
 internal int g_uh_take;   // ... its parts being taken: every model of the walk let through the view's test
 internal int uh_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex, const in_pose *p, const D3DMATRIX *world);
+internal int g_smd_on;   // render_units.c: a wreck with fallen masts is drawn (smd_part)
+internal int smd_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex, const in_pose *p, const D3DMATRIX *world);
+internal const float *ub_draped(const float *va, const ee_material *mat, uint32_t *n);   // render_units.c: a debris' part laid on the ground
 internal void in_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex, const in_pose *p, const D3DMATRIX *world, const WORD *idx, DWORD ni) {
     if (g_kt_cap) { kt_capture(m, mat, tex, p, world, idx, ni); return; }
     if (g_in_capture) {
@@ -605,6 +608,7 @@ internal void in_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex,
         if (g_in_capture == 1) return;
     }
     if (g_uh_on && uh_part(c, m, mat, tex, p, world)) return;
+    if (g_smd_on && smd_part(c, m, mat, tex, p, world)) return;
     if (!ni) return;
     uint32_t n = material_get_vertex_count(mat), first = material_get_vertex_first(mat);
     ee_vertices **fr = model_get_vertices(m);
@@ -612,6 +616,8 @@ internal void in_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex,
     const float *pa = (p->va ? p->va : (const float *)vertices_get_data(fr[p->frame])) + first * 8;
     // (a kept tree taken into a chunk: both frames whatever its sway now - the chunk's sway is the clock's, later)
     const float *pb = frac != 0 || g_tc_cap ? (const float *)vertices_get_data(fr[p->next]) + first * 8 : pa;
+    const float *draped = p->va ? ub_draped(p->va, mat, &n) : NULL;
+    if (draped) pa = pb = draped, idx = dr_order(), ni = n;
     g_in_cap_m = m, g_in_cap_mat = mat;
     in_draw(c, tex, material_get_colour(mat), p->alpha * material_get_alpha(mat), world, pa, pb, frac, n, idx, ni, IN_FILL);
     g_in_cap_m = NULL, g_in_cap_mat = NULL;
@@ -657,6 +663,36 @@ internal uint32_t in_lod(const in_ctx *c, ee_model *m, float *t, float s) {
     uint32_t lod = (uint32_t)lrintf(k);
     return lod >= lods - 1 ? lods - 1 : lod;
 }
+// A TURRET OFF ITS HULL (collect_remains_machines.c ITS TURRET): a record's part drawn as if the record stood elsewhere
+internal const ee_model *g_in_loose;   // the part (render_units.c ud_draw: the record drawn's; NULL none)
+internal const float *g_in_seat;       // ... where the record would stand for it
+internal void in_loose(const float *outer, float *t) {   // t, the part's place with the record at outer, moved there
+    float back[16] = { outer[0], outer[4], outer[8], 0, outer[1], outer[5], outer[9], 0, outer[2], outer[6], outer[10], 0, 0, 0, 0, 1 }, on[16], to[16];
+    for (int r = 0; r < 3; r++) back[r * 4 + 3] = -(back[r * 4] * outer[3] + back[r * 4 + 1] * outer[7] + back[r * 4 + 2] * outer[11]);
+    in_mul(back, t, on), in_mul(g_in_seat, on, to);
+    memcpy(t, to, sizeof to);
+}
+// ... its faces from both sides: a turret has no bottom, nobody saw it from under - blown off and lying on its side only
+// its edges were drawn, like a wire. Each list of triangles *ni long with every one a second time the other way round, made
+// once and kept (the instances' index lists are told by their address); the list itself when the table is full
+#define IN_BOTH 64
+internal const WORD *in_both_sides(const WORD *idx, DWORD *ni) {
+    static struct { const WORD *src; DWORD n; WORD *out; } kept[IN_BOTH];   // out: the list, then its faces turned round
+    DWORD n = *ni;
+    for (int i = 0; i < IN_BOTH; i++) {
+        if (kept[i].src && (kept[i].src != idx || kept[i].n != n)) continue;
+        if (!kept[i].src || memcmp(kept[i].out, idx, n * sizeof *idx)) {   // (its memory may hold another model's list now)
+            WORD *out = kept[i].src ? kept[i].out : malloc(2 * n * sizeof *out);
+            if (!out) return idx;
+            memcpy(out, idx, n * sizeof *out);
+            for (DWORD t = 0; t + 2 < n; t += 3) out[n + t] = idx[t], out[n + t + 1] = idx[t + 2], out[n + t + 2] = idx[t + 1];
+            kept[i].src = idx, kept[i].n = n, kept[i].out = out;
+        }
+        *ni = 2 * n;
+        return kept[i].out;
+    }
+    return idx;
+}
 // a model and what hangs on it (parent: its parent's transformation, pscale its size; r: a record the mod draws, NULL
 // for the game's draw, which set the model)
 internal void in_node(const in_ctx *c, ee_model *m, const float *parent, float pscale, const in_rec *r, int depth) {
@@ -667,7 +703,11 @@ internal void in_node(const in_ctx *c, ee_model *m, const float *parent, float p
     if (r) {
         float l[16];
         in_local(m, parent ? model_outer_at(m) : r->outer, s, p, l);
-        if (parent) { s *= pscale; in_mul(parent, l, t); }
+        if (parent) {
+            s *= pscale;
+            in_mul(parent, l, t);
+            if (m == g_in_loose) in_loose(r->outer, t);
+        }
         else memcpy(t, l, sizeof t);
     } else if (parent) { s *= pscale; g_in.apply(parent, model_transform_at(m), t); }
     else memcpy(t, model_transform_at(m), sizeof t);
@@ -683,8 +723,10 @@ internal void in_node(const in_ctx *c, ee_model *m, const float *parent, float p
         for (uint32_t i = 0, nm = model_get_material_count(m); i < nm; i++) {
             ee_material *mat = mats[i];
             uint32_t tris = material_lod_count(mat, lod);
-            if (tris || g_kt_cap || g_uh_on) in_part(c, m, mat, r && !r->mat_tex ? in_tex(r, mat, i, depth) : material_get_textures(mat)[c->screen], p, &world,
-                              indices + material_lod_first(mat, lod) * 3, tris * 3);
+            const WORD *idx = indices + material_lod_first(mat, lod) * 3;
+            DWORD ni = tris * 3;
+            if (parent && m == g_in_loose && ni) idx = in_both_sides(idx, &ni);
+            if (tris || g_kt_cap || g_uh_on) in_part(c, m, mat, r && !r->mat_tex ? in_tex(r, mat, i, depth) : material_get_textures(mat)[c->screen], p, &world, idx, ni);
         }
     }
     ee_model **ch = model_get_children(m);

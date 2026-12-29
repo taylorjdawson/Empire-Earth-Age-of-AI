@@ -212,7 +212,7 @@ internal const char k_rd3_shader[] =
     " float4 vp; row_major float4x4 shm; float4 shk; float4 shp; float4 shx; float4 shy; float4 shz; float4 shl; float4 shs; float4 sha; float4 shf; };\n"
     "cbuffer p : register(b1) { int4 op; int4 aop; float4 fogc; float4 tf; float4 misc; float4 pshk; float4 shd; float4 sht;"
     " float4 shh; float4 wat; float4 sea; float4 wop; float4 wfc; float4 rfa; float4 rfb; float4 wav; float4 cau; float4 cat; row_major float4x4 shb; float4 shn[4]; float4 shq; };\n"
-    "cbuffer g : register(b3) { float4 gnd; float4 gla; float4 gld[8]; float4 glc[8]; float4 gbl; float4 gov; float4 grl; float4 gol[6]; };\n"   // the ground from the map (render_ground.c): on, the wobble's phase and strength, all seen; the game's lights: ambient and how many, toward each, each's colour; its borders: on, soft, noise's share, noise per tile; the overlay's levels, how many (x), and the water surface's strength (y: the ground's waterline); the relief: a full brightness's height in tiles (0 none), a slice's texels across; each overlay level's origin, its share a tile, the share its tiles take (RG_OV_LEVELS)
+    "cbuffer g : register(b3) { float4 gnd; float4 gla; float4 gld[8]; float4 glc[8]; float4 gbl; float4 gov; float4 grl; float4 gol[6]; float4 gck[5]; };\n"   // the ground from the map (render_ground.c): on, the wobble's phase and strength, all seen; the game's lights: ambient and how many, toward each, each's colour; its borders: on, soft, noise's share, noise per tile; the overlay's levels, how many (x), and the water surface's strength (y: the ground's waterline); the relief: a full brightness's height in tiles (0 none), a slice's texels across; each overlay level's origin, its share a tile, the share its tiles take (RG_OV_LEVELS)
     "Texture2D<float> gf : register(t7);\n"   // its cells' sight: 0, a half, all
     "Texture2DArray<float> ght : register(t13);\n"   // the ground's textures' heights, a slice each material (render_ground.c rgb_height)
     "Texture2D<uint4> gtq : register(t18); Buffer<float> gmn : register(t19); SamplerState ghw : register(s3);\n"   // a tile's corners' materials, a material's share a tile (render_ground.c rg_quad); repeating
@@ -220,6 +220,7 @@ internal const char k_rd3_shader[] =
     "Texture2D gcc : register(t21);\n"   // the map's points' colours, alpha 1 the water's by depth (render_ground.c THE CORNERS' COLOURS; with gtq)
     "Texture2DArray gom : register(t15);\n"   // the overlay's pictures of the ground, a slice a level, the finest first (premultiplied; render_ground.c THE OVERLAY'S LEVELS, gol)
     RD3_OV_AT_HLSL
+    "Texture2DArray rkp : register(t31); Texture2DArray rkg : register(t32); SamplerState rks : register(s4);\n"   // the cliffs' rock (render_rock.c): the two pictures, alpha the order they freeze in, the ice painted on each; the map's points; repeating
     "Texture2D wnx : register(t14);\n"   // the water's: its animation's next frame, blended in by gbl.y (render_ground.c rg_water_blend)
     "cbuffer e : register(b2) { float4 edp; };\n"   // which part of a texture this draw is (render_frame.c rf_edges); y: by the material's alpha too (render_oit.c)
     "cbuffer wp : register(b5) { float4 wsp; };\n"   // x: which side of the water's level this draw is, 1 under it, -1 not; z: the split that much higher; w: 1 not bent by the vertex shader (render_frame.c rf_water_part)
@@ -414,6 +415,71 @@ internal const char k_rd3_shader[] =
     " return float2(dw.x * wy.y - wy.x * dw.y, wx.x * dw.y - dw.x * wx.y) / det; }\n"
     "float2 wclamp(float2 q) { float l = length(q); return l > 48 ? q * (48 / l) : q; }\n"
     "float2 wpix(float2 dw, float2 wx, float2 wy) { return wclamp(wpixu(dw, wx, wy)); }\n"
+    // THE CLIFFS' ROCK AND FROST (render_rock.c): the colour at the place uv (dx, dy a pixel) of the picture k, at the point p of
+    // the map, n its normal there, sk how much the water takes of its detail. The rock's values read between the map's points at
+    // a place up to 2.5 tiles off by noise; u the picture's brightness, 0.5 its mean; the frost's share by the temperature at this
+    // height (gc_cooling), a wider step between frozen and not the smaller the picture is drawn - a pixel then has the share
+    "float3 rkr(float u, float3 a, float3 b, float3 c) { return u < 0.5 ? lerp(a, b, u * 2) : lerp(b, c, u * 2 - 1); }\n"
+    // ... a layer of rock at the grid's place q: i counts the bands from the sea up - the first layer, the second, the third, then
+    // the second and the third in turn, or (over 0) the third on; rest the picture's own colours, tp the second tone's share, bd the thin bands
+    "float3 rkl(float2 q, int i, float over, float u, float3 rest, float tp, float bd) { float L = 1 + 4 * (i <= 0 ? 0 : i > 2 && over < 0.5 ? 2 : 1 + ((i - 1) & 1));"
+    " float4 d = rkg.SampleLevel(ghw, float3(q, L), 0), m = rkg.SampleLevel(ghw, float3(q, L + 1), 0); float3 l = rkg.SampleLevel(ghw, float3(q, L + 2), 0).rgb;"
+    " return (rkr(u, d.rgb, m.rgb, l) + rest * d.w) * lerp(float3(1, 1, 1), rkg.SampleLevel(ghw, float3(q, L + 3), 0).rgb, tp) * (1 + m.w * bd); }\n"
+    // THE WEATHER ON THE ROCK o (the player 2026-12-19: "in colod weather the rock is wet and icy, turning its a bit darker. in hot
+    // dry its dusty etc."), by the temperature T at this height and the moisture W (under 0: the moons, no weather), a
+    // strength: wet where it is about freezing - meltwater, none in the deep cold nor where no rain falls - and where it is hot and
+    // rainy, darker and its colour fuller - a dark rock the less, it would be black -, in streaks: noise over the map alone, so that it runs down a steep face;
+    // moss where it is rainy and not cold, in the dark cracks and on the ledges (e: how much of one the picture and the ground have
+    // here) in patches; dust where it is hot and dry, the sand's colour and the rock's own, on the ledges and the flatter
+    // faces - the steep ones keep their dark and light
+    "float3 rkw(float3 o, float2 q, float3 p, float T, float W, float u, float e, float nz, float a) { [branch] if (a <= 0 || W < 0) return o;"
+    " float C = smoothstep(0.12, -0.15, T) * smoothstep(-0.95, -0.5, T) * smoothstep(0.08, 0.3, W), M = smoothstep(0.46, 0.7, W) * smoothstep(-0.25, 0.2, T);"
+    " float D = smoothstep(0.12, 0.5, T) * smoothstep(0.55, 0.36, W), R = max(C, M * (0.35 + 0.4 * smoothstep(0.2, 0.6, T))), l = dot(o, float3(0.299, 0.587, 0.114));"
+    " [branch] if (R > 0) { float r = a * R * (0.4 + 0.6 * smoothstep(0.4, 0.62, gbn(p.xy * 2.3 + 13.1) * 0.6 + gbn(p.xy * 5.1 + 3.7) * 0.4));"
+    "  o = max(0, lerp(l, o, 1 + 0.3 * r)) * (1 - r * lerp(0.14, 0.32, smoothstep(0.08, 0.4, l))); }"
+    " [branch] if (M > 0) { float m = (gbn(p.xy * 0.5 + 61) - 0.5) * 0.9 + (gbn(p.xy * 1.9 + 29) - 0.5) * 0.6 + (nz - 0.7) * 0.8 - u * 1.2;"
+    "  o = lerp(o, float3(0.4, 0.47, 0.2) * (0.35 + 1.1 * l), a * 0.6 * M * smoothstep(0.08, 0.5, m)); }"
+    " [branch] if (D > 0) { float3 s = lerp(float3(0.86, 0.7, 0.49), rkg.SampleLevel(ghw, float3(q, 2), 0).rgb * 1.15, 0.4);"
+    "  float d = 0.06 + 0.52 * smoothstep(0.6, 1.05, e + (gbn(p.xy * 0.7 + 83) - 0.5) * 0.5); o = lerp(o, s * (0.42 + 0.95 * l), a * D * d); }"
+    " return o; }\n"
+    "float3 rock(float2 uv, float2 dx, float2 dy, uint k, float3 p, float3 n, float sk) { float4 b = rkp.SampleGrad(rks, float3(uv, k), dx, dy);"
+    " if (sk > 0) b = lerp(b, rkp.SampleLevel(rks, float3(uv, k), 8), sk);"
+    " float2 q = p.xy + (float2(gbn(p.xy * 0.35), gbn(p.xy * 0.35 + float2(31.7, 11.3))) - 0.5) * 5;"
+    " q = clamp(q * gck[0].y + 0.5, 0.5, gck[0].w - 0.5) / gck[0].w;"
+    " float4 A = rkg.SampleLevel(ghw, float3(q, 0), 0);"
+    " float y = dot(b.rgb, float3(0.299, 0.587, 0.114)), u = (y - 0.608) * 1.0366; float3 own = rkr(saturate(u + 0.5), gck[2].rgb, gck[3].rgb, gck[4].rgb);"
+    // the rock's second tone in soft patches of one to five tiles, over the picture's darker stones first
+    " float bl = dot(rkp.SampleLevel(rks, float3(uv, k), 4).rgb, float3(0.299, 0.587, 0.114));"
+    " float tp = smoothstep(0.32, 0.8, gbn(p.xy * 0.22 + 7.7) * 0.65 + gbn(p.xy * 0.9 + 23) * 0.35 + (0.608 - bl) * 2);"
+    // THE LAYERS: the height in steps over the sea, the region's shift, tilted and waved by noise over 20 and 3 tiles, the
+    // stones of the picture whole on either side. Layer j starts at a height of its own, j steps of 3.4 and a noise over 22
+    // tiles - up to 0.8 of a step off -, the highest that has started is seen: so a layer is as thick as it comes, and where the
+    // next one starts under it, it has run out to a point and the rocks over and under it meet. In quiet stretches (40
+    // tiles) the third and its repeats start later still, the second goes on alone. (The player 2026-12-19: "more varirety in
+    // height, including section where a layer fades out fully".) The edge to the one under it: an eighth of a step
+    " float h = p.z * gck[0].z + A.z + (gbn(p.xy * 0.05 + 3.1) - 0.5) * 5 + (gbn(p.xy * 0.3 + 9.4) - 0.5) * 1.6 + (0.608 - bl) * 4;"
+    " float lu = h * 0.29, lm = 1; int ia = 1, ib = -99; [branch] if (A.w > -0.99) { ia = -99; float qt = 1.3 * smoothstep(0.42, 0.72, gbn(p.xy * 0.026 + 51.7));"
+    "  for (int j = 0; j < 5; j++) { int c = (int)floor(lu + 0.8) - j; float B = c + clamp((gbn(p.xy * 0.045 + c * 17.31) - 0.5) * 2.8, -0.8, 0.8) + ((c & 1) ? 0 : qt);"
+    "   if (lu > B) { if (ia == -99) { ia = c; lm = lu - B; } else if (ib == -99) ib = c; } } }"
+    " float bd = gbn(float2(h * 3.1, dot(p.xy, float2(0.11, 0.07)))) * 2 - 1;"
+    " float3 o = rkl(q, ia, A.w, saturate(u + 0.5), b.rgb - own, tp, bd);"
+    " [branch] if (lm < 0.13) o = lerp(rkl(q, ib, A.w, saturate(u + 0.5), b.rgb - own, tp, bd), o, smoothstep(0, 0.13, lm));"
+    " float T = A.x - max(0, p.z * gck[0].z - 5) * 0.07 * (1 - 0.67 * smoothstep(0, 0.6, A.x));"
+    " o = rkw(saturate(o), q, p, T, A.y, u, b.a + (n.z - 0.6) * 0.5, n.z, gck[1].y * saturate(p.z * gck[0].z * 2));"
+    " float lo = smoothstep(0, 0.8, p.z * gck[0].z), f = lo * (gck[1].x >= 0 ? gck[1].x : 0.9 * smoothstep(0.15, 1.15, -T));"
+    // (the brightest faces have e over 0 at f = 0 already: from there to a little over freezing, and down to the water, their
+    // patches shrink to nothing (lo) - they ended in a straight line along the height, the player 2026-12-20: "the cuttof
+    // for ice is very noticable")
+    " lo *= gck[1].x >= 0 ? smoothstep(0, 0.1, f) : smoothstep(-0.12, 0.24, -T);"
+    " float w = lerp(0.07, 0.5, saturate(log2(max(length(dx), length(dy)) * 256) / 6)), e = b.a + (n.z - 0.6) * 0.5 + (gbn(p.xy * 0.6) - 0.5) * 0.4 - 1 + f - 0.5 * (1 - lo);"
+    // thin rime round it, the rock through it, then the ice, its own bumps the rock's
+    " float g = (0.35 * smoothstep(-0.22 - w, 0.05, e) + 0.6 * smoothstep(-w, w, e)) * smoothstep(0, 0.25, lo);"
+    // the frozen rock bluer, as the game's winter cliffs; the frost from blue ice to white snow, by patches of a few tiles
+    // and by the thickness; on it the ice the game painted, its pools and icicles
+    " o *= lerp(float3(1, 1, 1), float3(0.86, 0.97, 1.06), saturate(f * 2));"
+    " float v = saturate((gbn(p.xy * 0.22 + 5.3) - 0.5) * 1.6 + (gbn(p.xy * 0.9 + 41) - 0.5) * 0.7 + smoothstep(0.3, 0.9, y) * 0.7 + e * 0.5);"
+    " o = lerp(o, lerp(float3(0.64, 0.8, 0.87), float3(0.93, 0.96, 0.97), v) * (0.5 + 0.5 * smoothstep(0.2, 0.85, y)), g);"
+    " float4 c = rkp.SampleGrad(rks, float3(uv, k + 2), dx, dy) * (smoothstep(0.03, 0.15, f) * (1 - sk)); return o * (1 - c.a) + c.rgb; }\n"
     // a ship's filled bottom: one texel of its hull, whole - stretched between its rim's own places in the texture it took
     // in what lay between them, the sails' and the rigging's clear parts too (the player, 2026-11-13: "the undersides of the
     // ships render quite messy, partly picking up transparent section of the texture")
@@ -462,8 +528,13 @@ internal const char k_rd3_shader[] =
     // after it, from the chunks behind, showed black through it where the game draws all faces first
     " if (i.gt.a < -0.5 && x.a < 0.25) discard;"
     // the seabed loses its texture's detail with the depth, keeping its colour: toward the texture's last mip level
-    " if (sea.x > 0 && shd.x == 1 && i.w.z < sea.z && i.gt.a >= 0) x.rgb = lerp(x.rgb, t.SampleLevel(s, i.t, 8).rgb,"
-    "  sea.x * (1 - exp(-(sea.z - i.w.z) * sea.y)));"
+    " float sk = sea.x > 0 && shd.x == 1 && i.w.z < sea.z && i.gt.a >= 0 ? sea.x * (1 - exp(-(sea.z - i.w.z) * sea.y)) : 0;"
+    " if (sk > 0) x.rgb = lerp(x.rgb, t.SampleLevel(s, i.t, 8).rgb, sk);"
+    // the cliffs' rock and frost (render_rock.c): a cliff's piece known by its mark, its quarter of the whole picture; a
+    // CliffRock's colour type (a tan its rock has already) only as bright
+    " [branch] if (gck[0].x > 0 && gnd.x == 1 && (i.gm & 2047) > 0 && i.gt.a >= 0) { uint ck = (uint)gmn[(uint)gck[0].x + (i.gm & 2047) - 1];"
+    "  if (ck > 0) { ck--; x.rgb = rock((frac(i.t) + float2(ck & 1, (ck >> 1) & 1)) * 0.5, gdx * 0.5, gdy * 0.5, (ck >> 2) & 1, i.gw.xyz, normalize(i.gnn), sk);"
+    "   if (ck & 8) c.rgb = d.rgb = dot(d.rgb, float3(0.299, 0.587, 0.114)); } }"
     " if (op.x != 1) { c.rgb = top(op.x, arg(op.y, x, d), arg(op.z, x, d)).rgb;"
     "  if (aop.x != 1) c.a = top(aop.x, arg(aop.y, x, d), arg(aop.z, x, d)).a; }"
     // the relief (render_ground.c THE RELIEF): the ground's normal bent by its texture's slopes here (a slice's texel to a
@@ -971,6 +1042,7 @@ internal volatile LONG g_rp_state;   // the pipe's rprobe (below)
 internal volatile LONG g_rwl_writes;   // writes to the world ended, any holder's (rd_hook_write_unlock): its readers tell a change
 internal volatile int g_rwl_writes_on;   // ... counted: the world's lock known (the frame's first wait for it)
 #endif
+#include "render_drape.c"     // an earthquake's cracks and debris cut along the ground's edges, so all of them lies on it
 #include "render_ground.c"    // the ground from the map itself, on the GPU (the own renderer's only ground)
 #include "render_fxaa.c"      // the picture's sharpness ([display] antialias, anisotropy)
 #ifdef _WIN32
@@ -1494,14 +1566,59 @@ internal int g_rwl_read_depth;
 internal rd_rwl_fn g_rwl_runlock;
 internal int g_rwl_pass;   // a frame during a step: the world's lock passed over (rd_hook_graphics_update)
 internal volatile LONG g_rwl_writers, g_rwl_claim;   // the frame's decision against the writers (rd_hook_write_lock)
+// The mod's work between two steps (test/control.c safe_point) runs inside the steps' lock, first thing once they have
+// it: g_rwl_step_in. What it calls of the game may ask for the same lock again, which waits for itself for good (the
+// lock doesn't nest): the thread in it passes over the lock it holds (g_rwl_in, g_rwl_in_thread).
+internal void (*g_rwl_step_in)(void);
+internal int g_rwl_step_seen;   // the steps' lock comes through the hook (safe_point hands itself over only then)
+internal void *volatile g_rwl_in;
+internal DWORD g_rwl_in_thread;
+internal inline int rwl_is_in(const void *lock) { return lock == g_rwl_in && GetCurrentThreadId() == g_rwl_in_thread; }
 internal void __thiscall rd_hook_read_unlock(void *lock) {
+    if (rwl_is_in(lock)) return;
     if (g_rwl_pass && lock == g_rwl_world && GetCurrentThreadId() == g_rd_thread) return;
     if (GetCurrentThreadId() == g_rd_thread && g_rwl_read_depth > 0 && --g_rwl_read_depth == 0)
         g_rwl_read_qpc += qpc_ticks() - g_rwl_read_at;
     g_rwl_runlock(lock);
 }
+// THE STEP'S PAUSES FOR THE READERS: a step holds the world for its whole work - in a big late game 40-48 s of every
+// minute, single steps up to 1.9 s (the player's 264-minute game with 5 AIs, 2026-12-23: "it hard to click butons or
+// even just select units"). The interface's thread reads the world some 125 times a second for 0.04 ms each, and each
+// of those reads waited for the step: 75% of its time (a copy of the autosave). So the step pauses for them: after a
+// unit's whole step (rd_hook_unit_step - between two of them nothing is half done), when a reader of another thread
+// waits and the step has held the world RWL_PAUSE_MS, it lets go and takes it again at once - the reader waiting gets
+// in first (the lock's event releases the thread that waits on it), and the step's write waits for its unlock. No
+// writer comes in between: each counts itself (g_rwl_wany) before it takes the world and waits while a pause is under
+// way (g_rwl_pausing), and a pause begins only with the step's own count alone (each sees the other's mark - both are
+// interlocked). The pause bypasses the mod's own lock bookkeeping: for it the step still holds the world.
+// Measured on the player's autosave at speed 1.5 (3 game minutes, the minute's line): the other threads waited about 45 s of
+// every minute without the pauses (a measuring build of the one before), 32 s with a pause after 4 ms, 10.5 s after
+// 1 ms (some 19000 pauses a minute) - the same game step for step in all three, at the same pace. The longest waits
+// left (about 200 ms) are the steps' work outside the units' loop.
+#define RWL_PAUSE_MS 1
+internal volatile LONG g_rwl_rwait;     // other threads' reads of the world waiting (not the frame's: it draws during a step)
+internal volatile LONG g_rwl_wany;      // the world's writers in or waiting, the step's own among them
+internal volatile LONG g_rwl_pausing;   // a step's pause under way
+internal __thread int t_rwl_wcounted;   // this thread's write of the world counted in g_rwl_wany
+internal DWORD g_rwl_step_holder;       // the thread whose step holds the world (rd_hook_write_lock), 0: none
+internal LONGLONG g_rwl_pause_at;       // the step's hold since its write or its last pause
+internal LONG g_rwl_pauses;             // for the minute's line
+internal LONGLONG g_rwl_rwait_qpc, g_rwl_rwait_max;   // the other threads' time waiting to read the world, the longest
+internal LONG g_rwl_rreads;
 internal void __thiscall rd_hook_read_lock(void *lock) {
-    if (GetCurrentThreadId() != g_rd_thread) { g_rwl_read(lock); return; }
+    if (rwl_is_in(lock)) return;
+    if (GetCurrentThreadId() != g_rd_thread) {
+        if (lock != g_rwl_world || !lock) { g_rwl_read(lock); return; }
+        LONGLONG t0 = qpc_ticks();
+        InterlockedIncrement(&g_rwl_rwait);
+        g_rwl_read(lock);
+        InterlockedDecrement(&g_rwl_rwait);
+        LONGLONG w = qpc_ticks() - t0;
+        g_rwl_rwait_qpc += w;   // (several threads may add at once: a count for the log)
+        if (w > g_rwl_rwait_max) g_rwl_rwait_max = w;
+        g_rwl_rreads++;
+        return;
+    }
     if (g_rwl_pass && lock == g_rwl_world) return;
     LONGLONG t0 = qpc_ticks();
     g_rwl_read(lock);
@@ -1550,6 +1667,7 @@ internal volatile LONG g_rwl_nonstep, g_uc_in_during;
 internal int g_rwl_nonstep_held;   // the holder of the write lock is one (only the holder writes it)
 internal int g_rwl_during_handoff; // while such updates run: the picture goes this long (ms) without a full update before a hand-off (0: they don't run)
 internal void __thiscall rd_hook_write_lock(void *lock) {
+    if (rwl_is_in(lock)) return;
     int other = lock == g_rwl_world && GetCurrentThreadId() != g_rd_thread;
     int nonstep = other && (uintptr_t)__builtin_return_address(0) != (uintptr_t)engine_display_step_write_return_at();
     if (nonstep) {
@@ -1563,7 +1681,18 @@ internal void __thiscall rd_hook_write_lock(void *lock) {
         g_rwl_handoffs++;
         g_rwl_handoff_qpc += qpc_ticks() - t0;
     }
+    // ... and a step lets the other threads' writes waiting (the player's input: a click, an order, the pause) in first:
+    // a simulation that is behind takes the lock again the moment its last step let go (a critical section is no
+    // queue), and their write waited through step after step (the player's game at 299 min: 59 s of the minute held,
+    // "i cant even pause the game")
+    if (other && !nonstep && lock == g_rwl_world)
+        for (DWORD t0 = GetTickCount(); g_rwl_nonstep > 0 && GetTickCount() - t0 < RWL_CLAIM_MS;) Sleep(0);
     LONGLONG w0 = other ? qpc_ticks() : 0;
+    if (lock == g_rwl_world && lock && !t_rwl_wcounted) {   // (a writer's mark against the step's pauses: above)
+        t_rwl_wcounted = 1;
+        InterlockedIncrement(&g_rwl_wany);
+        while (g_rwl_pausing) Sleep(0);
+    }
     if (other) {
         InterlockedIncrement(&g_rwl_writers);
         for (DWORD t0 = GetTickCount(); g_rwl_claim && GetTickCount() - t0 < RWL_CLAIM_MS;) Sleep(0);
@@ -1578,6 +1707,14 @@ internal void __thiscall rd_hook_write_lock(void *lock) {
         g_rwl_write_ret = (uintptr_t)__builtin_return_address(0);
         g_sim_thread = GetCurrentThreadId();
     }
+    if ((uintptr_t)__builtin_return_address(0) != (uintptr_t)engine_display_step_write_return_at()) return;
+    if (lock == g_rwl_world) g_rwl_step_holder = GetCurrentThreadId(), g_rwl_pause_at = g_rwl_write_at;
+    g_rwl_step_seen = 1;
+    if (!g_rwl_step_in) return;
+    g_rwl_in_thread = GetCurrentThreadId();
+    g_rwl_in = lock;
+    g_rwl_step_in();
+    g_rwl_in = NULL;
 }
 // A load from an action (the editor's quick load, its undo): the map goes away under the frame, whose draws read it with
 // no lock held (the water's rows: a crash in two of two). While it is rebuilt no frame begins (the picture stands, the
@@ -1603,6 +1740,7 @@ internal void rd_draw_out(int world) {   // RO_DRAW's end: out of the counts rd_
 }
 internal void collect_copy_written(uintptr_t ret);   // collect_copy.c: the units' copy of the world at a write's end
 internal void __thiscall rd_hook_write_unlock(void *lock) {
+    if (rwl_is_in(lock)) return;
     if (lock == g_rwl_world) InterlockedIncrement(&g_rwl_writes);
     if (lock == g_rwl_world && g_rwl_counted) collect_copy_written(g_rwl_write_ret);
     if (lock == g_rwl_world && g_rwl_counted) {
@@ -1610,6 +1748,7 @@ internal void __thiscall rd_hook_write_unlock(void *lock) {
         InterlockedDecrement(&g_rwl_writers);
         if (g_rwl_nonstep_held) { g_rwl_nonstep_held = 0; InterlockedDecrement(&g_rwl_nonstep); }
     }
+    if (lock == g_rwl_world && GetCurrentThreadId() == g_rwl_step_holder) g_rwl_step_holder = 0;
     if (lock == g_rwl_world && g_rwl_write_at) {
         LONGLONG h = qpc_ticks() - g_rwl_write_at;
         g_rwl_held_qpc += h;
@@ -1626,6 +1765,29 @@ internal void __thiscall rd_hook_write_unlock(void *lock) {
         }
     }
     g_rwl_wunlock(lock);
+    if (lock == g_rwl_world && t_rwl_wcounted) { t_rwl_wcounted = 0; InterlockedDecrement(&g_rwl_wany); }
+}
+// The step's pause (above): after a unit's step, on the step's thread, with a reader of another thread waiting.
+// RWL_PAUSE_SPIN_MS: how long the step waits for the readers counted to come in (one between its count and its wait
+// for the lock isn't released by the unlock yet) - their reads then take the lock's write after them.
+#define RWL_PAUSE_SPIN_MS 2
+internal void rwl_step_pause(void) {
+    void *lock = g_rwl_world;
+    if (!lock || g_rwl_in || GetCurrentThreadId() != g_rwl_step_holder) return;
+    LONGLONG now = qpc_ticks();
+    if (now - g_rwl_pause_at < rd_qpc_ms(RWL_PAUSE_MS)) return;
+    InterlockedExchange(&g_rwl_pausing, 1);
+    if (g_rwl_wany > 1) { InterlockedExchange(&g_rwl_pausing, 0); return; }   // another writer waits: it would come in
+    g_rwl_wunlock(lock);
+    for (LONGLONG end = now + rd_qpc_ms(RWL_PAUSE_SPIN_MS); g_rwl_rwait > 0 && qpc_ticks() < end;) YieldProcessor();
+    g_rwl_write(lock);
+    InterlockedExchange(&g_rwl_pausing, 0);
+    g_rwl_pause_at = qpc_ticks();
+    g_rwl_pauses++;
+}
+internal void __thiscall rd_hook_unit_step(ee_unit *u) {
+    unit_step(u);
+    if (g_rwl_rwait > 0) rwl_step_pause();
 }
 // THE FRAME DURING A STEP ([display] draw_during_steps; the pipe: picture steps on | off): the frame reads the world
 // only in the render objects' update (EEGraphics.update_objects, under the read lock); draw_objects draws from what the
@@ -1699,6 +1861,7 @@ internal void __thiscall rd_hook_graphics_update(ee_graphics *g) {
 internal void __thiscall rd_hook_ro_terrain_update(ee_ro_terrain *o) {
     if (g_rwl_pass) return;
     shadow_hills_editor();   // render_shadows.c: here, under the read lock - a new map's writer frees what it reads
+    shadow_hills_game();
     rf_pull_begin();   // a zoom out under way: the ground made for the camera pulled back (render_frame.c)
     LONGLONG t0 = qpc_ticks();
     ro_terrain_update(o);
@@ -1749,7 +1912,8 @@ internal int rd_world_lock_install(void) {
            patch_iat(exe, "Low-Level Engine.dll", "?WriteUnlock@TSReadWriteLock@@QAEXXZ", (void *)rd_hook_write_unlock) +
            patch_graphics_update(rd_hook_graphics_update) + patch_ro_terrain_update(rd_hook_ro_terrain_update) +
            patch_ro_units_update(rd_hook_ro_units_update) + patch_ro_shadows_update(rd_hook_ro_shadows_update) +
-           patch_ro_effects_update(rd_hook_ro_effects_update) + patch_terrain_visible(rf_hook_terrain_visible);
+           patch_ro_effects_update(rd_hook_ro_effects_update) + patch_terrain_visible(rf_hook_terrain_visible) +
+           patch_update_units_step(rd_hook_unit_step);
 }
 
 // THE GAME'S DRAWING, BY ITS PARTS: RTSGraphics draws a frame through its render objects (spec engine_display.cs) -
@@ -1983,8 +2147,13 @@ internal void rd_frame_tick(void) {
     }
     log_locked("# render: frames waiting %d ms or more for the lock %ld (longest %.0f ms); its holds that long by where the"
                " game took it: %s\n", RWL_LONG_MS, (long)g_rwl_waits_long, (double)g_rwl_wait_max * ms, len ? sites : "none");
-    static LONG reads0, skips0, handoffs0, bare0, wlocks0;
-    static LONGLONG read0, handoff0, wwait0;
+    static LONG reads0, skips0, handoffs0, bare0, wlocks0, pauses0, rreads0;
+    static LONGLONG read0, handoff0, wwait0, rwait0;
+    log_locked("# render: the other threads' reads of the world %ld, %.0f ms waiting (longest %.0f ms); the steps' pauses for"
+               " them %ld\n", (long)(g_rwl_rreads - rreads0), (double)(g_rwl_rwait_qpc - rwait0) * ms,
+               (double)g_rwl_rwait_max * ms, (long)(g_rwl_pauses - pauses0));
+    g_rwl_rwait_max = 0;
+    rreads0 = g_rwl_rreads; rwait0 = g_rwl_rwait_qpc; pauses0 = g_rwl_pauses;
     log_locked("# render: the frame's read holds of the world %.2f ms a frame (%.2f holds; the game took the last at %08x);"
                " frames drawn during a step %ld (draw_during_steps %s; %ld without the game's update - the interface's lock"
                " held by a thread waiting to write), the simulation waiting for their update %ld times, %.0f ms; the other"
@@ -2359,6 +2528,8 @@ internal HRESULT __stdcall rd_dev_draw_indexed_vb(rd_device *d, D3DPRIMITIVETYPE
     LONGLONG t0 = rd_cyc();
     RD_LOCK();
     rd3_overlay_before(d);
+    rd_vb *draped = dr_strip(d, type, vb, start, nv, idx, ni);   // an earthquake's cracks (render_drape.c)
+    if (draped) vb = draped, start = 0, nv = ni = draped->n, idx = (WORD *)dr_order();
     mo_run *ma = NULL, *mb = NULL;
     float box[6];
     int morph = mo_take(d, type, vb, start, nv, &ma, &mb, box);   // its vertices not in the buffer: the GPU blends them

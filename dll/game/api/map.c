@@ -77,6 +77,15 @@ internal inline float ground_at(const ee_map *map, float x, float y) {
     float a = ground_corner(map, ix, iy), b = ground_corner(map, ix + 1, iy), c = ground_corner(map, ix, iy + 1), d = ground_corner(map, ix + 1, iy + 1);
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
 }
+// the drawn ground's height at a point: its tile's triangle there, as the engine's GetMeshZ has it (a tile is split from
+// (x, y) to (x + 1, y + 1)). ground_at's mix is off it inside a twisted tile, most beside a building's levelled ground;
+// NAN off the map
+internal inline float ground_drawn(const ee_map *map, float x, float y) {
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    float u = x - (float)ix, v = y - (float)iy;
+    float z00 = ground_corner(map, ix, iy), z10 = ground_corner(map, ix + 1, iy), z01 = ground_corner(map, ix, iy + 1), z11 = ground_corner(map, ix + 1, iy + 1);
+    return v >= u ? z00 + v * (z01 - z00) + u * (z11 - z01) : z00 + u * (z10 - z00) + v * (z11 - z10);
+}
 // the map's diamond: a tile with x + y = edge_sum or edge_sum_2, or y - x or x - y = edge_diff, is on its edge (no
 // unit enters it - the path search's tile test)
 // the unit grid (map +0x181724, unit_grid()): cells of cs tiles, nx x ny of them; a cell's units begin .. end
@@ -99,6 +108,13 @@ internal inline uint16_t sight_raw(unsigned count) {
     if (count < 2) return (uint16_t)count;
     unsigned d = count - 2;
     return (uint16_t)((d / 254u) << 8 | (2u + d % 254u));
+}
+// in the sight of the player of that slot (its units', its allies' that share it, what a Wonder shows it) now: a tile, a unit
+internal inline int tile_in_sight(const ee_tile *t, unsigned slot) { return t && sight_count(tile_get_sight(t)[slot]) >= 2; }
+internal inline int unit_in_sight(const ee_unit *u, unsigned slot) {
+    ee_unit_vis *v = unit_get_vis(u);
+    uint16_t *seen = v ? unit_vis_get_seen(v) : NULL;
+    return seen && sight_count(seen[slot]) >= 2;
 }
 
 // the mesh's visible tile rows as a vector's first and end pointers, { y, first x, last x } each
@@ -138,6 +154,13 @@ internal inline unsigned short map_area(ivec2 p, int kind) {
 }
 // the area number of the tile a unit stands on, as a herd keeps it (EEHerd.area; 0 off the map)
 internal inline unsigned unit_area(ee_unit *u) { return continent_mgr_unit_area((ee_continent_mgr *)data_map_map_areas, u); }
+// the tile p counted to q's area in those numbers
+internal inline void tile_area_join(ivec2 p, ivec2 q) {
+    ee_continent_mgr *m = (ee_continent_mgr *)data_map_map_areas;
+    uint16_t *a = continent_mgr_get_tile_area(m);
+    unsigned w = continent_mgr_get_tile_area_w(m), h = continent_mgr_get_tile_area_h(m);
+    if (a && (unsigned)p.x < w && (unsigned)q.x < w && (unsigned)p.y < h && (unsigned)q.y < h) a[(unsigned)p.x * w + (unsigned)p.y] = a[(unsigned)q.x * w + (unsigned)q.y];
+}
 // a map with space tiles (Art of Conquest's planets: map_area kind 3 the space regions, 4 the planets - the 2017
 // update answers 0 for both and has no such tiles)
 internal inline int map_has_space(const ee_map *m) { return m && of_map_space_tiles != NA && *(int *)((uint8_t *)m + of_map_space_tiles) > 0; }
@@ -258,4 +281,14 @@ internal inline int map_tile_texture(const ee_map *map, int x, int y) {
 internal int spawn_on_map(ee_map *map, const float *xy) {
     int x = (int)xy[0], y = (int)xy[1];
     return x + y > map_get_edge_sum(map) && x + y < map_get_edge_sum_2(map) && abs(x - y) < map_get_edge_diff(map);
+}
+// ... with all its ground: a building over the diamond's edge stands on tiles that are none, and the game crashed when it
+// was finished, repaired or taken down (0x638A6B, 0x5EF32F: a Library of Alexandria a script put there, 2026-12-25)
+internal int spawn_type_on_map(ee_map *map, const ee_unit_type *td, const float *xy) {
+    int half = unit_type_get_size(td) > 1 ? unit_type_get_size(td) / 2 : 0;
+    for (int i = 0; i < 4; i++) {
+        float at[2] = { xy[0] + (float)(i & 1 ? half : -half), xy[1] + (float)(i & 2 ? half : -half) };
+        if (!spawn_on_map(map, at)) return 0;
+    }
+    return 1;
 }

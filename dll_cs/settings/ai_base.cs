@@ -112,7 +112,8 @@ class ai_base
         /// humans (original): 0.8 x the largest human population + 0.2 x the game limit, x 70% / 90% / 140% (easy / medium /
         /// hard) - the AI grows with you and doesn't flood you with units. Per difficulty: [ai_easy] below sets 1.
         bool pop_follow_human = false;
-        /// share of the population cap for citizens (the rest is military), e.g. 60%; 0 = the game's own (default)
+        /// share of the population cap for citizens (the rest is military), e.g. 60%; 0 = as many as it has work for, the
+        /// spare ones into Fortresses when the army needs their room (default)
         [advanced, range(0, 1), game("the AI's share of the population cap for citizens", "45%", 0), commented("0")]
         share citizen_share = 0;
     }
@@ -121,15 +122,15 @@ class ai_base
     class Attacks
     {
         /// the game's answer to a Wonder: its groups sent at an enemy's Wonder, or to defend its own or an ally's (only with
-        /// Wonders for victory). Off: it only baited the AI's armies to their death; the mod has no answer of its own yet
+        /// Wonders for victory). Off: it only baited the AI's armies to their death. The mod's own answer plays either way:
+        /// its whole force at a Wonder of those about to win by them
         bool wonder_reactions = false;
     }
 
     class WhatTheAISees
     {
-        /// What the AIs know. The game shows them every unit of a human player, everywhere and always (measured: a rifleman
-        /// alone at the map edge, far from every AI unit, counts as seen). 0 = the mod uses that as the game has it (all-knowing
-        /// about the human). 1 = honest: an AI knows only what its units (and its allies') see now, remembers what it saw -
+        /// What the AIs know. 0 = everything that stands on ground they have explored, in their sight or not (all there is
+        /// with honest_map 0). 1 = honest: an AI knows only what its units (and its allies') see now, remembers what it saw -
         /// buildings until it looks again and they are gone, soldiers for 10 minutes where it saw them - and assumes a quarter
         /// of the army it knows of at a place it hasn't looked at for 3 minutes; a landing's warships look at the beach first.
         /// The memories are saved with the game. (The game's own AI code still sees everything either way - but
@@ -165,9 +166,9 @@ class ai_base
         share raid_held = 1.5;
         /// ... and a reserve outside the population limit (units in a fortress don't count): with the map full, idle soldiers
         /// at home go in so training goes on; they come out after losses or when enemies come near. A mask of players
-        /// (65535 = all, 0 = off)
+        /// (-1 = all, 0 = off)
         [advanced]
-        int bunker_reserve = 65535;
+        int bunker_reserve = -1;
         [advanced, range(500, 1000000)]
         int shelve_stock = 5000;
         /// Carriers (the game's computer player off): the fleets get carriers - the Aircraft Carrier from the Navy
@@ -274,7 +275,8 @@ class ai_base
         /// games instead of 45); empty = the game's citizen share. Its parts:
         [advanced, on("mine_slots, food_pays")]
         citizen_plan_fields citizen_plan;
-        /// the population cap's share kept for the army when the citizens' goal is larger (the home mines always fit)
+        /// the population cap's share kept for the army when citizen_plan's goal is larger (the home mines always fit);
+        /// room on a full map is made whatever it says, while the bank pays for soldiers
         [advanced, range(0, 0.9), commented]
         share citizen_army_share = 0.4;
         struct workforce_plan_fields
@@ -407,7 +409,7 @@ class ai_base
             /// the nearest own Hospital on its land (fall_back_dist tiles at most), heals there to 90% (4 minutes at
             /// most) and rejoins
             bool hospital;
-            /// a land unit whose fight is clearly lost - the fight estimate with what the AI sees (its fighters, the
+            /// a land unit in a fight it would lose - the fight estimate with what the AI sees (its fighters, the
             /// enemy's, the enemy towers known) below fall_back_ratio - falls back under the nearest own tower (else
             /// a Hospital, the base), 20 s there, then its attack has it again
             bool tower_cover;
@@ -427,14 +429,14 @@ class ai_base
         /// Its parts:
         [advanced, on("hospital, tower_cover, fleet_cover")]
         fall_back_fields fall_back;
+        /// 90%, 80% and 40 (nearly every soldier) since 2026-12-20, 50%, 60% and 100 before: one side with them, big
+        /// armies (60 minutes of a Renaissance war), kills - losses +45000 resources (se 4000), 400 soldiers further ahead
         [advanced, range(0, 10), commented]
-        share fall_back_ratio = 0.5;
-        /// 60% since 2026-12-14 (40% before: half of those sent died on the way); head-to-head twice as many came back
-        /// healed, kills +34 a game (se 14), losses -15 (se 13)
+        share fall_back_ratio = 0.9;
         [advanced, range(0, 1), commented]
-        share fall_back_hp = 0.6;
+        share fall_back_hp = 0.8;
         [advanced, commented]
-        int fall_back_value = 100;
+        int fall_back_value = 40;
         [advanced, commented]
         int fall_back_dist = 60;
         [advanced, commented]
@@ -633,9 +635,10 @@ class ai_base
         int aa_ahead_buildings = 3;
         /// Strong anti-air, in place of the counts above: the threat weighed (a bomber counts as 2-3 fighters, an atomic
         /// bomber as 6) from the aircraft seen, the air force it expects of its enemies and, before any are seen, an enemy
-        /// in World War I or with an airport; blocks of AA buildings - 2, or 4 in a 2x2 when the threat is real - at its
-        /// Town Centers first, then its drop sites, one more place per 6 of the threat; AA units 2 + the threat, up to a
-        /// quarter of its unit limit (default off until measured; with the game's computer player off always - the counts
+        /// in World War I or with an airport; AA buildings, 2 a place and out of one bomb's reach of each other, at its
+        /// Town Centers and Airports first, then its drop sites, one more place per 6 of the threat; the rest AA units in
+        /// groups that go where aircraft attack, up to an eighth of its unit limit - more AA buildings where it can't
+        /// have the units (default off until measured; with the game's computer player off always - the counts
         /// above build through the game's build list, which nobody works then)
         [advanced]
         bool aa_strong = false;
@@ -650,9 +653,9 @@ class ai_base
         int substitute_wait = 90;
         /// The mod's own training orders (AA units, siege, home guard, transports) only up to the room under the population
         /// cap - at the cap they were paid for and stuck in the queue, blocking the AI's own training. A mask of players
-        /// (65535 = all, 0 = off)
+        /// (-1 = all, 0 = off)
         [advanced]
-        int train_room = 65535;
+        int train_room = -1;
         /// Catch-up after AIs: the game lets an AI behind in the epochs catch up only when a human reaches a new epoch;
         /// with this an AI reaching one does the same for the AIs behind it (their next attempt a few minutes from now,
         /// none with epoch_pacing = timer). 1 = on
@@ -695,8 +698,9 @@ class ai_base
         /// AI diplomacy: AIs judge peace offers (opinion, power, grudge, tribute - per personality), offer alliances against
         /// a much stronger enemy and may betray a weak ally (disloyal personalities). Not in scenarios or with locked teams.
         /// An offer to you - an alliance, peace, a capitulation - is only a message that the AI would take peace now: it
-        /// fights on until you set it to allied, whenever that is, and withdraws the offer once its reason is gone (the
-        /// common enemy isn't one any more, it holds its own again). An AI that is clearly losing to an attacker offers
+        /// fights on until you accept, and withdraws the offer once its reason is gone (the common enemy isn't one
+        /// any more, it holds its own again) - an alliance also when you leave it unanswered for 5 minutes.
+        /// An AI that is clearly losing to an attacker offers
         /// peace and tribute (capitulation; the tribute is paid as far as its stock still has it). A vassal (capitulated,
         /// still allied with its lord) has no diplomacy of its own: it sends peace offers to its lord and makes none
         /// itself - a disloyal, proud one rebels once it is clearly stronger than its lord.

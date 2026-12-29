@@ -323,6 +323,10 @@ internal inline void **unit_holder_at(const ee_unit *o) { return (void **)((uint
 internal inline ee_unit *unit_get_attacker(const ee_unit *o) { return *(ee_unit **)((uint8_t *)o + of_unit_attacker); }
 internal inline void unit_set_attacker(ee_unit *o, ee_unit *v) { *(ee_unit **)((uint8_t *)o + of_unit_attacker) = v; }
 internal inline ee_unit **unit_attacker_at(const ee_unit *o) { return (ee_unit **)((uint8_t *)o + of_unit_attacker); }
+// a projectile's: the unit that shot it, referenced (0x5F351D)
+internal inline ee_unit *unit_get_shooter(const ee_unit *o) { return *(ee_unit **)((uint8_t *)o + of_unit_shooter); }
+internal inline void unit_set_shooter(ee_unit *o, ee_unit *v) { *(ee_unit **)((uint8_t *)o + of_unit_shooter) = v; }
+internal inline ee_unit **unit_shooter_at(const ee_unit *o) { return (ee_unit **)((uint8_t *)o + of_unit_shooter); }
 // its script state (AISTATE)
 internal inline ee_ai_state *unit_get_ai_state(const ee_unit *o) { return *(ee_ai_state **)((uint8_t *)o + of_unit_ai_state); }
 internal inline void unit_set_ai_state(ee_unit *o, ee_ai_state *v) { *(ee_ai_state **)((uint8_t *)o + of_unit_ai_state) = v; }
@@ -589,6 +593,12 @@ internal inline int *unit_next_frame_at(const ee_unit *o) { return (int *)((uint
 internal inline int unit_get_effect(const ee_unit *o) { return *(int *)((uint8_t *)o + of_unit_effect); }
 internal inline void unit_set_effect(ee_unit *o, int v) { *(int *)((uint8_t *)o + of_unit_effect) = v; }
 internal inline int *unit_effect_at(const ee_unit *o) { return (int *)((uint8_t *)o + of_unit_effect); }
+// a Wonder: the game time it was finished, the victory countdown's start (EEPlayer's taking it into its Wonders; set
+// anew by an alliance made or broken). Other classes keep their own there (a farm's crop, the cloaking calamity) -
+// the countdown 0x52C3F9 (AoC 0x5372F9) reads it
+internal inline uint32_t unit_get_wonder_t(const ee_unit *o) { return *(uint32_t *)((uint8_t *)o + of_unit_wonder_t); }
+internal inline void unit_set_wonder_t(ee_unit *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_unit_wonder_t) = v; }
+internal inline uint32_t *unit_wonder_t_at(const ee_unit *o) { return (uint32_t *)((uint8_t *)o + of_unit_wonder_t); }
 // A GUESS (the spec's [guess]): its name and type, from what the code does with it -
 // game time: the ship contact test EEPMNaval::vf16 0x54F84C sets now + 5000 when both ships stand and pushes them
 // apart; till then contacts with it take the push branch (the AoC decompilation: mPushImmuneUntil)
@@ -778,6 +788,14 @@ internal inline int patch_repair_goal(unit_assign_goal_fn h) { return patch_call
 typedef void (__thiscall *unit_build_next_fn)(ee_unit *, ee_unit *);
 internal unit_build_next_fn fn_unit_build_next;
 internal inline void unit_build_next(ee_unit *unit, ee_unit *building) { fn_unit_build_next(unit, building); }
+// its whole step of a tick: its goal (0x5F0F7E, not while +0x33B / AoC +0x347 is set), then its movement model's
+// step (the type's vf +0xB4 / AoC +0xB8) - called by EEPhysics' unit loop (0x547AAD, AoC 0x55401E) for every
+// active unit, last first, inside the step's write hold of the world (between two of these calls the world is
+// whole: render_3d.c's pause for the readers)
+typedef void (__thiscall *unit_step_fn)(ee_unit *);
+internal unit_step_fn fn_unit_step;
+internal inline void unit_step(ee_unit *unit) { fn_unit_step(unit); }
+internal inline int patch_update_units_step(unit_step_fn h) { return patch_call(call_update_units_step, (uintptr_t)fn_unit_step, (void *)h); }
 // its town: of its player's towns (EEPlayer.towns) the one whose area holds its tile, else the nearest; NULL when
 // the player has none. The training (ee_unit_mgr.train) asks each producer for it when the request names a zone
 // (req[2]) and keeps those whose town's id is that - the one place a request is held to producers by more than a
@@ -796,8 +814,8 @@ internal inline void unit_enqueue(ee_unit *unit, int tech, char now) { fn_unit_e
 internal inline int patch_train_citizen_at(unit_enqueue_fn h, int *of) { return patch_calls(calls_train_citizen_at, 2, (uintptr_t)fn_unit_enqueue, (void *)h, of); }
 // its tile (+0x1C / +0x20) changes to x, y: its map cell looked up (map +0x1816D4 by y * size + x; none past the
 // map's square), and with link set and x changed its place in the world's x-sorted unit list again (EEWorld.resort,
-// whose walk runs off the list's end for an x past the map - the player's crash at 594.7 min, Empire
-// Earth.exe+228D6F under a holder's unload 0x5F04AD); (-10000, -10000) takes it off the map (garrisoned, loaded)
+// which reads NULL+8 for a unit fallen out of that list - Empire Earth.exe+228D6F under a holder's unload
+// 0x5F04AD; engine/offmap.c); (-10000, -10000) takes it off the map (garrisoned, loaded)
 // put at matrix m (a GETransformation; its tile set by it, link as set_tile's): EESEARotateUnits' vf1
 typedef void (__thiscall *unit_place_matrix_fn)(ee_unit *, float *, char);
 internal unit_place_matrix_fn fn_unit_place_matrix;
@@ -1165,6 +1183,11 @@ internal inline uint32_t *energy_wall_links_at(const ee_energy_wall *o) { return
 
 // static class unit_functions
 // the game's functions unit.c wraps, by the names the C side gives them
+// a citizen to a farm field: its gathering there when the field is built and whole, else its building (which goes
+// over into farming it) - EEMSmartFarmers' and the finished granary's builder's (0x60C52E)
+typedef void (__cdecl *send_to_field_fn)(ee_unit *, ee_unit *);
+internal send_to_field_fn fn_send_to_field;
+internal inline void send_to_field(ee_unit *field, ee_unit *citizen) { fn_send_to_field(field, citizen); }
 // AoC only: a Wall - Space's energy field made (graphic 0x113 through the effect factory 0x50562C) into its
 // effect - by the construction's end (0x61E4E1), the in-game placing (0x63EE61) and the placing of a finished
 // wall (0x645015), each when the wall is no foundation and its owner has tech_energy_wall available; the scenario
@@ -1204,6 +1227,12 @@ typedef ee_unit *(__thiscall *citizen_next_resource_fn)(ee_unit_type *, ee_unit 
 internal citizen_next_resource_fn fn_citizen_next_resource;
 internal inline ee_unit *citizen_next_resource(ee_unit_type *type, ee_unit *u, ee_unit *resource, int kind, void *excluded) { return fn_citizen_next_resource(type, u, resource, kind, excluded); }
 internal inline int patch_citizen_next_resource(citizen_next_resource_fn h, int *of) { return patch_calls(calls_citizen_next_resource, 2, (uintptr_t)fn_citizen_next_resource, (void *)h, of); }
+// a free place beside a resource for a citizen, into place[3]; 0 none (place: the resource's middle). Of an animal,
+// living or its meat: eight places round it (0x63234D), each taken while a living unit stands on it - at work or
+// idle; of others the tiles round it (0x62C315)
+typedef char (__cdecl *resource_place_fn)(ee_unit *, ee_unit *, float *);
+internal resource_place_fn fn_resource_place;
+internal inline char resource_place(ee_unit *u, ee_unit *resource, float *place) { return fn_resource_place(u, resource, place); }
 // cdecl(unit, its attack goal, the new target): the goal's target changed in place (its vf27 +0x6C, the old one's
 // reference released) and the unit sent to CheckRange (2013) as after a new order - the goals under it (an
 // attack-move) stay
@@ -1398,6 +1427,7 @@ internal int spec_unit_select(int build) {
         of_unit_air_traffic = 0x1D4;
         of_unit_holder = 0x1D8;
         of_unit_attacker = 0x1DC;
+        of_unit_shooter = 0x1E0;
         of_unit_ai_state = 0x1E8;
         of_unit_goal = 0x1EC;
         of_unit_goal_object = 0x1F0;
@@ -1451,6 +1481,7 @@ internal int spec_unit_select(int build) {
         of_unit_times_updated = 0x304;
         of_unit_next_frame = 0x308;
         of_unit_effect = NA;
+        of_unit_wonder_t = 0x31C;
         of_unit_nudge_until = 0x320;
         of_unit_collision_state = 0x330;
         of_unit_deletable = 0x334;
@@ -1494,6 +1525,8 @@ internal int spec_unit_select(int build) {
         fn_unit_assign_goal = (unit_assign_goal_fn)0x005F05BD;
         call_repair_goal = 0x0046DA88;
         fn_unit_build_next = (unit_build_next_fn)0x005E8A3B;
+        fn_unit_step = (unit_step_fn)0x00547E0E;
+        call_update_units_step = 0x00547B5C;
         fn_unit_town = (unit_town_fn)0x005ECB95;
         call_train_town = 0x004902D3;
         fn_unit_enqueue = (unit_enqueue_fn)0x005E8908;
@@ -1612,6 +1645,7 @@ internal int spec_unit_select(int build) {
         of_energy_wall_points = NA;
         of_energy_wall_gate_end = NA;
         of_energy_wall_links = NA;
+        fn_send_to_field = (send_to_field_fn)0x00629CE5;
         fn_make_energy_wall = (make_energy_wall_fn)0;
         fn_target_ok = (target_ok_fn)0x00639993;
         calls_target_ok[0] = 0x00639918;
@@ -1623,6 +1657,7 @@ internal int spec_unit_select(int build) {
         fn_citizen_next_resource = (citizen_next_resource_fn)0x005FF50C;
         calls_citizen_next_resource[0] = 0x0060F925;
         calls_citizen_next_resource[1] = 0x0060FD27;
+        fn_resource_place = (resource_place_fn)0x0063286B;
         fn_attack_retarget = (attack_retarget_fn)0x0062CD12;
         fn_ballistic_game = (ballistic_game_fn)0x0062CBB3;
         fn_line_of_fire_game = (line_of_fire_game_fn)0x00637F5A;
@@ -1725,6 +1760,7 @@ internal int spec_unit_select(int build) {
         of_unit_air_traffic = 0x1D4;
         of_unit_holder = 0x1D8;
         of_unit_attacker = 0x1DC;
+        of_unit_shooter = 0x1E0;
         of_unit_ai_state = 0x1E8;
         of_unit_goal = 0x1EC;
         of_unit_goal_object = 0x1F0;
@@ -1778,6 +1814,7 @@ internal int spec_unit_select(int build) {
         of_unit_times_updated = 0x308;
         of_unit_next_frame = 0x30C;
         of_unit_effect = 0x310;
+        of_unit_wonder_t = 0x320;
         of_unit_nudge_until = 0x324;
         of_unit_collision_state = 0x33C;
         of_unit_deletable = 0x340;
@@ -1821,6 +1858,8 @@ internal int spec_unit_select(int build) {
         fn_unit_assign_goal = (unit_assign_goal_fn)0x005FE863;
         call_repair_goal = 0x004706DF;
         fn_unit_build_next = (unit_build_next_fn)0x005F60EA;
+        fn_unit_step = (unit_step_fn)0x005540DC;
+        call_update_units_step = 0x005540CD;
         fn_unit_town = (unit_town_fn)0x005FA856;
         call_train_town = 0x004950CC;
         fn_unit_enqueue = (unit_enqueue_fn)0x005F5F97;
@@ -1939,6 +1978,7 @@ internal int spec_unit_select(int build) {
         of_energy_wall_points = 0xAC;
         of_energy_wall_gate_end = 0x10C;
         of_energy_wall_links = 0x118;
+        fn_send_to_field = (send_to_field_fn)0x0063EABC;
         fn_make_energy_wall = (make_energy_wall_fn)0x0064F8C0;
         fn_target_ok = (target_ok_fn)0x0064FFCA;
         calls_target_ok[0] = 0x0064FF4F;
@@ -1950,6 +1990,7 @@ internal int spec_unit_select(int build) {
         fn_citizen_next_resource = (citizen_next_resource_fn)0x0060C631;
         calls_citizen_next_resource[0] = 0x0062216D;
         calls_citizen_next_resource[1] = 0x0062256F;
+        fn_resource_place = (resource_place_fn)0x00648709;
         fn_attack_retarget = (attack_retarget_fn)0x00641BC9;
         fn_ballistic_game = (ballistic_game_fn)0x00641A6A;
         fn_line_of_fire_game = (line_of_fire_game_fn)0x0064DF23;
@@ -2024,6 +2065,8 @@ internal int spec_unit_check(void) {
     bad += spec_code((uintptr_t)fn_unit_assign_goal, "EEComplexUnit.assign_goal");
     bad += spec_call(call_repair_goal, (uintptr_t)fn_unit_assign_goal, "EEComplexUnit.assign_goal [call_site repair_goal]");
     bad += spec_code((uintptr_t)fn_unit_build_next, "EEComplexUnit.build_next");
+    bad += spec_code((uintptr_t)fn_unit_step, "EEComplexUnit.step");
+    bad += spec_call(call_update_units_step, (uintptr_t)fn_unit_step, "EEComplexUnit.step [call_site update_units_step]");
     bad += spec_code((uintptr_t)fn_unit_town, "EEComplexUnit.town");
     bad += spec_call(call_train_town, (uintptr_t)fn_unit_town, "EEComplexUnit.town [call_site train_town]");
     bad += spec_code((uintptr_t)fn_unit_enqueue, "EEComplexUnit.enqueue");
@@ -2114,6 +2157,7 @@ internal int spec_unit_check(void) {
     bad += spec_vtable(vt_ee_herd, ".?AVEEHerd@@", "EEHerd [vtable]");
     bad += spec_code((uintptr_t)fn_herd_update, "EEHerd.update");
     bad += spec_call(call_herd_update, (uintptr_t)fn_herd_update, "EEHerd.update [call_site herd_update]");
+    bad += spec_code((uintptr_t)fn_send_to_field, "unit_functions.send_to_field");
     bad += spec_code((uintptr_t)fn_make_energy_wall, "unit_functions.make_energy_wall");
     bad += spec_code((uintptr_t)fn_target_ok, "unit_functions.target_ok");
     bad += spec_call(calls_target_ok[0], (uintptr_t)fn_target_ok, "unit_functions.target_ok [call_site target_ok 0]");
@@ -2125,6 +2169,7 @@ internal int spec_unit_check(void) {
     bad += spec_code((uintptr_t)fn_citizen_next_resource, "unit_functions.citizen_next_resource");
     bad += spec_call(calls_citizen_next_resource[0], (uintptr_t)fn_citizen_next_resource, "unit_functions.citizen_next_resource [call_site citizen_next_resource 0]");
     bad += spec_call(calls_citizen_next_resource[1], (uintptr_t)fn_citizen_next_resource, "unit_functions.citizen_next_resource [call_site citizen_next_resource 1]");
+    bad += spec_code((uintptr_t)fn_resource_place, "unit_functions.resource_place");
     bad += spec_code((uintptr_t)fn_attack_retarget, "unit_functions.attack_retarget");
     bad += spec_code((uintptr_t)fn_ballistic_game, "unit_functions.ballistic_game");
     bad += spec_code((uintptr_t)fn_line_of_fire_game, "unit_functions.line_of_fire_game");

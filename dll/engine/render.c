@@ -216,6 +216,11 @@ internal void rd_scale_set(int lw, int lh, int rw, int rh) {
     g_uis.lw = lw, g_uis.lh = lh, g_uis.rw = rw, g_uis.rh = rh;
     g_uis.sx = lw > 0 ? (float)rw / (float)lw : 1, g_uis.sy = lh > 0 ? (float)rh / (float)lh : 1;
 }
+// the picture's pixels per one of the interface's, down: 1 but where it is drawn larger (the editor's
+// editor_uiscale, the menus at the screen's size, the menus' view rd_menu_view) - a line of the interface's whole
+// pixels is drawn a pixel thicker or thinner by where it falls (the mod's screens keep theirs in step: screen.c THE
+// PHASE)
+internal float rd_ui_px_y(void) { return g_uis.sy > 0 ? g_uis.sy : 1; }
 internal int rd_is_surface(const void *p) { return p && *(void *const *)p == (void *)g_rd_vt[RDI_SURF]; }
 
 internal ULONG __stdcall rd_sf_release(rd_surface *s);
@@ -1620,7 +1625,7 @@ internal void render_install(const char *autotest_ini) {
     rf_view_install();   // render_frame.c: the units' draw's own projections with the camera now
     rf_follow_install();   // render_frame.c: the camera on a unit on the frame's time
     int locks = rd_world_lock_install(), parts = rd_render_objects_install();   // the minute line's wait and parts
-    if (g_log) fprintf(g_log, "# render: own renderer on (Direct3D 11) - the display DLLs' DirectDraw at their load%s; world lock hooks %d/10,"
+    if (g_log) fprintf(g_log, "# render: own renderer on (Direct3D 11) - the display DLLs' DirectDraw at their load%s; world lock hooks %d/11,"
                        " render object hooks %d/5, the ground's polygon pools %d/2; shadows %s\n", g_rd_trace > 0 ? ", calls traced" : "",
                        locks, parts, pools, g_sh.on ? "dynamic" : "the game's");
 }

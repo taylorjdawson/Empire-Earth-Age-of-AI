@@ -1,8 +1,9 @@
 // mod/computer.eeai - eeaimod's base for every personality (class fuchs : computer): no personality itself (an
 // abstract class) - and the voice of AIs without any personality.
 // Its lines come after a personality's own: when the personality has no line for a situation (nor for the
-// situation's fallback: betrayed -> war_declared, ask_lord -> peace_refuse, block_refuse_own -> block_refuse ->
-// peace_refuse, surrender -> defeated) that has something to say now, the line comes from here. So it holds what must
+// situation's fallback: they_betray -> they_declare_war, refuse_peace_as_vassal -> refuse_peace, war_on_ally_as_vassal ->
+// war_as_vassal, refuse_peace_my_ally ->
+// refuse_peace_their_ally -> refuse_peace, refuse_alliance -> refuse_peace, surrender -> defeated) that has something to say now, the line comes from here. So it holds what must
 // not go unsaid - war, peace, offers that wait for the player's answer, capitulation, victory - and nothing else (an AI
 // without a line for a mere comment stays silent). Its names and decide keys count where a personality has none of its
 // own. Placeholders as in the personalities: {them} the player the line is about, {me} the AI, {enemy} a third player,
@@ -19,18 +20,40 @@ using aoai.game        // minutes, players_in, max_population ...: the game's va
 // every personality's base, no AI's on its own (abstract); the language model's texts its own base
 abstract class computer : prompt
 
-// the war now going on (in peace_accept: the one just ended) - a window for "this war": them.kills(me, this_war, units)
+// the war now going on (in accept_peace: the one just ended) - a window for "this war": them.kills(me, this_war, units)
 this_war => me.war_minutes(them)
+// not a unit or building lost between us in the whole game (offer_peace: a war may have gone quiet after a fight)
+never_fought => them.kills(me) + me.kills(them) == 0
 // losses that count as many at this stage of the game: a third of the largest army (10 at least)
 many_dead => max(10, max_population / 3)
 // tribute that counts as much at this stage of the game: half of what I hold (1500 at least)
 big_tribute => max(1500, me.stock / 2)
 
+// THE WORDS OF MY AGE, for a personality's lines: "My {sword} is yours" is a spear in the Stone Age, a rifle in the
+// world wars (by_age, prehistoric, motorized ...: mod/prompt.eeai). A personality or family gives its own with
+// override sword => by_age(...).
+sword => by_age("spear", "sword", "rifle", "blaster")           // my own weapon ...
+drawn => by_age("raised", "drawn", "loaded", "charged")         // ... ready: "my {sword} stays {drawn}"
+sheathed => by_age("at rest", "sheathed", "unloaded", "powered down")   // ... and put away: "my {sword} is {sheathed}"
+the_sword => by_age("the spear", "the sword", "the gun", "the gun")     // force itself: "or we settle it by {the_sword}"
+swords_down => by_age("laid down our spears", "sheathed our swords", "unloaded our rifles", "powered down our guns")
+steel => by_age("flint", "steel", "steel", "steel")
+bow => by_age("club", "bow", "rifle", "blaster")                 // what a citizen takes up when the enemy comes
+arrows => by_age("stones", "arrows", motorized ? "shells" : "bullets", "bolts")   // shots: "your {arrows} hit my men"
+smiths => by_age("flint cutters", "smiths", "factories", "forges")   // who needs iron and gold
+a_spear => by_age("a spear", "a spear", "a rifle", "a blaster")   // what is handed out when the soldiers are away
+banner => by_age("totem", "banner", "flag", "banner")
+ride => by_age("march", "ride", motorized ? "march" : "ride", "march")   // to go to war: "we {ride} against {them}"
+rides => by_age("marches", "rides", motorized ? "marches" : "rides", "marches")
+rode => by_age("marched", "rode", motorized ? "marched" : "rode", "marched")
+ridden => by_age("marched", "ridden", motorized ? "marched" : "ridden", "marched")
+
 // MY MEMORY (ai/memory.c): my opinion of them is what is left of what they did. Each
 // kind of event: its weight (times the points the mod gives it - a war declared -40 x (50% + pride), a betrayal -60 x
 // that, an alliance left -15, peace or an alliance +10, a treaty +5, a refusal -3, a tribute its worth, a threat -5,
 // giving in to one -10, an empty threat -3, an ally attacked -10; each minute their kills of my
-// enemies (help) +0.2 and of mine (losses) -0.2 a unit, a building 3, 5 a minute at most) and its fade (minutes until
+// enemies (help) +0.2 a unit, a building 3, and of mine -0.2 a soldier, -0.3 a citizen, -1 a building (a farm field or
+// a wall piece -0.2), 5 a minute of each at most) and its fade (minutes until
 // half of it is left; 0: never). Being allied or at war gives nothing by itself: only deeds count. Bad memories fade
 // with forgiveness, good ones last with loyalty. Its cap: the points the kind holds at most (of 100; 100 without
 // one) - what it can do to my opinion alone, however long it goes on or however large: refusals never make an
@@ -56,7 +79,11 @@ memory = {
     gave_in = { weight => 50% + pride, fade => 40 * (150% - forgiveness), cap = 30 },
     empty_threat = { weight = 100%, fade = 30, cap = 10 },
     help = { weight = 100%, fade => 60 * (50% + loyalty), cap = 50 },
-    losses = { weight = 100%, fade => 30 * (150% - forgiveness), cap = 50 },
+    // what I lost to them, in a war or by an ally's guns alike: soldiers fall in any skirmish, or by a mistake - citizens
+    // and buildings are what they meant to hit
+    lost_soldiers = { weight = 100%, fade => 20 * (150% - forgiveness), cap = 25 },
+    lost_citizens = { weight = 100%, fade => 30 * (150% - forgiveness), cap = 35 },
+    lost_buildings = { weight = 100%, fade => 40 * (150% - forgiveness), cap = 45 },
     // each minute an ally of mine is allied with one I am at war with: a point (attitude.common_ally, below)
     ally_of_enemy = { weight => 50% + loyalty, fade => 20 * (150% - forgiveness), cap = 30 },
     // my ally alone took the vassal I fought too: 40 points times my part of the fighting (attitude.share_spoils)
@@ -64,8 +91,21 @@ memory = {
     // each minute I lose units to my enemies and my ally has killed none of them for five such minutes: a point
     idle_ally = { weight => 50% + pride, fade => 20 * (150% - forgiveness), cap = 30 },
     // each minute I serve them as their vassal: a quarter point, and one for every 50% of my income they take
-    // (attitude.rebel, below) - what they do for me (help, tribute) earns it back
-    servitude = { weight => 50% + pride, fade => 30 * (150% - forgiveness), cap = 40 },
+    // (attitude.rebel, below) - what they do for me (help, tribute) earns it back. Half the other weights: at 50% + pride
+    // I disliked every lord before I was strong enough to ask it for my freedom, and never asked politely
+    servitude = { weight => 25% + pride / 2, fade => 30 * (150% - forgiveness), cap = 40 },
+    // my lord set me free: 30 points, 15 when I paid for it, 10 when I threatened them for it (attitude.freedom, below)
+    freed = { weight => 50% + loyalty, fade => 60 * (50% + loyalty), cap = 50 },
+    // each minute they serve me as my vassal: a quarter point, and one for every 50% of their income I take
+    service = { weight = 100%, fade => 30 * (50% + loyalty), cap = 30 },
+    // they made the peace between me and someone I was at war with: 5 points, and up to 15 more the stronger that enemy's
+    // side was than mine (attitude.mediate, below)
+    mediated = { weight = 100%, fade => 30 * (50% + loyalty), cap = 30 },
+    // they broke a peace I had made between them and another: 20 points, less the longer it had held, none after 30 minutes
+    broke_mediated = { weight => 50% + loyalty, fade => 40 * (150% - forgiveness), cap = 30 },
+    // each minute, at peace with me, their soldiers and buildings going up on ground I hold: a tenth of a point a
+    // soldier, three tenths a building, three points at most
+    trespass = { weight => 50% + pride, fade => 20 * (150% - forgiveness), cap = 30 },
 }
 
 // HOW I SEE THEM (ai/regard.c; the diplomacy screen shows it): their strength against mine
@@ -92,29 +132,33 @@ regard = {
     weaker_liked = roles.ward, weaker_unknown = roles.nobody, weaker_disliked = roles.prey,
 }
 // WHAT THAT MEANS FOR WHAT I DO: a number per decision and role, <decision>_<role>. A cell may be worked out (=>) as the regard's. A personality
-// changes cells with merge attitude = { betray_ward = 25% }.
+// changes cells with merge attitude = { betray_ward = 25% }. A rule reads the cell for how I see p by the decision's
+// name: me.attitude(p, attitude.betray) - a row without roles (bluff) the same way. A name the record has not is a mistake.
 attitude = {
     // betray: turning on an ally (allied 10 minutes, its side under half my strength) - times my chance a minute,
     // (100% - loyalty) x aggression / 10; 0: never one I see so
     betray_protector = 0, betray_threat = 0, betray_danger = 0,
     betray_friend = 0, betray_rival = 0, betray_enemy = 50%,
     betray_ward = 0, betray_nobody = 50%, betray_prey = 100%,
-    // ally: added to my peace_score and ally_score (decide, below) for them - whom I make peace with, whose alliance
-    // I take, whom I ask. Their strength is in peace_score already: this is what the role adds
+    // ally: added to my peace_score (decide, below) and my ally_score (WHAT I DO OF MY OWN ACCORD, at the end) for
+    // them - whom I make peace with, whose alliance I take, whom I ask. Their strength is in peace_score already: this
+    // is what the role adds
     ally_protector = 20%, ally_threat = 0, ally_danger = 0,
     ally_friend = 10%, ally_rival = 0, ally_enemy = -10%,
     ally_ward = 10%, ally_nobody = 0, ally_prey = -20%,
     // yield: giving in to them - a capitulation (their army in my base, my buildings falling, their strength 1.5 +
     // pride / 20% - caution / 50% times mine: that superiority divided by this, never under 1.2 times) and a demand
-    // to become their vassal in a treaty (their strength weighed times this). 100%: as my traits say; 0: never to
-    // one I see so
+    // to become their vassal in a treaty (their strength weighed times this). Allies of mine at war with them count
+    // on my side, the more the more loyal I am. 100%: as my traits say; 0: never to one I see so
     yield_protector = 150%, yield_threat = 100%, yield_danger = 100%,
     yield_friend = 100%, yield_rival = 100%, yield_enemy = 100%,
     yield_ward = 0, yield_nobody = 0, yield_prey = 0,
     // vassal: what one I see so is worth to me as my vassal, in the points a tribute is weighed in (100 resources:
     // about 2%). They capitulate to me: I take it when this plus their tribute's worth is above 0. Above 0 I also
     // demand it of an enemy myself - another computer player or you -, once I am demand_vassal times as strong as
-    // they are (0: I never demand)
+    // they are (0: I never demand) - an enemy I am fighting: without fighting between us I demand nothing. One I am
+    // at peace with (for 10 minutes, not allied) I offer my protection instead, at the same strength: they become
+    // my vassal, with demand_share (my line offer_protection; refusing it costs them nothing)
     vassal_protector = 0, vassal_threat = 0, vassal_danger = 0,
     vassal_friend = 10%, vassal_rival = 0, vassal_enemy = -10%,
     vassal_ward = 20%, vassal_nobody = 0, vassal_prey = -10%,
@@ -129,6 +173,14 @@ attitude = {
     attack_protector = 50%, attack_threat = 100%, attack_danger = 100%,
     attack_friend = 50%, attack_rival = 100%, attack_enemy = 150%,
     attack_ward = 50%, attack_nobody = 100%, attack_prey = 150%,
+    // quiet: a war in which we do not fight - at war and known to each other for 10 minutes, hardly a unit lost
+    // between us in the last 10, no soldiers at each other's base. Added to my peace_score for them when they
+    // propose peace; above 0 I offer it myself when the sum is above 0 (my line offer_peace; to the same player
+    // every 10 minutes at most, 20 and 40 after refusals). 0: no peace for the quiet's sake with one I see so. With a rival or
+    // a stronger one I want something of (hunger, at the end) less, to nothing: I had rather keep the war
+    quiet_protector = 40%, quiet_threat => 30% - 25% * hunger(them), quiet_danger = 0,
+    quiet_friend = 40%, quiet_rival => 10% - 25% * hunger(them), quiet_enemy = 0,
+    quiet_ward = 40%, quiet_nobody = 0, quiet_prey = 0,
     // war: ending a peace - with one I am at peace with, not allied: 10 minutes of peace at least, no ally in
     // common, not while they pay me for it (a share of their income, or they gave in to my
     // threat in the last 10 minutes), not while I am at war with someone no weaker than I am.
@@ -136,6 +188,19 @@ attitude = {
     war_protector = 0, war_threat = 0, war_danger = 0,
     war_friend = 0, war_rival = 0, war_enemy = 100%,
     war_ward = 0, war_nobody = 50%, war_prey = 200%,
+    // land: ending a peace over land, on top of war and under its conditions - my hunger for theirs (at the end), less when
+    // their side outweighs mine (odds). A war for land is no breach of faith: times aggression / 4 a minute, whatever my
+    // loyalty - which still says how I begin it (scheme, below; else a demand first: threaten). One stronger than I am
+    // only once my side is as strong as theirs - with a partner (join) -, and then soon: partners don't wait
+    land_protector = 0, land_threat => odds(them) >= 1 ? 300% * hunger(them) : 0, land_danger => odds(them) >= 1 ? 300% * hunger(them) : 0,
+    land_friend = 0, land_rival => hunger(them) * odds(them), land_enemy => hunger(them) * odds(them),
+    land_ward = 0, land_nobody => hunger(them) * odds(them), land_prey => hunger(them) * odds(them),
+    // join: siding against one (them) I am at peace with. Another asks me for an alliance against them: this comes on top of
+    // my will for peace with the one who asks, in place of the 15% for a common enemy; an ally of mine fights them: my
+    // chance a minute to go to war beside it is half my loyalty, when this is above 0 (join_wars). 0: never against one I see so
+    join_protector = 0, join_threat => 20% + 25% * hunger(them), join_danger = 40%,
+    join_friend = 0, join_rival => 50% * hunger(them), join_enemy = 30%,
+    join_ward = 0, join_nobody => 50% * hunger(them), join_prey = 30%,
     // rebel: as a vassal, turning on my lord (served 10 minutes; I and those already at war with them together 1 +
     // (loyalty + 100% - pride) times as strong as their side) - times my chance a minute, (100% - loyalty) x pride /
     // 5; 0: never a lord I see so. A lord has my trust, so it is a protector, a friend or a ward to me until I
@@ -144,6 +209,33 @@ attitude = {
     rebel_protector = 0, rebel_threat = 0, rebel_danger = 100%,
     rebel_friend = 0, rebel_rival = 0, rebel_enemy = 100%,
     rebel_ward = 0, rebel_nobody = 50%, rebel_prey = 100%,
+    // freedom: as a vassal of 10 minutes, once I have outgrown my lord - my strength (150% - pride) times its side's
+    // without me -, asking it to set me free: we stay allied, as equals, and I pay it nothing any more. My chance a
+    // minute; 0: I never ask. Refused, I think less of it and ask again later. freedom_threat: how often I ask with "or
+    // else war" instead - always of a lord I dislike; refused, I rebel (but for bluff, below). Before I rebel otherwise
+    // I tell my lord to free me first, too, unless I hate it (my opinion under -50%) or it refused me lately
+    freedom = 20%, freedom_threat = 0,
+    // let_go: a vassal of mine (them) asks me for its freedom without a threat - added to what its service is worth to me
+    // against the risk of holding on (the share it pays, its strength against mine), in points; above 0 in all I grant
+    // it. One I like I would rather have as a friend, and long service earns it (a point a minute; 30 at most together) -
+    // both the less the greedier I am; one I dislike earns nothing
+    let_go => me.dislikes(them) ? 0 : min(30%, max(0, me.opinion(them)) + (them.vassal_minutes ?? 0) * 1%) * (150% - greed),
+    // mediate: they ask me to make peace with someone I am at war with - added to my peace_score for that enemy, in
+    // points: a quarter of what I think of them. What they pay or threaten with it comes on top, and it is peace only
+    // when that enemy agrees too
+    mediate => me.opinion(them) / 4,
+    // peacemaker: two others fight, I am at war with neither, and the one losing (them) is one I see so - my chance a
+    // minute to bring about peace for their sake (my line ask_peace_for_friend to the stronger side, arrange_peace to a
+    // human). Whoever of the two doesn't want the peace gets something for it: the other pays that, as far as the peace
+    // is worth it to them, and I add what is missing as far as it is worth it to me. I speak up only where I expect a yes, and the two are
+    // asked once in 10 minutes, 20 and 40 after attempts that failed. The more warlike I am, the less a war bothers me
+    peacemaker_protector => 20% * (150% - aggression), peacemaker_threat = 0, peacemaker_danger = 0,
+    peacemaker_friend => 20% * (150% - aggression), peacemaker_rival = 0, peacemaker_enemy = 0,
+    peacemaker_ward => 20% * (150% - aggression), peacemaker_nobody = 0, peacemaker_prey = 0,
+    // sell_peace: two others fight, and one (them) is nobody I would speak up for, nor one I dislike - my chance a minute to
+    // offer them the peace for a fee (my line sell_peace, arrange_peace when they are winning); 0: I sell none. peace_fee: how
+    // much I ask, on top of what the other side wants - less where a computer player wouldn't bear it. They pay only once the peace is made
+    sell_peace => 10% * greed, peace_fee => 300 + them.stock / 20,
     // leave: ending an alliance without a war - with one I have been allied with for 10 minutes, not my lord or
     // vassal, not one that gives me a share of their income, not while we are both at war with someone no weaker
     // than I am (I need them, whatever I think of them); one I don't dislike only once we have had no common enemy
@@ -152,6 +244,27 @@ attitude = {
     leave_protector = 0, leave_threat => 100% - caution, leave_danger => 100% - caution,
     leave_friend = 0, leave_rival => them.strength > me.strength ? 100% - caution : 100%, leave_enemy = 100%,
     leave_ward = 0, leave_nobody = 50%, leave_prey = 100%,
+    // claim: once I am short of gold, iron or stone and no mine of it is left for me to settle, I claim one that a
+    // neighbour holds: I offer them a trade for some of it (claim_mine), once, unless we are at war. After 10 minutes
+    // without a deal I may demand it, once, of one I am at peace with, not allied: some of that resource - as much as a
+    // threat asks, below -, or war (threaten_over_mine). Times my chance a minute, (100% - loyalty) x aggression / 10, twice
+    // that after 20 minutes, three times after 30; 0: never of one I see so
+    claim_protector = 0, claim_threat => odds(them) >= 1 ? 100% : 0, claim_danger => odds(them) >= 1 ? 100% : 0,   // (a stronger one: only with a partner)
+    claim_friend = 0, claim_rival => them.strength > me.strength ? 100% : 200%, claim_enemy = 300%,
+    claim_ward = 0, claim_nobody = 200%, claim_prey = 300%,
+    // claim_war: an unsettled claim of 10 minutes or more also adds to war, above: this share of the claim's number for
+    // them. At war with them my soldiers go for the mine first, whatever it is here
+    claim_war = 50%,
+    // scheme: where I would end a peace I may prepare it in secret first - the share of such peaces, before any threat: my
+    // army gathers on my side of the border, with towers and a Barracks (excuse_buildup, once they see it), and strikes
+    // when it is strong enough for what I know of them - or I call it off (they are on their guard, or have won me over).
+    // Only over land; the more loyal I am, the less it is my way
+    scheme => 100% - loyalty,
+    // warn: they are a human, and another gathers an army against them in secret, as above - once I have seen it, my chance
+    // a minute to tell them (warn_of_buildup). Never of one I like better than them; of one on my own side as seldom as I am loyal
+    warn_protector => loyalty, warn_threat = 0, warn_danger = 0,
+    warn_friend => loyalty, warn_rival = 0, warn_enemy = 0,
+    warn_ward => loyalty, warn_nobody = 0, warn_prey = 0,
     // threats: where I would end a peace I may say so first - they pay me a tribute, once, or it is war. threaten:
     // the share of such peaces I announce (the rest I end without a word); threat_tribute: what I ask, of the
     // resource they have most of (never more than they have; who has nothing to give gets no warning);
@@ -200,21 +313,18 @@ decide = {
 
     // Peace (or an alliance) with them: yes when above 0. How much I like them (opinion -100%..100%), how strong they
     // are against me (at most +-40%: even a much weaker player can buy peace), my temper - and +15% when they fight my
-    // strongest enemy too.
-    peace_score => (opinion
-        + max(-40%, min(40%, 25% * log2(max(1, them.strength) / max(1, me.strength))))
-        + 40% * (50% - aggression) - 30% * (pride - 50%)
-        + (enemy && enemy != them && them.hostile(enemy) ? 15% : 0)),
-
-    // Look for an ally against my strongest enemy (every minute from minute 10): when it is half again as strong as me.
-    seek_ally => enemy && enemy.strength > 1.5 * max(1, me.strength),
-
-    // Which of my strongest enemy's other enemies to ask: the highest score, if above -20%.
-    ally_score => opinion,
+    // strongest enemy too - peace_base, below, for a personality's own to build on: blood_feud ? -100% : peace_base.
+    peace_score => peace_base,
 }
 
+// decide.peace_score's number, a name of its own for a personality's to build on
+peace_base => (opinion
+    + max(-40%, min(40%, 25% * log2(max(1, them.strength) / max(1, me.strength))))
+    + 40% * (50% - aggression) - 30% * (pride - 50%)
+    + (enemy && enemy != them && them.hostile(enemy) ? 15% : 0))
+
 lines = {
-    war_declared => [
+    they_declare_war => [
         them.betrayals(me) > 0 ? [
             "You broke an alliance with us before, {them}. Now you attack. This means war.",
             "Your betrayal is on record, {them}. So is this attack. This means war.",
@@ -224,7 +334,7 @@ lines = {
             "{them.tribute(me, 20)} resources in tribute, and now an attack, {them}. This means war.",
         ],
     ] ?? "You attacked us, {them}. This means war.",
-    betrayed => [
+    they_betray => [
         them.betrayals(me) > 0 ? [
             "You have broken an alliance with us again, {them}. This means war.",
             "{them.betrayals(me) + 1} broken alliances with us, {them}. This means war.",
@@ -234,14 +344,14 @@ lines = {
             "We betrayed you once, {them}. You have answered in kind. This means war.",
         ],
     ] ?? "You broke our alliance, {them}. This means war.",
-    peace_accept => [
+    accept_peace => [
         them.betrayals(me) > 0 ? [
             "We accept peace, {them}. Your betrayal is on record.",
             "Peace accepted, {them}. We will watch you: you have broken an alliance with us before.",
         ],
         them.kills(me, this_war, units) > many_dead && them.kills(me, this_war, units) > me.kills(them, this_war, units) && chance(60%) ? "We accept peace, {them}. This war cost us {them.kills(me, this_war, units)} units.",
     ] ?? "We accept peace, {them}.",
-    peace_refuse => [
+    refuse_peace => [
         them.betrayals(me) > 0 ? [
             "We refuse, {them}. You have broken an alliance with us before.",
             "We refuse, {them}. Your word was broken once. We do not take it again.",
@@ -249,19 +359,29 @@ lines = {
         them.refusals(me, 30) > 0 && chance(70%) ? "We refuse your offer of peace, {them}. You refused ours.",
     ] ?? "We refuse your offer of peace, {them}.",
     // ignored(me): our earlier offers they let run out, in a row
-    alliance_offer => [
+    offer_alliance => [
         them.ignored(me) > 0 ? [
             "{them}, once more: we propose an alliance against {enemy}.",
             "{them}, our last offer went unanswered. We propose an alliance against {enemy} again.",
         ],
     ] ?? "{them}, we propose an alliance against {enemy}.",
-    offer_accepted => [
+    accept_alliance => [
+        them.betrayals(me) > 0 ? [
+            "We accept the alliance, {them}. Your earlier betrayal is on record.",
+            "We accept the alliance, {them}. Do not break this one.",
+        ],
+    ] ?? "We accept the alliance, {them}.",
+    refuse_alliance => [
+        them.betrayals(me) > 0 ? "No alliance, {them}. You have broken one with us before.",
+        them.refusals(me, 30) > 0 && chance(70%) ? "We refuse your alliance, {them}. You refused our offer before.",
+    ] ?? "We refuse your offer of an alliance, {them}.",
+    they_accept_alliance => [
         them.betrayals(me) > 0 ? [
             "Our alliance stands, {them}. Your earlier betrayal is on record.",
             "Our alliance stands, {them}. Do not break this one.",
         ],
     ] ?? "Our alliance stands, {them}.",
-    offer_withdrawn => them.ignored(me) > 0 ? [
+    they_ignore_offer => them.ignored(me) > 0 ? [
         "No answer again, {them}. Our offer is withdrawn.",
         "{them.ignored(me) + 1} offers without an answer, {them}. This one is withdrawn as well.",
     ] : [
@@ -269,12 +389,12 @@ lines = {
         "Our offer has expired, {them}. You did not answer.",
     ],
     // our offer of an alliance against {enemy} is off: {them} has allied with {enemy} instead
-    offer_spurned => [
+    they_ally_with_enemy => [
         "You have chosen {enemy}, {them}. Our offer is withdrawn.",
         "Our offer was against {enemy}, {them}, and you have joined them. It is withdrawn.",
     ],
     // ... or we have made peace with {enemy} ourselves - nothing {them} did
-    offer_settled => [
+    withdraw_offer => [
         "Our offer is withdrawn, {them}: we have made peace with {enemy}.",
         "We have come to terms with {enemy}, {them}. Our offer against them no longer stands.",
     ],
@@ -284,24 +404,75 @@ lines = {
             "We end our alliance, {them}. You did the same to us before.",
         ],
     ] ?? "Our alliance is over, {them}.",
-    tribute_thanks => [
+    they_send_tribute => [
         at_war ? [
-            "Tribute received, {them}: {tribute}. We are still at war.",
+            "Tribute received, {them}. We are still at war.",
             "Your tribute is noted, {them}. It does not end the war.",
         ],
-        them.tribute(me) > big_tribute && chance(50%) ? "Tribute received: {tribute}. {them.tribute(me) + tribute_total} resources from you so far, {them}. Thank you.",
-    ] ?? "Tribute received: {tribute}. Thank you, {them}.",
-    capitulate => "{them}, we surrender. We offer {tribute} for peace.",
-    capitulate_accepted => "{tribute} paid. We will stand by you, {them}.",
-    capitulate_refused => "No answer, {them}. Then we fight on.",
-    block_refuse => "We refuse, {them}: no peace while {enemy} is your ally.",
-    block_refuse_own => "We refuse, {them}: our ally {enemy} will not make peace with you.",
-    ask_lord => "We are a vassal of {enemy}, {them}. Negotiate with them.",
-    demand_vassal => "You cannot win this war, {them}. Become our vassal, and it ends today.",
-    demand_submit => "We yield, {them}. From now on we serve you.",
-    demand_defy => "We kneel to no one, {them}. The war goes on.",
-    demand_accepted => "A wise choice, {them}. Serve us well, and you have nothing to fear from us.",
-    break_peace => [
+        them.tribute(me) > big_tribute && chance(50%) ? "Tribute received. {them.tribute(me) + tribute_total} resources from you so far, {them}. Thank you.",
+    ] ?? "Tribute received. Thank you, {them}.",
+    capitulate => "{them}, we surrender. We offer tribute for peace.",
+    they_accept_capitulation => "The tribute is paid. We will stand by you, {them}.",
+    they_refuse_capitulation => "No answer, {them}. Then we fight on.",
+    refuse_peace_their_ally => "We refuse, {them}: no peace while {enemy} is your ally.",
+    refuse_peace_my_ally => "We refuse, {them}: our ally {enemy} will not make peace with you.",
+    refuse_peace_as_vassal => "We are a vassal of {enemy}, {them}. Negotiate with them.",
+    war_as_vassal => [
+        "{enemy} is our lord, {them}. Their wars are ours, and so we are at war with you.",
+        "We serve {enemy} now, {them}, and {enemy} is at war with you. So are we.",
+    ],
+    war_on_ally_as_vassal => [
+        "Our alliance ends here, {them}. {enemy} is our lord now, and their enemies are ours.",
+        "We had no quarrel with you, {them}. But {enemy} commands us, and we are at war.",
+    ],
+    peace_as_vassal => [
+        "Our lord {enemy} wants no war with you, {them}. Our soldiers stand down.",
+        "{enemy} decides over war and peace for us now, {them}. Our war with you is over.",
+    ],
+    warn_off_vassal => [
+        "{enemy} serves us now, {them}, and we protect what is ours. Leave them in peace, or face us too.",
+        "Your war with {enemy} is a war with us now, {them}. End it, or begin it.",
+    ],
+    fight_over_vassal => [
+        "{enemy} is ours to defeat, {them}, whoever they kneel to. Then it is war with you too.",
+        "You hide {enemy} from us, {them}? Then stand beside them and fight.",
+    ],
+    give_up_vassal => [
+        "Keep {enemy}, {them}. We fought for them, and you took them. We will remember.",
+        "We will not fight you over {enemy}, {them}. But that prize was ours.",
+    ],
+    accept_mediation => [
+        "If {enemy} agrees, {them}, we will make peace.",
+        "We accept your mediation, {them}. The rest is up to {enemy}.",
+    ],
+    refuse_mediation => [
+        "No, {them}. Our war with {enemy} goes on.",
+        "You ask too much, {them}. There will be no peace with {enemy} now.",
+    ],
+    // two others are at war, and I step between them: {them} is the stronger side, {enemy} my friend
+    ask_peace_for_friend => [
+        "Let {enemy} be, {them}. They mean something to us, and you have won enough. Make peace.",
+        "{them}, we ask you for peace with {enemy}. You have shown your strength.",
+    ],
+    // ... {them} is losing to {enemy}, and I offer to end that war for a fee
+    sell_peace => [
+        "This war with {enemy} goes badly for you, {them}. We can end it - for a price.",
+        "{enemy} listens to us, {them}. Pay us for the trouble, and you have your peace.",
+    ],
+    // ... {them}, a human, could have peace with {enemy} through me: they are losing and a friend of mine, or they are
+    // winning and {enemy} pays for it
+    arrange_peace => [
+        "{them}, we have spoken for peace between you and {enemy}. These are the terms.",
+        "Your war with {enemy} can end today, {them}. We have terms for you.",
+    ],
+    demand_vassalage => "You cannot win this war, {them}. Become our vassal, and it ends today.",
+    accept_vassalage => "We yield, {them}. From now on we serve you.",
+    refuse_vassalage => "We kneel to no one, {them}. The war goes on.",
+    they_accept_vassalage => "A wise choice, {them}. Serve us well, and you have nothing to fear from us.",
+    break_peace => claim != "" ? [
+        "We need {claim}, {them}, and you would not share it. Now we take that mine.",
+        "Our peace ends at your {claim} mine, {them}. Prepare its defences.",
+    ] : [
         "Our peace ends here, {them}. From now on we are at war.",
         "The peace between us has run its course, {them}. Prepare your defences.",
     ],
@@ -309,33 +480,148 @@ lines = {
         "Our peace has a price from now on, {them}. Pay it, or there will be war between us.",
         "Pay what we ask, {them}, and you keep your peace. Refuse, and we come for more than that.",
     ],
-    threat_yield => "Very well, {them}. You shall have what you ask - this time.",
-    threat_defy => "We do not bow to threats, {them}. Do what you must.",
-    ally_ultimatum => [
+    give_in_to_threat => "Very well, {them}. You shall have what you ask - this time.",
+    defy_threat => "We do not bow to threats, {them}. Do what you must.",
+    give_ultimatum => [
         "You are allied with {enemy}, {them}, and we are at war with them. Choose: {enemy} or us.",
         "We will not share an ally with {enemy}, {them}. End your alliance with them, or ours ends.",
     ],
-    ally_left => [
+    leave_ally_over_enemy => [
         "You stand with {enemy}, {them}. Then you do not stand with us: our alliance is over.",
         "An ally of {enemy} is no ally of ours, {them}. We end our alliance.",
     ],
-    trade_offer => [
+    // we are at war with {them} and do not fight each other: we offer peace
+    offer_peace => me.fighting(them) ? [
+        "This war costs us both, {them}. We offer you peace.",
+        "Enough, {them}. Let us end this war: we offer you peace.",
+    ] : never_fought ? [
+        "{them}, we are at war and have never fought. We propose peace.",
+        "There is no fighting between us, {them}. We offer you peace.",
+    ] : [
+        "There has been no fighting between us for some time, {them}. We propose peace.",
+        "Our war has gone quiet, {them}. We offer you peace.",
+    ],
+    // at peace with {them}, far weaker than we are: we offer our protection - they would be our vassal
+    offer_protection => [
+        "{them}, you are small and we are strong. We offer you our protection: become our vassal.",
+        "We offer you our protection, {them}. Become our vassal, and our strength stands behind you.",
+    ],
+    // {them} offers us a deal, and it is too little (by far: refuse_deal_insulted)
+    refuse_deal_low => [
+        "That is not enough, {them}.",
+        "We want more than that, {them}.",
+    ],
+    refuse_deal_insulted => [
+        "That is no offer, {them}. We refuse.",
+        "We will not answer such an offer seriously, {them}.",
+    ],
+    // {them} has made one bad offer after the other: we have had enough for a while
+    refuse_deal_tired => [
+        "Enough offers for now, {them}. Come back later.",
+        "We have heard enough of your proposals, {them}. Give us time.",
+    ],
+    // we refuse {them}'s offer and make one of our own - the diplomacy screen shows it
+    counter_offer => [
+        "Not like this, {them}. Here is what we would agree to.",
+        "We make you a counter-offer, {them}.",
+    ],
+    // no mine of {claim} is left for us, and {them} holds one beside our land: we offer a trade for some of it, once a
+    // claim (ai/landclaim.c) - the diplomacy screen shows the amounts
+    claim_mine => [
+        "We are short of {claim}, {them}, and you hold the mine beside our land. Sell us some of yours.",
+        "No mine of {claim} is left for us, {them}, but you have one. We offer you a trade.",
+    ],
+    // ... and after ten minutes or more without a deal a demand, once: {claim}, or war
+    threaten_over_mine => [
+        "We need {claim}, {them}. Give us some of yours, or we come for the mine.",
+        "You have {claim} and we have none, {them}. Share it, or there will be war between us.",
+    ],
+    // {them}, at peace with us, has had soldiers on our land for minutes, or builds there: we tell them we see it - at
+    // most every 15 minutes (ai/trespass.c)
+    warn_trespass => [
+        "Your people are on our land, {them}. We are watching.",
+        "{them}, that is our ground you are on. We have noticed.",
+    ],
+    // {them}, at peace with us, sees our army gather by their border - for an attack on them we prepare in secret: an excuse
+    // (ai/scheme.c)
+    excuse_buildup => [
+        "Our soldiers by the border, {them}? Exercises. Nothing more.",
+        "Think nothing of our camp by your border, {them}. The ground is good for drill.",
+    ],
+    // ... and we, who care for {them}, have seen {enemy} do so: we tell them
+    warn_of_buildup => [
+        "{them}, {enemy} is gathering soldiers by your border. That is no exercise.",
+        "Watch your border with {enemy}, {them}. We have seen their camp, and it grows.",
+    ],
+    // ... and the trespass has cost them dear and goes on: off our land within three minutes, or war
+    threaten_over_trespass => [
+        "Get off our land, {them}. You have three minutes - then it is war.",
+        "Enough, {them}. Leave our ground now, or we drive you from it by force.",
+    ],
+    // {them}, no enemy of ours, has just killed three soldiers of ours or more: it may have been a mistake - at most
+    // every 10 minutes (ai/friendly.c)
+    protest_friendly_fire => lord == them ? [
+        "Those were our soldiers, {them}. We fight under your {banner} - look where you shoot.",
+        "We serve you, {them}, and your guns fire on us. Tell us it was a mistake.",
+    ] : them.lord == me ? [
+        "You serve us, {them}, and your guns hit our men. Watch your aim.",
+        "Careful, {them}. A vassal who shoots at its lord does not stay a vassal for long.",
+    ] : me.allied(them) ? [
+        "Hold your fire, {them}! Those are our men, not the enemy's.",
+        "Our soldiers died by your guns, {them}. We hope it was a mistake.",
+    ] : [
+        "We are at peace, {them}, and still our soldiers died by your guns. Hold your fire.",
+        "Those were our men, {them}. We have no war with you - do not start one.",
+    ],
+    // ... two citizens of ours or more: no mistake - this or the next at most every 5 minutes
+    protest_killed_citizens => lord == them ? [
+        "Those were our people, {them}, not soldiers. Is this how you protect your vassals?",
+        "You kill the hands that pay your tribute, {them}. That was no mistake.",
+    ] : them.lord == me ? [
+        "You raise your hand against your lord's own people, {them}? Stop this at once.",
+        "You owe us service, {them}, and you kill our citizens. We will not forget it.",
+    ] : me.allied(them) ? [
+        "There was no enemy there, {them}. Only our people at their work.",
+        "An ally does not aim at citizens, {them}. This was no mistake, and we will remember it.",
+    ] : [
+        "You kill our citizens in the middle of peace, {them}. We will remember this.",
+        "Our people died by your hand, {them}, and there is no war between us. Do you want one?",
+    ],
+    // ... a building of ours, or three farm fields or wall pieces: the same
+    protest_destroyed_building => lord == them ? [
+        "That was our building, {them}. We serve you, and you tear our towns down.",
+        "You destroy what pays your tribute, {them}. That was no mistake.",
+    ] : them.lord == me ? [
+        "You attack your own lord's towns, {them}? Stop this at once.",
+        "You owe us service, {them}, and you tear down our buildings. We will not forget it.",
+    ] : me.allied(them) ? [
+        "There was no enemy there, {them}. Only our building.",
+        "An ally does not aim at our towns, {them}. This was no mistake, and we will remember it.",
+    ] : [
+        "You attack our towns in the middle of peace, {them}. We will remember this.",
+        "You have destroyed our building, {them}, and there is no war between us. Do you want one?",
+    ],
+    offer_trade => [
         "We have more than we need of one thing, {them}, and too little of another. Let us trade.",
         "A trade, {them}: what we can spare for what we lack. Look at our offer.",
     ],
-    ally_idle => [
+    // to my lord as well: its wars are mine, and it lets me bleed in them alone
+    complain_to_ally => lord == them ? [
+        "We serve you, {them}, and {enemy} burns our towns. Is this your protection?",
+        "Your war with {enemy} is fought on our land, {them}, and your soldiers are nowhere to be seen.",
+    ] : [
         "We bleed against {enemy}, {them}, and your armies stand idle. Is this what you call an alliance?",
         "{enemy} is at our throat, {them}. Where are you?",
     ],
-    spoils_denied => [
+    they_keep_spoils => [
         "We bled against {enemy} as you did, {them}. And you alone take the prize.",
         "{enemy} kneels to you alone, {them}? We fought that war too. We will remember.",
     ],
-    spoils_shared => [
+    pass_on_spoils => [
         "{enemy} has submitted, {them}. You fought them with us: here is your share.",
         "Your part of what {enemy} paid, {them}. You earned it.",
     ],
-    alliance_ended => role == roles.threat || role == roles.danger ? [
+    end_alliance => role == roles.threat || role == roles.danger ? [
         "You have grown too strong beside us, {them}, and no enemy binds us any more. We end our alliance - in peace.",
         "An ally as strong as you is a neighbour to watch, {them}. Our alliance ends here. Let there be peace.",
     ] : role == roles.nobody || role == roles.prey ? [
@@ -345,10 +631,37 @@ lines = {
         "Nothing binds us any longer, {them}. Our alliance is over - let there be peace between us.",
         "We have no reason left to stand together, {them}. We end our alliance.",
     ],
-    vassal_grumble => "As you command, {them}. Peace with {enemy}.",
-    vassal_resents => [
+    grumble_at_lord => "As you command, {them}. Peace with {enemy}.",
+    resent_lord => [
         "Your rule weighs heavy on us, {them}. A lord who only takes does not keep his vassals.",
         "We serve you, {them}, and we pay for it. Do not mistake our silence for loyalty.",
+    ],
+    // we are the vassal of {them} and have outgrown them: we ask to be set free and stay their ally
+    ask_freedom => [
+        "We have served you well, {them}, and grown strong. Set us free, and we stand beside you as your ally.",
+        "We are no small people any more, {them}. Let us be allies from now on, not lord and vassal.",
+    ],
+    // ... the same, or else war
+    demand_freedom => [
+        "We will not serve you any longer, {them}. Set us free, and we stay allies - or it is war.",
+        "Our service ends, {them}: by your word, or by our {sword}s. Choose.",
+    ],
+    they_grant_freedom => [
+        "We are free, {them}, by your own word. We will not forget it. Our alliance stands.",
+        "A lord who lets go keeps a friend, {them}. We stand beside you, as equals.",
+    ],
+    they_refuse_freedom => [
+        "As you say, {them}. We serve - and we will remember your answer.",
+        "So we stay your vassal, {them}. For now.",
+    ],
+    // {them} is our vassal and asked for it, or threatened us for it
+    grant_freedom => [
+        "You have earned it, {them}. You are our vassal no more. Stand beside us as our ally.",
+        "Go free, {them}. We would rather have a strong friend than an unwilling servant.",
+    ],
+    refuse_freedom => [
+        "No, {them}. You knelt, and you will serve.",
+        "You are our vassal, {them}, and you remain it.",
     ],
     all_submitted => "Every player has submitted to you, {them}.",
     other_victory => lord == them ? [
@@ -360,4 +673,290 @@ lines = {
     ],
     surrender => "We give up.",
     defeated => "We have been defeated.",
+}
+
+// WHAT I DO OF MY OWN ACCORD: on_second() runs once a second. These are the mod's rules - whom I turn on, threaten,
+// leave, ask for an alliance, demand vassalage of, offer peace or my protection, by the numbers of my attitude, above.
+// A personality changes a number there, one of the functions here (override second_front() => false), or writes its
+// own: override on_second() { ...  by_attitude() }, with the mod's rules after it or without them. A chance is meant
+// for a minute (chance(10%, 1min)): however often it is asked. A deed the mod can't do now (I asked them lately, an
+// offer between us stands, an ally of mine can't stand them ...) gives false: the next one is asked then.
+on_second() { by_attitude() }
+last_offer = -1   // the minute of my last offer or demand: one a minute
+
+by_attitude() {
+    if minutes < 10 { return }
+    warn_friends()   // (a vassal, too: its lord)
+    if lord != null && lord.alive && me.allied(lord) {   // a vassal has no diplomacy of its own - but to get free of it
+        if would_ask_freedom(lord) {
+            let threat = me.dislikes(lord) || chance(min(100%, me.attitude(lord, attitude.freedom_threat)))
+            me.demand_freedom(lord, threat, chance(min(100%, me.attitude(lord, attitude.bluff))))
+        } else if would_rebel(lord) {
+            if me.opinion(lord) < -50% || !me.demand_freedom(lord, true) { me.declare_war(lord) }
+        }
+        return
+    }
+    for p in players {
+        if p == me || !p.alive { continue }
+        if me.wins_by_wonders(p) && me.peace_minutes(p) != null {   // whatever I think of them: else I lose the game
+            me.declare_war(p)
+        } else if me.allied(p) {
+            if would_betray(p) { me.declare_war(p) } else if would_leave(p) { me.leave_alliance(p) }
+        } else if (me.peace_minutes(p) ?? 0) >= 10 {
+            end_peace(p)
+        }
+    }
+    // an ally's war joined; one offer or demand a minute: an alliance against my strongest enemy, else a partner against
+    // one too strong for me whose land I want, else vassalage of the beaten, else peace
+    // where nobody fights, else my protection, else peace between two others
+    if minutes == last_offer { return }
+    if join_wars() { return }
+    if seek_ally() || seek_partner() || demand_submission() || offer_quiet_peace() || protect_weaker() || make_peace_between() { last_offer = minutes }
+}
+// true about as often within a minute as x says, whenever it is asked each second
+within_a_minute(x) => x > 0 && chance(min(100%, x), 1min)
+// how quick I am to break my word: the share of it an attitude number is times a minute
+faithless => (100% - loyalty) * aggression / 10
+// at war with someone no weaker than I am: no war more that I can afford
+second_front() => enemy && enemy.strength >= max(1, me.strength)
+// someone fights me now - or did in the last 10 minutes (fighting)
+fighting_anyone() {
+    for p in players {
+        if p != me && p.alive && me.fighting(p) { return true }
+    }
+    return false
+}
+
+// WHAT I WANT OF THEM (the player 2026-12-27: every computer player ended at peace with every other, and nothing ended it).
+// hunger: how much I want p's land - the share of the land round my own that is theirs, free land counted, so it grows as
+// that runs out (me.hemmed_by), the more the more aggressive I am. Nothing while another war takes my soldiers
+hunger(p) => me.fights_others(p) ? 0 : me.hemmed_by(p) * (50% + aggression)
+// my side's strength against theirs, 100% at most
+odds(p) => min(100%, me.side_strength(p) / max(1, p.side_strength(me)))
+// one too strong for me alone whose land I want: my allies wait with me for the day
+eyeing(p) => (me.peace_minutes(p) != null && !me.same_side(p) && p.strength > me.strength
+    && (me.role(p) == roles.threat || me.role(p) == roles.danger) && hunger(p) > 0)
+
+// a partner sought against one I am eyeing, my side the weaker one: of those on neither side, asked in the order of
+// ally_score. The hungrier I am, the sooner. One who outweighs us all is a reason more to stand together: the war for their
+// land still waits for even odds (land_threat)
+seek_partner() {
+    if second_front() { return false }
+    for v in players {
+        if v == me || !v.alive || !eyeing(v) || odds(v) >= 1 { continue }
+        let ps = []
+        let ss = []
+        for q in players {
+            if q == me || q == v || !q.alive || me.same_side(q) || q.same_side(v) || (q.lord != null && q.lord.alive) { continue }
+            if q.in_town(me) || ally_score(q) <= -20% { continue }
+            ps = [ps, q]
+            ss = [ss, ally_score(q)]
+        }
+        if !within_a_minute(hunger(v) / 5) { continue }
+        for q in by_score(ps, ss) {
+            if me.offer_alliance(q, v) { return true }
+        }
+    }
+    return false
+}
+// attitude.join: an ally of mine fights one I am at peace with - I go to war beside it, as my word is worth
+join_wars() {
+    if second_front() { return false }
+    for p in players {
+        if p == me || !p.alive || me.peace_minutes(p) == null || me.same_side(p) || p.income_share(me) > 0 { continue }
+        if (p.gave_in_minutes(me) ?? 10) < 10 || me.attitude(p, attitude.join) <= 0 { continue }
+        for q in players {
+            if q != me && q != p && q.alive && me.allied(q) && q.at_war(p) && q.fighting(p) && within_a_minute(loyalty / 2) {
+                return me.declare_war(p)
+            }
+        }
+    }
+    return false
+}
+
+// attitude.betray: an ally of 10 minutes whose side is under half my strength, and that pays me nothing
+would_betray(p) => ((me.alliance_minutes(p) ?? 0) >= 10 && p.income_share(me) == 0
+    && p.side_strength(me) * 2 <= me.strength
+    && within_a_minute(faithless * me.attitude(p, attitude.betray)))
+
+// attitude.leave: an ally of 10 minutes I dislike, or have no common enemy with any more - unless it is my vassal, pays
+// me, or fights someone beside me who is no weaker than I am, or I need it against one I am eyeing
+would_leave(p) {
+    if (me.alliance_minutes(p) ?? 0) < 10 || p.lord == me || p.income_share(me) > 0 { return false }
+    if me.common_cause(p) && !me.dislikes(p) { return false }
+    for e in players {
+        if e != me && e != p && e.alive && me.at_war(e) && p.at_war(e) && e.strength >= max(1, me.strength) { return false }
+        if e != me && e != p && e.alive && !p.same_side(e) && !me.dislikes(p) && eyeing(e) { return false }
+    }
+    return within_a_minute((100% - loyalty) / 10 * me.attitude(p, attitude.leave))
+}
+
+// attitude.war, land, and claim_war for a mine of theirs I have claimed for 10 minutes: a peace ended - announced by a threat
+// first, as often as attitude.threaten says, or prepared in secret (attitude.scheme). Where I can't afford the war I only threaten, if I bluff at all. A vassal's war
+// is its lord's: not on one whose side is stronger than I am
+end_peace(p) {
+    if me.scheme_minutes(p) != null || (me.scheme_off_minutes(p) ?? 15) < 15 { return }   // my army gathers in secret; or I thought better of it
+    if me.same_side(p) || p.income_share(me) > 0 || (p.gave_in_minutes(me) ?? 10) < 10 { return }
+    if p.lord != null && p.lord.alive && p.side_strength(me) > me.strength { return }
+    let for_the_mine = (me.claim_minutes(p) ?? 0) >= 10 ? me.attitude(p, attitude.claim) * me.attitude(p, attitude.claim_war) : 0
+    let often = faithless * (max(0, me.attitude(p, attitude.war)) + for_the_mine) + aggression / 4 * max(0, me.attitude(p, attitude.land))
+    let bluff = max(0, min(100%, me.attitude(p, attitude.bluff)))
+    if second_front() {
+        if within_a_minute(often * bluff) { me.threaten(p, true) }
+        return
+    }
+    if !within_a_minute(often) { return }
+    if chance(min(100%, max(0, me.attitude(p, attitude.scheme)))) && me.scheme(p) { return }
+    if chance(min(100%, me.attitude(p, attitude.threaten))) && me.threaten(p, chance(bluff)) { return }
+    me.declare_war(p)
+}
+
+// attitude.warn: a human told of the army another gathers by their border in secret, once I have seen it - not of one I
+// like better than them, and seldom of one on my own side
+warn_friends() {
+    for p in players {
+        if p == me || !p.alive || !p.human || me.at_war(p) { continue }
+        let often = me.attitude(p, attitude.warn)
+        if often <= 0 { continue }
+        for q in players {
+            if q == me || q == p || !q.alive || me.opinion(q) > me.opinion(p) { continue }
+            if within_a_minute(me.same_side(q) ? often * (100% - loyalty) : often) && me.warn_of(p, q) { return }
+        }
+    }
+}
+
+// when need_ally(): an alliance against my strongest enemy, asked of its other enemies I am at war with - not one whose
+// army is in my town, nor an ally's ally (the mod makes peace with them for our ally's sake first) -, the one I think
+// most of first, ally_score above -20%
+seek_ally() {
+    if !need_ally() { return false }
+    let ps = []
+    let ss = []
+    for p in players {
+        if p == me || p == enemy || !p.alive || !me.hostile(p) || !p.hostile(enemy) || p.in_town(me) || me.same_side(p) { continue }
+        if ally_score(p) > -20% {
+            ps = [ps, p]
+            ss = [ss, ally_score(p)]
+        }
+    }
+    for p in by_score(ps, ss) {
+        if me.offer_alliance(p, enemy) { return true }
+    }
+    return false
+}
+ally_score(p) => me.opinion(p) + me.attitude(p, attitude.ally)
+// my strongest enemy half again as strong as I am
+need_ally() => enemy && enemy.strength > 1.5 * max(1, me.strength)
+
+// vassalage demanded of each player may_demand(p) says, the weakest first
+demand_submission() {
+    let ps = []
+    let ss = []
+    for p in players {
+        if p != me && p.alive && may_demand(p) {
+            ps = [ps, p]
+            ss = [ss, -max(1, p.strength)]
+        }
+    }
+    for p in by_score(ps, ss) {
+        if me.demand_vassalage(p) { return true }
+    }
+    return false
+}
+// attitude.demand_vassal and vassal: an enemy I fight - in a war where nobody fights nothing was won to demand it by
+may_demand(p) => me.at_war(p) && me.fighting(p) && could_be_my_vassal(p)
+// attitude.quiet: peace offered in a war where nobody fights, to one I would make it with, the highest
+// quiet_peace_score first
+offer_quiet_peace() {
+    let ps = []
+    let ss = []
+    for p in players {
+        if p != me && p.alive && quiet_peace_score(p) > 0 {
+            ps = [ps, p]
+            ss = [ss, quiet_peace_score(p)]
+        }
+    }
+    for p in by_score(ps, ss) {
+        if me.offer_peace(p) { return true }
+    }
+    return false
+}
+// my will for peace and what the quiet war adds to it, when it adds something - above 0 I offer it
+quiet_peace_score(p) => ((me.quiet(p) ?? 0) > 0 ? me.peace_will(p) + (me.quiet(p) ?? 0) : 0)
+// my protection offered to a weaker friend at peace with me for 10 minutes - as a demand of vassalage, the weakest first
+protect_weaker() {
+    let ps = []
+    let ss = []
+    for p in players {
+        if p != me && p.alive && (me.peace_minutes(p) ?? 0) >= 10 && could_be_my_vassal(p) {
+            ps = [ps, p]
+            ss = [ss, -max(1, p.strength)]
+        }
+    }
+    for p in by_score(ps, ss) {
+        if me.offer_protection(p) { return true }
+    }
+    return false
+}
+// attitude.peacemaker and sell_peace: a war of two others that is fought. For a friend (p) who is losing it I speak up
+// for peace; one I don't care for may buy the peace of me, losing or not
+make_peace_between() {
+    for p in players {
+        if p == me || !p.alive || me.at_war(p) { continue }
+        let care = me.attitude(p, attitude.peacemaker)
+        let sale = care > 0 || me.dislikes(p) ? 0 : me.attitude(p, attitude.sell_peace)
+        if care <= 0 && sale <= 0 { continue }
+        for q in players {
+            if q == me || q == p || !q.alive || me.at_war(q) || !p.at_war(q) || !p.fighting(q) { continue }
+            if p.side_strength(q) < q.side_strength(p) && within_a_minute(care) && me.settle_war(p, q) { return true }
+            if within_a_minute(sale) && me.settle_war(p, q, true) { return true }
+        }
+    }
+    return false
+}
+// one I would have as my vassal: I am attitude.demand_vassal times as strong as they are (0: I take none), and it is
+// worth it to me for nothing (attitude.vassal above 0)
+could_be_my_vassal(p) => (me.attitude(p, attitude.demand_vassal) > 0 && me.attitude(p, attitude.vassal) > 0
+    && max(1, me.strength) >= me.attitude(p, attitude.demand_vassal) * max(1, p.strength))
+// the players ps in the order of their scores, the highest first
+by_score(ps, scores) {
+    let left = ps
+    let s = scores
+    let out = []
+    while len(left) > 0 {
+        let k = 1
+        for i in 2..len(left) {
+            if s[i] > s[k] { k = i }
+        }
+        out = [out, left[k]]
+        let l2 = []
+        let s2 = []
+        for i in 1..len(left) {
+            if i != k {
+                l2 = [l2, left[i]]
+                s2 = [s2, s[i]]
+            }
+        }
+        left = l2
+        s = s2
+    }
+    return out
+}
+
+// attitude.freedom: my lord of 10 minutes, once I have outgrown its side - sooner the prouder I am
+would_ask_freedom(l) => ((me.vassal_minutes ?? 0) >= 10 && me.strength >= (150% - pride) * l.side_strength(me)
+    && within_a_minute(me.attitude(l, attitude.freedom)))
+
+// attitude.rebel: my lord of 10 minutes, once I and those at war with it are strong enough together against its side -
+// as strong, and more so the more loyal and the less proud I am. Only those I could ally with count (ally_score as
+// seek_ally's): a vassal is at war with its lord's enemies too, and one it hates stays its enemy after (the player
+// 2026-12-23: Sigrun counted Lucius, -44 in its eyes, rebelled, was at war with both and capitulated a minute later)
+would_rebel(l) {
+    if (me.vassal_minutes ?? 0) < 10 { return false }
+    let against = me.strength
+    for p in players {
+        if p != me && p.alive && !p.same_side(l) && p.at_war(l) && ally_score(p) > -20% { against += p.strength }
+    }
+    if against < (200% + loyalty - pride) * l.side_strength(me) { return false }
+    return within_a_minute((100% - loyalty) * pride / 5 * me.attitude(l, attitude.rebel))
 }

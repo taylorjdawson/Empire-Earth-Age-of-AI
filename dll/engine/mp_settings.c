@@ -12,7 +12,8 @@
 // and the keys, and a byte per key (its values' hash: the keys that differ named). The host's Start (mapgen.c
 // hook_lobby_check) is refused while another human's PC hasn't sent one - a PC without the mod, or with
 // vanilla_compatible on - or its differs: the game's error box names the PC and what differs, and nobody's game starts.
-// The Age of AI map options are the host's alone (mapgen.c's own message at its Start), [random_map] is left out here.
+// The Age of AI map options and game rules are the host's alone (mapgen.c's and game_rules.c's own messages at its
+// Start), [random_map] and [game_rules] are left out here.
 // Not with vanilla_compatible (the mod changes nothing of the game then; a PC without the mod knows no such message).
 #define MPS_FORMAT 1
 #define MPS_KEYS 400               // the per-key bytes a fingerprint holds
@@ -51,7 +52,7 @@ internal uint32_t mps_fnv(uint32_t h, const void *p, size_t n) {
 internal int mps_size(const struct setting_row *r, const uint8_t *at) {
     switch (r->kind) {
     case SETK_STR: return (int)strnlen((const char *)at, (size_t)r->a);
-    case SETK_STR_P: return 16 * r->a;   // (each slot's text is zero-filled after its end: settings.c reads them so)
+    case SETK_STR_P: return PLAYER_SLOTS * r->a;   // (each slot's text is zero-filled after its end: settings.c reads them so)
     case SETK_FLAGS: return r->a * (int)sizeof(int);
     default: return 4;
     }
@@ -108,7 +109,7 @@ internal void mps_fp_make(struct mps_fp *fp) {
 internal int mps_raw(const struct setting_row *r) {
     switch (r->kind) {
     case SETK_STR: return r->a;
-    case SETK_STR_P: return 16 * r->a;
+    case SETK_STR_P: return PLAYER_SLOTS * r->a;
     case SETK_FLAGS: return r->a * (int)sizeof(int);
     default: return 4;
     }
@@ -210,7 +211,7 @@ internal int mps_take(void) {
             if (same) continue;
             const char *sec = g_autotest ? "autotest" : r->ai ? diff_sec[d] : r->sec, *file = g_autotest ? g_ini : g_aimod_ini;
             if (g_autotest && r->ai && d != 1) continue;   // (a test's [autotest] has one value a key: the medium's)
-            for (int p = 0; p < (r->kind == SETK_STR_P ? 16 : 1); p++) {
+            for (int p = 0; p < (r->kind == SETK_STR_P ? PLAYER_SLOTS : 1); p++) {
                 const struct setting_row one = r->kind == SETK_STR_P ? (struct setting_row){ r->sec, r->key, r->name, SETK_STR, r->ai, r->off, 0, r->def_s, NULL, r->a, 0 } : *r;
                 const uint8_t *at = host + (r->kind == SETK_STR_P ? p * r->a : 0);
                 mps_text(&one, at, v, sizeof v);
@@ -221,7 +222,7 @@ internal int mps_take(void) {
                 if (one.kind != SETK_STR && mps_raw(&one) <= (int)sizeof tmp && setting_value(&one, file, sec, key, v, tmp) && memcmp(tmp, at, (size_t)mps_raw(&one))) odd++;
             }
             wrote++;
-            if (g_log) log_locked("# mp settings: the host's [%s] %s = %s taken\n", sec, r->key, r->kind == SETK_STR_P ? "(16 values)" : v);
+            if (g_log) log_locked("# mp settings: the host's [%s] %s = %s taken\n", sec, r->key, r->kind == SETK_STR_P ? "(a value per player)" : v);
         }
     }
     g_mps.taken = 1;
@@ -319,7 +320,7 @@ internal int mps_host_start(int humans) {
 internal int mps_refused(void) { return g_mps.refused[0] != 0; }
 
 internal void mps_install(void) {
-    for (int i = 0; i < SETTING_N; i++) g_mps_row[i] = os_strcmp(k_settings[i].sec, "random_map") != 0;   // (the map options: mapgen.c's)
+    for (int i = 0; i < SETTING_N; i++) g_mps_row[i] = os_strcmp(k_settings[i].sec, "random_map") && os_strcmp(k_settings[i].sec, "game_rules");   // (the host's: mapgen.c, game_rules.c)
 #define MPS_LOCAL(key) g_mps_row[SETTING_##key] = 0;
     SETTING_LOCAL(MPS_LOCAL)
 #undef MPS_LOCAL

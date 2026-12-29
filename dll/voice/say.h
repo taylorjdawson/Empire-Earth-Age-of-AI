@@ -7,20 +7,29 @@ enum trait { T_AGGRESSION, T_LOYALTY, T_PRIDE, T_GREED, T_FORGIVENESS, T_CAUTION
 
 // the situations a personality has a line for (persona_say) - their keys, chance, cooldown and audience: persona.c k_lines
 enum line_kind {
-    L_GREETING, L_WAR_DECLARED, L_BETRAYED, L_PEACE_ACCEPT, L_PEACE_REFUSE, L_ALLIANCE_OFFER, L_OFFER_ACCEPTED,
-    L_OFFER_WITHDRAWN, L_BETRAY, L_TRIBUTE_THANKS, L_TRIBUTE_SMALL, L_ATTACK, L_UNDER_ATTACK, L_BUILDING_LOST,
-    L_EPOCH_UP, L_ENEMY_AHEAD, L_WINNING, L_LOSING, L_DESPERATE, L_ENEMY_DEFEATED, L_ALLY_DEFEATED, L_DEFEATED,
-    L_WONDER_THREAT, L_WONDER_HELP, L_WONDER_NOHELP, L_HELP_LAND, L_HELP_AIR, L_HELP_NAVAL, L_HELP_NONE, L_SURRENDER,
-    L_CAPITULATE, L_CAPITULATE_ACCEPTED, L_CAPITULATE_REFUSED, L_ATTACK_THREAT, L_ALL_SUBMITTED, L_OTHER_VICTORY,
-    L_BLOCK_REFUSE, L_BLOCK_REFUSE_OWN, L_VASSAL_GRUMBLE, L_ASK_LORD, L_TERRITORY_TAKEN, L_TERRITORY_LOST,
-    L_TERRITORY_HELD, L_LANDING, L_TITLE, L_DEMAND_VASSAL, L_DEMAND_SUBMIT, L_DEMAND_DEFY, L_DEMAND_ACCEPTED,
-    L_BREAK_PEACE, L_THREATEN, L_THREAT_YIELD, L_THREAT_DEFY, L_ALLY_ULTIMATUM, L_ALLY_LEFT, L_SPOILS_DENIED, L_SPOILS_SHARED,
-    L_ALLIANCE_ENDED, L_VASSAL_RESENTS, L_ALLY_IDLE, L_TRADE_OFFER, L_OFFER_SPURNED, L_OFFER_SETTLED,
+    L_GREETING, L_THEY_DECLARE_WAR, L_THEY_BETRAY, L_ACCEPT_PEACE, L_REFUSE_PEACE, L_OFFER_ALLIANCE,
+    L_THEY_ACCEPT_ALLIANCE, L_THEY_IGNORE_OFFER, L_BETRAY, L_THEY_SEND_TRIBUTE, L_THEY_SEND_SMALL_TRIBUTE, L_ATTACK,
+    L_UNDER_ATTACK, L_BUILDING_LOST, L_EPOCH_UP, L_ENEMY_AHEAD, L_WINNING, L_LOSING, L_DESPERATE, L_ENEMY_DEFEATED,
+    L_ALLY_DEFEATED, L_DEFEATED, L_WONDER_THREAT, L_WONDER_HELP, L_WONDER_NOHELP, L_HELP_LAND, L_HELP_AIR, L_HELP_NAVAL,
+    L_HELP_NONE, L_SURRENDER, L_CAPITULATE, L_THEY_ACCEPT_CAPITULATION, L_THEY_REFUSE_CAPITULATION, L_ANNOUNCE_ATTACK,
+    L_ALL_SUBMITTED, L_OTHER_VICTORY, L_REFUSE_PEACE_THEIR_ALLY, L_REFUSE_PEACE_MY_ALLY, L_GRUMBLE_AT_LORD,
+    L_REFUSE_PEACE_AS_VASSAL, L_TERRITORY_TAKEN, L_TERRITORY_LOST, L_TERRITORY_HELD, L_LANDING, L_TITLE,
+    L_DEMAND_VASSALAGE, L_ACCEPT_VASSALAGE, L_REFUSE_VASSALAGE, L_THEY_ACCEPT_VASSALAGE, L_BREAK_PEACE, L_THREATEN,
+    L_GIVE_IN_TO_THREAT, L_DEFY_THREAT, L_GIVE_ULTIMATUM, L_LEAVE_ALLY_OVER_ENEMY, L_THEY_KEEP_SPOILS, L_PASS_ON_SPOILS,
+    L_END_ALLIANCE, L_RESENT_LORD, L_COMPLAIN_TO_ALLY, L_OFFER_TRADE, L_THEY_ALLY_WITH_ENEMY, L_WITHDRAW_OFFER,
+    L_OFFER_PEACE, L_OFFER_PROTECTION, L_REFUSE_DEAL_LOW, L_REFUSE_DEAL_INSULTED, L_REFUSE_DEAL_TIRED, L_COUNTER_OFFER,
+    L_CLAIM_MINE, L_THREATEN_OVER_MINE, L_ACCEPT_ALLIANCE, L_REFUSE_ALLIANCE,
+    L_ASK_FREEDOM, L_DEMAND_FREEDOM, L_THEY_GRANT_FREEDOM, L_THEY_REFUSE_FREEDOM, L_GRANT_FREEDOM, L_REFUSE_FREEDOM,
+    L_WAR_AS_VASSAL, L_WAR_ON_ALLY_AS_VASSAL, L_PEACE_AS_VASSAL,
+    L_WARN_OFF_VASSAL, L_FIGHT_OVER_VASSAL, L_GIVE_UP_VASSAL,
+    L_ACCEPT_MEDIATION, L_REFUSE_MEDIATION, L_ASK_PEACE_FOR_FRIEND, L_SELL_PEACE, L_ARRANGE_PEACE,
+    L_WARN_TRESPASS, L_THREATEN_OVER_TRESPASS, L_PROTEST_FRIENDLY_FIRE,
+    L_PROTEST_KILLED_CITIZENS, L_PROTEST_DESTROYED_BUILDING, L_EXCUSE_BUILDUP, L_WARN_OF_BUILDUP,
     L_N
 };
 
 // what an AI wants, from its personality's texts (persona_decide) - the rules around them are diplo.c's
-enum decide { D_PEACE_SCORE, D_SEEK_ALLY, D_ALLY_SCORE, D_N };
+enum decide { D_PEACE_SCORE, D_N };   // (seek_ally and ally_score until 2026-12-20: on_second's rules now)
 
 // the debug chat's kinds (ai_say), each with its cooldown (chat.c)
 enum chat_kind { CHAT_SAY, CHAT_EPOCH, CHAT_ATTACK, CHAT_ROUTE, CHAT_TOWER, CHAT_WALL, CHAT_SIEGE, CHAT_COUNTER,
@@ -34,10 +43,24 @@ internal int chat_level(void);
 internal void chat_tick(ee_player *pl, unsigned idx, uint32_t now);
 internal void chat_stance_line(ee_player *pl, int stance);   // the game's own line on a change of stance
 internal void system_line(const char *text, int ms);
+internal void line_plain(char *out, size_t cap, const char *text);   // a system line's text without its colour marks (chat.c)
 internal int persona_say(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third);   // a situation's line
+// A DEED WAITS FOR ITS WORDS (the player 2026-12-23: "maybe watever action or offer the ai want to do only activates once
+// the text is written? (or it failed and the fixed line is used)" - with a language model the system message of an offer
+// or a declaration came seconds before the AI's own words for it). What an AI does towards the player at this PC says its line by
+// say_first, before anything of it is done: 1 - its words are being written, the caller leaves without a trace; as
+// they come, or fail to (the fixed line then), again(pl, arg, now) looks whether the deed still stands and does it
+// anew, and say_first says them there. 0 - said (or the line's own chance says nothing), go on: no model, another player's ear,
+// multiplayer (each PC has words of its own: a deed can't wait for them).
+typedef void (*say_again_fn)(ee_player *pl, const int *arg, uint32_t now);
+internal int say_first(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third, say_again_fn again, int a, int b, int c);
+internal int say_waits(int ai, int to);   // a deed of ai's towards player to waits for its words (voice/llm.c)
+internal int say_may_wait(int ai, int to);   // ... would, asked now
+internal int say_written(enum line_kind k);   // in say_first's `again`: the words written for situation k are to be said now
+internal void persona_second(ee_player *pl, ee_player *enemy, double seconds);   // its on_second(): what it does of its own accord (ai/deeds.c)
 internal void persona_attack(ee_player *pl, ee_player *target);   // the game's attack wave sets out (attack.c's route hook)
 internal void persona_attack_launched(unsigned ai);
-internal void persona_attack_on(ee_player *pl, ee_player *target);   // an attack sets out: attack_threat and attack (ai/news.c: a push)
+internal void persona_attack_on(ee_player *pl, ee_player *target);   // an attack sets out: announce_attack and attack (ai/news.c: a push)
 internal void persona_assign(ee_player *pl);
 internal double persona_decide(ee_player *pl, int k, ee_player *them, ee_player *enemy);
 // a number of AI pl's personality: an expression of its names worked out with the AI as me ("memory.war.fade": its

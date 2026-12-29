@@ -32,7 +32,7 @@ and the runners, eectl, the MCP server), `results/` (log readers, scorers), `re/
   language knows no game - script/host.h asks the program); voice (base, game, ai, script); game_script (the game in
   the language: all of those); settings (base only: ageofai.ini's keys as rows, read once into `g_set` - used by
   engine, ai, voice, game_script, test and the wiring); ui (base only: Win32 controls in the game's look, from the
-  player's Data\data.ssa - ageofai_config.exe's window and the DLL's dialogs); tool (base, settings, ui, script: ageofai_config.exe, a program of
+  player's Data\data.ssa - ageofai_config.exe's window; the DLL takes only its art reader, game_art.c: its own windows went into the game's screens, screens/); tool (base, settings, ui, script: ageofai_config.exe, a program of
   its own - a name there must not be one of the DLL's too: layers.py reads the tree as one namespace);
   test, check/ and the wiring (`eeaimod.c`, `persist.c`) everything. A new crossing fails the build - put the code where it
   belongs (a shared helper down into base/ or game/) instead of adding an exception. `--why <folder>` lists the uses.
@@ -44,6 +44,12 @@ and the runners, eectl, the MCP server), `results/` (log readers, scorers), `re/
   on the map (`unit_on_map(u)`: not aboard), its owner's index (`unit_owner_index(u)`), its type's id
   (`unit_type_id(u)`, -1 without a unit), the player at this PC
   (`local_player()`), a base point set (`build_mgr_has_base(bm)`). A line that must, says why: `// BASIC: <why>`.
+  A table by player number is `[PLAYER_SLOTS]` (nature's and PLAYERS_MAX players', base/players.h), indexed through
+  `pslot(i)`, a set of players a `player_set`: never a literal 15, 16 or 17 for players (the player 2026-12-18: the
+  count in one place). A saved one keeps its old saves loading by itself (scripts/build/persist_layout.py ERAS).
+  A list gathered from the map (units, buildings, places) grows: `static ivec2 *l; int n = 0; list_add(l, n, p)`
+  (base/list.h, the player 2026-12-20) - never `[64]` with `if (n < 64)`, what doesn't fit is missed unnoticed; a line
+  in ai/ whose number is right says why: `// LIMIT: <why>` (dup_check.py).
   Before writing a small helper, look for it in base/ and game/api/ first - a unit's numbers (`unit_hp_max`,
   `unit_speed`, `unit_moves`, `unit_range`, `unit_transport_size`), a player by index (`game_player(i)`, any;
   `player_at(i)` the ones the AIs know), `game_time()`, `game_steps()`, `ivec2_seg_dist2`, `clamp01` ...
@@ -143,7 +149,9 @@ and the runners, eectl, the MCP server), `results/` (log readers, scorers), `re/
   view only what a player picks an opponent by: price, epochs, population, vision, diplomacy) has [advanced] (on a group: all
   its keys): ageofai_config.exe lists it only with its Advanced box ticked or while the file sets it off its default.
 - The game reads the personality files from `config/personalities/` (`ai_dir` in the user's ageofai.ini): a change to
-  their format needs the matching installed DLL.
+  their format needs the matching installed DLL. A save plays the personalities it was made with (since 2026-12-15,
+  dll/voice/persona_set.c): a changed line or rule reaches it only by `persona reload` (pipe, or `> persona reload` in
+  the chat).
 
 ## Testing
 
@@ -189,7 +197,7 @@ Python: `local/venv/Scripts/python.exe`.
 
 One language for personalities, system texts, prompts and test scripts (dll/script/expr.c, docs/scripts.md,
 config/personalities/README.md). Strict and explicit: a mistake is told with file and line, nothing is guessed, no
-compatibility shims before the release. English only until the release, but for the words the mod writes on the game's screens: `config/language.eeai` (2026-11-09: a record per word, `vassal = { en = "Vassal", de = "Vasall" }`; a new one also goes into dll/base/words.c k_words, the code asks `word("vassal")`, `word_w` for Win32, the system lines `{word.vassal}`). Its own language, not C# (the player
+compatibility shims before the release. English only until the release, but for the words the mod writes on the game's screens: `config/language.eeai` (2026-11-09: a record per word, `vassal = { en = "Vassal", de = "Vasall" }`; a new one also goes into dll/base/words.c k_words, the code asks `word("vassal")`, `word_fill` one with numbers, the system lines `{word.vassal}`). Its own language, not C# (the player
 2026-10-25: C#'s quirks would put modders off) - but its objects (player, game, slot, a text's names: members, types,
 arguments, docs) are declared once in `dll_cs/lang/` as C# (dll_cs/lang/language.cs: the format; `dotnet build` in dll_cs/ checks them and the settings, one project: dll_cs/language.cs the types and attributes both share - an ini value is the language's too),
 and the C tables, the README's tables and the editor's names are made of them (gen_lang.py, lang_read.py).

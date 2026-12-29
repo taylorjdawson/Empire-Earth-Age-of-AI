@@ -12,9 +12,10 @@
 //    match the rules.
 // A worker thread posts the requests (WinHTTP), one at a time; answers are shown at the next simulation step
 // (llm_tick, control.c), each AI's in the order it said them (at most 3 waiting per AI, else the fixed line). A line waits at most [llm] llm_timeout seconds (queue + answer), else the fixed line shows;
-// while the server can't be reached (for 60 s after a failed connection) fixed lines show at once and the chat gets
+// What an AI does towards the local player waits for its line (say.h A DEED WAITS FOR ITS WORDS): the two come together.
+// While the server can't be reached (for 60 s after a failed connection) fixed lines show at once and the chat gets
 // no answer - a system line says so once per game. Only on the local PC: in multiplayer each PC asks its own model
-// (or none). personality character= in a personality file: a few words about it for the model.
+// (or none). personality character => in a personality file: a few words about it for the model.
 // DECIDE ([llm] llm_decide=1, default 0; single player, not in scenarios, not with fixed teams): the model makes the AI's
 // diplomatic decisions towards the local player itself, through tool calls (OpenAI "tools") - the rules only say
 // what is possible and give their verdict as advice:
@@ -103,11 +104,11 @@ internal int g_llm_constrained = 1;
 internal int llm_waits(void) { return g_llm_wait && !g_mp; }
 internal int g_llm_rules;                         // the rules decide in the model's place (no answer): no new request
 internal int g_llm_bypass;                        // a fixed line for a decision: shown as it is, not reworded
-internal uint32_t g_llm_paid_t[16];               // the AI's last tribute by tool (game time)
+internal uint32_t g_llm_paid_t[PLAYER_SLOTS];     // the AI's last tribute by tool (game time)
 internal unsigned g_llm_n_dec, g_llm_n_acts;
 enum { TOOL_PEACE = 1, TOOL_WAR = 2, TOOL_TRIBUTE = 4, TOOL_REFUSE = 8, TOOL_CAPIT = 16, TOOL_TREATY = 32, TOOL_ACCEPT_TREATY = 64 };
 #define TOOLS 7
-internal uint32_t g_llm_tr_t[16];                 // the AI's last treaty proposed by tool (game time)
+internal uint32_t g_llm_tr_t[PLAYER_SLOTS];       // the AI's last treaty proposed by tool (game time)
 internal char g_llm_last_err[160];
 
 enum { J_FREE, J_QUEUED, J_RUNNING, J_DONE, J_FAILED };
@@ -121,6 +122,8 @@ struct llm_job {
     char *body;          // the request (JSON, malloc'd)
     char fixed[256];     // the fixed line (lines)
     int to_name;         // a line to the player j->to alone (lines)
+    int kind;            // its situation (lines)
+    struct say_deed deed;   // what waits for it (say.h A DEED WAITS FOR ITS WORDS; again NULL: nothing)
     char must[6][48];    // what the answer must contain (lines)
     int nmust;
     char speaker[48];    // its name (the worker reads no game state)
@@ -139,11 +142,11 @@ struct llm_job {
 #define SET_STATE(j, s) os_atomic_xchg(&(j)->state, (s))
 internal struct llm_job g_llm_jobs[LLM_JOBS];
 
-// AI TALK state: each pair's messages ([lo][hi], who = the speaker; who >= 16: the event that opened an exchange, in
-// the third person), the exchange running, openers waiting
+// AI TALK state: each pair's messages ([lo][hi], who = the speaker; who MEM_EVENT: the event that opened an exchange,
+// in the third person), the exchange running, openers waiting
 internal int g_llm_ai_talk, g_llm_talk_show = 1, g_llm_talk_gap = 60, g_llm_talk_turns = 4, g_llm_ai_decide, g_llm_equal;
 
-internal uint32_t g_pair_last[16][16];   // [lo][hi]: the pair's last request (game time) - events then open no other talk
+internal uint32_t g_pair_last[PLAYER_SLOTS][PLAYER_SLOTS];   // [lo][hi]: the pair's last request (game time) - events then open no other talk
 internal unsigned g_talk_n_acts;
 // THE MEMORIES ([llm] llm_memory, default 8; 0 none, no upper limit): the AI's exchange with the local player and each
 // pair's talks, the last <memory> entries in order - chat, lines and events together, as they happened. Grown as they
@@ -173,49 +176,59 @@ internal void mem_add(struct mem *m, int kind, const char *text) {
     os_strcpyn(m->text[m->n++], text, MEM_LEN);
 }
 // [llm] llm_memory_mode=player: one memory per AI instead - all its exchanges, with the local player and with every AI, and
-// its events, in the order they happened; kind = role << 4 | the other player (0 they wrote, 1 it said, 2 an event
-// between them, 3 the event that opened an AI talk, in the third person). The pair memories stay empty then.
+// its events, in the order they happened; kind = role << MEM_WITH_BITS | the other player (0 they wrote, 1 it said, 2 an
+// event between them, 3 the event that opened an AI talk, in the third person). The pair memories stay empty then.
+#define MEM_WITH_BITS 5   // a self memory's kind: the other player's number in its low bits, the role above (a byte)
+#define MEM_WITH(kind) ((kind) & ((1 << MEM_WITH_BITS) - 1))
+_Static_assert(PLAYER_SLOTS <= 1 << MEM_WITH_BITS && 4 << MEM_WITH_BITS <= 256, "a self memory's kind holds every player and role");
+#define MEM_EVENT PLAYER_SLOTS   // a pair memory's kind for the event that opened an exchange (a speaker's is its number)
 internal int g_llm_mem_player;
-internal struct mem g_self_hist[16];
+internal struct mem g_self_hist[PLAYER_SLOTS];
 internal void self_add(int ai, int role, int other, const char *text) {
-    if (ai < 1 || ai > 15 || other < 0 || other > 15 || !g_players[ai]) return;   // only the AIs remember
-    mem_add(&g_self_hist[ai], role << 4 | other, text);
+    if (ai < 1 || ai > PLAYERS_MAX || other < 0 || other > PLAYERS_MAX || !g_players[ai]) return;   // only the AIs remember
+    mem_add(&g_self_hist[ai], role << MEM_WITH_BITS | other, text);
 }
-internal struct mem g_pair_hist[16][16];   // [lo][hi]: kind = the speaker, 16+ the event that opened an exchange
+internal struct mem g_pair_hist[PLAYER_SLOTS][PLAYER_SLOTS];   // [lo][hi]: kind = the speaker, MEM_EVENT the event that opened an exchange
 internal struct { int a, b, turn; uint32_t t; } g_talk;   // a 0: none running
 internal struct { int a, b; char sit[400], ev[400], fixed[256]; uint32_t t; } g_talk_wait[4];
 internal uint32_t g_talk_started;   // game time the last exchange started
 internal unsigned g_talk_n_ex, g_talk_n_msg, g_talk_n_fail, g_talk_n_drop;
 internal void pair_add(int a, int b, int who, const char *text) {
     if (g_llm_mem_player) {   // in both memories, each from its side
-        if (who >= 16) { self_add(a, 3, b, text); self_add(b, 3, a, text); }
+        if (who >= MEM_EVENT) { self_add(a, 3, b, text); self_add(b, 3, a, text); }
         else { int o = who == a ? b : a; self_add(who, 1, o, text); self_add(o, 0, who, text); }
         return;
     }
     int lo = a < b ? a : b, hi = a < b ? b : a;
-    if (lo < 0 || hi > 15) return;
+    if (lo < 0 || hi > PLAYERS_MAX) return;
     mem_add(&g_pair_hist[lo][hi], who, text);
 }
 
 // the AI's exchange with the local player: his chat lines (role 0, user), its lines to him (1, assistant) and events
 // between them (2: tributes, declarations, its decisions - a user message in brackets)
-internal struct mem g_llm_hist[16];   // kind = the role
+internal struct mem g_llm_hist[PLAYER_SLOTS];   // kind = the role
 internal int g_llm_last_ai;                       // the AI that last said something to the local player
 internal uint32_t g_llm_last_t;
 
 internal void llm_hist_add(int ai, int role, const char *text) {
-    if (ai < 0 || ai > 15) return;
-    if (g_llm_mem_player) { self_add(ai, role, own_player() & 15, text); return; }
+    if (ai < 0 || ai > PLAYERS_MAX) return;
+    if (g_llm_mem_player) { self_add(ai, role, pslot(own_player()), text); return; }
     mem_add(&g_llm_hist[ai], role, text);
 }
 // the memories for the saved game: records {0 = with the local player / 1 = a pair / 2 = an AI's own (memory_mode=player),
-// a, b, count (4 bytes)} then each entry {kind, length, text} - malloc'd, *size its length (NULL: nothing to keep)
-#define MEM_RECS (16 * 17 + 16)
-internal struct mem *mem_rec(int i) {   // record i: 0..15 with the local player, then the pairs, then the AIs' own
-    return i < 16 ? &g_llm_hist[i] : i < 16 * 17 ? &g_pair_hist[(i - 16) / 16][(i - 16) % 16] : &g_self_hist[i - 16 * 17];
+// a, b, count (4 bytes)} then each entry {kind, length, text} - malloc'd, *size its length (NULL: nothing to keep).
+// The first record is {3, MEM_FORMAT, the saving build's PLAYER_SLOTS, 0}: a save without it is of before 16 players
+// (2026-12-18), its self memories' kinds role << 4 | the other, a pair's event 16 (an older build reads the mark as an
+// empty pair's record).
+#define MEM_FORMAT 2
+#define MEM_RECS (PLAYER_SLOTS + PLAYER_SLOTS * PLAYER_SLOTS + PLAYER_SLOTS)
+internal struct mem *mem_rec(int i) {   // record i: by player with the local player, then the pairs, then the AIs' own
+    const int P = PLAYER_SLOTS;
+    return i < P ? &g_llm_hist[i] : i < P + P * P ? &g_pair_hist[(i - P) / P][(i - P) % P] : &g_self_hist[i - P - P * P];
 }
 internal uint8_t *llm_mem_save(uint32_t *size) {
-    uint32_t cap = 0, o = 0;
+    const int P = PLAYER_SLOTS;
+    uint32_t cap = 7, o = 0;
     for (int i = 0; i < MEM_RECS; i++) {
         const struct mem *m = mem_rec(i);
         cap += 7;
@@ -223,12 +236,15 @@ internal uint8_t *llm_mem_save(uint32_t *size) {
     }
     uint8_t *p = malloc(cap);
     if (!p) { *size = 0; return NULL; }
+    p[o++] = 3, p[o++] = MEM_FORMAT, p[o++] = PLAYER_SLOTS;
+    memset(p + o, 0, 4);
+    o += 4;
     for (int i = 0; i < MEM_RECS; i++) {
         const struct mem *m = mem_rec(i);
         if (!m->n) continue;
-        p[o++] = i < 16 ? 0 : i < 16 * 17 ? 1 : 2;
-        p[o++] = (uint8_t)(i < 16 ? i : i < 16 * 17 ? (i - 16) / 16 : i - 16 * 17);
-        p[o++] = (uint8_t)(i < 16 || i >= 16 * 17 ? 0 : (i - 16) % 16);
+        p[o++] = i < P ? 0 : i < P + P * P ? 1 : 2;
+        p[o++] = (uint8_t)(i < P ? i : i < P + P * P ? (i - P) / P : i - P - P * P);
+        p[o++] = (uint8_t)(i < P || i >= P + P * P ? 0 : (i - P) % P);
         memcpy(p + o, &m->n, 4);
         o += 4;
         for (int e = 0; e < m->n; e++) {
@@ -245,14 +261,19 @@ internal uint8_t *llm_mem_save(uint32_t *size) {
 }
 internal void llm_mem_load(const uint8_t *p, uint32_t size) {   // (after llm_new_game emptied them)
     uint32_t o = 0;
-    int entries = 0;
+    int entries = 0, with_bits = 4, event = 16;   // a save of before 16 players (no mark): its kinds as they were then
+    if (size >= 7 && p[0] == 3) {
+        if (p[1] != MEM_FORMAT) { if (g_log) fprintf(g_log, "# llm: the save's memories are of another format - none restored\n"); return; }
+        with_bits = MEM_WITH_BITS, event = p[2], o = 7;
+    }
     while (o + 7 <= size) {
-        int what = p[o], a = p[o + 1] & 15, b = p[o + 2] & 15, n;
+        int what = p[o], n;
+        unsigned a = pslot(p[o + 1]), b = pslot(p[o + 2]);
         memcpy(&n, p + o + 3, 4);
         o += 7;
         struct mem *m = what == 2 ? &g_self_hist[a] : what ? &g_pair_hist[a][b] : &g_llm_hist[a];
         for (int e = 0; e < n && o + 3 <= size; e++) {
-            int kind = p[o];
+            int kind = p[o], with = what == 2 ? kind & ((1 << with_bits) - 1) : 0;
             uint32_t len = (uint32_t)(p[o + 1] | p[o + 2] << 8);
             o += 3;
             if (o + len > size || len >= MEM_LEN) return;
@@ -260,6 +281,9 @@ internal void llm_mem_load(const uint8_t *p, uint32_t size) {   // (after llm_ne
             memcpy(t, p + o, len);
             t[len] = 0;
             o += len;
+            if (what == 2) kind = (kind >> with_bits) << MEM_WITH_BITS | with;   // (the other player's bits as this build has them)
+            else if (what == 1 && kind >= event) kind = MEM_EVENT;
+            if ((what == 2 && with >= PLAYER_SLOTS) || (what == 1 && kind > PLAYERS_MAX && kind != MEM_EVENT)) continue;   // a player this build doesn't have
             mem_add(m, kind, t);   // a smaller memory now: the oldest drop out
             entries++;
         }
@@ -269,15 +293,15 @@ internal void llm_mem_load(const uint8_t *p, uint32_t size) {   // (after llm_ne
 
 internal void llm_new_game(void) {
     os_atomic_inc(&g_llm_gen);
-    for (int i = 0; i < 16; i++) g_llm_hist[i].n = 0;   // (their room stays for the next game)
+    for (int i = 0; i < PLAYER_SLOTS; i++) g_llm_hist[i].n = 0;   // (their room stays for the next game)
     g_llm_last_ai = 0;
     g_llm_last_t = 0;
     g_llm_told = g_llm_told_fail = 0;
     g_llm_off_told = 0;
     memset(g_llm_paid_t, 0, sizeof g_llm_paid_t);
     memset(g_llm_tr_t, 0, sizeof g_llm_tr_t);
-    for (int i = 0; i < 16 * 16; i++) g_pair_hist[i / 16][i % 16].n = 0;
-    for (int i = 0; i < 16; i++) g_self_hist[i].n = 0;
+    for (int i = 0; i < PLAYER_SLOTS * PLAYER_SLOTS; i++) g_pair_hist[i / PLAYER_SLOTS][i % PLAYER_SLOTS].n = 0;
+    for (int i = 0; i < PLAYER_SLOTS; i++) g_self_hist[i].n = 0;
     memset(&g_talk, 0, sizeof g_talk);
     memset(g_talk_wait, 0, sizeof g_talk_wait);
     memset(g_pair_last, 0, sizeof g_pair_last);
@@ -285,7 +309,7 @@ internal void llm_new_game(void) {
 }
 // an event between AI ai and the local player, for the model's memory of the exchange
 internal void llm_happened(int ai, const char *fmt, ...) {
-    if (!g_llm_on || ai < 1 || ai > 15) return;
+    if (!g_llm_on || ai < 1 || ai > PLAYERS_MAX) return;
     char t[LLM_MAXLEN + 32];
     va_list ap;
     va_start(ap, fmt);
@@ -887,16 +911,19 @@ done:
     }
 }
 #endif
+// which goes first: what the game waits for - an answer to the local player, a decision, a deed (say.h A DEED WAITS FOR ITS
+// WORDS) -, then the other lines he hears, then the talks between AIs
+internal int llm_rank(const struct llm_job *j) { return j->talk ? 0 : j->chat || j->decide || j->deed.again ? 2 : 1; }
 internal OS_THREAD(llm_worker, arg) {
     (void)arg;
     for (;;) {
         os_event_wait(g_llm_event, 1000);
         for (;;) {
             struct llm_job *j = NULL;
-            for (int i = 0; i < LLM_JOBS; i++) {   // the oldest queued one - the local player's before talks between AIs
+            for (int i = 0; i < LLM_JOBS; i++) {   // the oldest queued one of the highest rank
                 struct llm_job *c = &g_llm_jobs[i];
                 if (c->state != J_QUEUED) continue;
-                if (!j || (!c->talk && j->talk) || (!c->talk == !j->talk && (int)(c->seq - j->seq) < 0)) j = c;
+                if (!j || llm_rank(c) > llm_rank(j) || (llm_rank(c) == llm_rank(j) && (int)(c->seq - j->seq) < 0)) j = c;
             }
             if (!j) break;
             SET_STATE(j, J_RUNNING);
@@ -944,26 +971,37 @@ internal int llm_deciding(void);
 internal int llm_ai_deciding(void);
 // tools: -1 a line (no decision), else the TOOL_ bits offered with this request (decide mode)
 internal void llm_system(struct sbuf *b, ee_player *pl, int ai, int h, int tools) {
-    int decide = tools >= 0 && (g_players[h & 15] ? llm_ai_deciding() : llm_deciding());
+    int decide = tools >= 0 && (g_players[pslot(h)] ? llm_ai_deciding() : llm_deciding());
     struct persona *p = persona_of(pl);
     char t[4096];
     int o = 0;
     g_xc_pl = pl;   // the expressions in the pieces: this AI towards h
     g_xc_other = player_at(h);
     tput(t, &o, sizeof t, "intro", NULL);
-    if (p && p->character[0]) tcat(t, &o, sizeof t, " %s", p->character);
+    if (p && p->character[0]) {   // its {words} - what its age calls its army and its weapons - filled as a prompt piece's
+        struct xctx c = { 0 };
+        char who[1000];
+        c.pl = pl;
+        c.other = player_at(h);
+        c.vars[0] = &p->vars;
+        x_fill(who, sizeof who, p->character, &c);
+        tcat(t, &o, sizeof t, " %s", who);
+    }
     tput(t, &o, sizeof t, "nature", NULL);
     // a few of its own lines, as examples of its voice: worked out as it would say them to h now (its conditions,
-    // the names filled) - a situation whose line has nothing to say now is left out
+    // the names filled) - a situation whose line has nothing to say now is left out. Its own: its file's, else its
+    // family's (a base of its own, fuchs.eeai for livia.eeai) - not mod/computer.eeai's neutral ones
     if (p) {
         char ex_text[600] = "", l[XVAL_CAP];
         int shown = 0, eo = 0;
-        static const int ex[] = { L_GREETING, L_WAR_DECLARED, L_PEACE_REFUSE, L_WINNING, L_LOSING, L_UNDER_ATTACK, L_EPOCH_UP };
+        static const int ex[] = { L_GREETING, L_THEY_DECLARE_WAR, L_REFUSE_PEACE, L_WINNING, L_LOSING, L_UNDER_ATTACK, L_EPOCH_UP };
         for (size_t i = 0; i < sizeof ex / sizeof *ex && shown < 4; i++) {
-            if (!p->line[ex[i]]) continue;
+            struct persona *q = p;
+            for (int j = 0; !q->line[ex[i]] && j < p->nlayer && p->layer[j] != &g_computer && p->layer[j] != &g_prompt; j++) q = p->layer[j];
+            if (!q->line[ex[i]]) continue;
             struct line_ctx lc;
             line_ctx_init(&lc, pl, player_at(h), NULL);
-            if (!line_pick(p, ex[i], &lc.c, 0, l, sizeof l) || !l[0]) continue;
+            if (!line_pick(q, p, ex[i], &lc.c, 0, l, sizeof l) || !l[0]) continue;
             tcat(ex_text, &eo, sizeof ex_text, "%s\"%s\"", shown ? " / " : "", l);
             shown++;
         }
@@ -1010,7 +1048,7 @@ internal void self_history(struct sbuf *b, int ai, int other) {
     const struct mem *m = &g_self_hist[ai];
     for (int i = 0; i < m->n; i++) {
         char u[LLM_MAXLEN + 200];
-        int role = m->kind[i] >> 4, with = m->kind[i] & 15;
+        int role = m->kind[i] >> MEM_WITH_BITS, with = MEM_WITH(m->kind[i]);
         const char *t = m->text[i];
         if (with == other) {
             if (role == 1) { sb_msg(b, "assistant", t); continue; }
@@ -1029,7 +1067,7 @@ internal void self_history(struct sbuf *b, int ai, int other) {
 }
 internal void llm_history(struct sbuf *b, int ai) {   // his lines framed with his name (whose "my" it is)
     ee_player *pl = player_at(ai), *ph = player_at(own_player());
-    if (g_llm_mem_player) { self_history(b, ai, own_player() & 15); return; }
+    if (g_llm_mem_player) { self_history(b, ai, pslot(own_player())); return; }
     for (int i = 0; i < g_llm_hist[ai].n; i++) {
         char u[LLM_MAXLEN + 120];
         if (g_llm_hist[ai].kind[i] == 1) { sb_msg(b, "assistant", g_llm_hist[ai].text[i]); continue; }
@@ -1051,11 +1089,11 @@ internal void sb_tool(struct sbuf *b, const char *name, const char *desc, const 
 // AI DECIDE: h's offer to AI ai stands and ai may take it - 0 an alliance, 1 a capitulation; -1 none
 internal int pair_accept(int ai, int h) {
     ee_player *pl = player_at(ai), *ph = player_at(h);
-    if (!pl || !ph || is_out(pl) || is_out(ph) || !g_offer_t[h][ai] || g_offer_kind[h][ai] > 1 || (g_llm_constrained && is_vassal(ai))) return -1;
+    if (!pl || !ph || is_out(pl) || is_out(ph) || !g_offer_t[h][ai] || (g_offer_kind[h][ai] > 1 && g_offer_kind[h][ai] != 7) || (g_llm_constrained && is_vassal(ai))) return -1;
     g_veto_quiet = 1;
     int veto = block_veto(ai, h, game_time(), NULL);
     g_veto_quiet = 0;
-    return veto ? -1 : g_offer_kind[h][ai];
+    return veto ? -1 : g_offer_kind[h][ai] == 1;   // (7: an alliance too, against one at peace)
 }
 internal void sb_tools(struct sbuf *b, int tools, int ai, int h) {
     void *ph = player_at(h), *pl = player_at(ai);
@@ -1127,7 +1165,7 @@ internal int llm_busy(void) {   // requests queued or running (display.c: stalls
 }
 internal void llm_queue(struct llm_job *j, char *body) {
     j->body = body;
-    os_strcpyn(j->speaker, g_players[j->ai & 15] ? player_name(g_players[j->ai & 15]) : "", sizeof j->speaker);
+    os_strcpyn(j->speaker, g_players[pslot(j->ai)] ? player_name(g_players[pslot(j->ai)]) : "", sizeof j->speaker);
     j->gen = g_llm_gen;
     j->t0 = os_ticks();
     j->seq = ++g_llm_seq;
@@ -1151,9 +1189,30 @@ internal void llm_subst(char *out, int cap, const char *s, const struct xvars *v
     x_fill(out, cap, s, &c);
 }
 
+// say.h A DEED WAITS FOR ITS WORDS
+internal int say_waits(int ai, int to) {
+    for (int i = 0; i < LLM_JOBS; i++)
+        if (g_llm_jobs[i].state != J_FREE && g_llm_jobs[i].deed.again && g_llm_jobs[i].gen == g_llm_gen && g_llm_jobs[i].ai == ai && g_llm_jobs[i].to == to) return 1;
+    return 0;
+}
+internal int say_may_wait(int ai, int to) {
+    return !g_mp && to == own_player() && llm_ready() && g_llm_lines && !g_llm_bypass && !g_llm_rules && !spectating() && !say_waits(ai, to);
+}
+// the words of j's deed are here (say; its fixed line when the model failed): the deed, if it still stands
+internal void llm_deed(struct llm_job *j, ee_player *pl, const char *say) {
+    struct say_deed d = j->deed;
+    j->deed.again = NULL;   // (say_waits: no more)
+    g_say_instead = say;
+    g_say_kind = j->kind;
+    d.again(pl, d.arg, game_time());
+    if (g_say_instead && g_log) fprintf(g_log, "# llm: P%d's %s: not any more, nothing said and done\n", j->ai, k_lines[j->kind].key);
+    g_say_instead = NULL;
+    g_say_kind = -1;
+}
+
 // persona_say: a line the local player hears - 1 if the model says it (later), 0: show the fixed line now
 internal int llm_line(ee_player *pl, enum line_kind k, ee_player *other, ee_player *third, const char *fixed) {
-    if (g_llm_bypass || !llm_ready() || !g_llm_lines || !pl || spectating()) return 0;   // (no player to tell its words to)
+    if (g_llm_bypass || g_llm_rules || !llm_ready() || !g_llm_lines || !pl || spectating()) return 0;   // (no player to tell its words to)
     int ai = pidx(pl), h = own_player();
     int pending = 0;
     for (int i = 0; i < LLM_JOBS; i++) pending += g_llm_jobs[i].state != J_FREE && g_llm_jobs[i].ai == ai;
@@ -1164,6 +1223,7 @@ internal int llm_line(ee_player *pl, enum line_kind k, ee_player *other, ee_play
     j->ai = ai;
     j->to = other ? pidx(other) : -1;
     j->to_name = other && k_lines[k].aud == A_NAME;
+    j->kind = k;
     os_strcpyn(j->fixed, fixed, sizeof j->fixed);
     for (const char *s = fixed; *s && j->nmust < 5;) {   // every number of the fixed line
         if (*s >= '0' && *s <= '9') {
@@ -1189,6 +1249,8 @@ internal int llm_line(ee_player *pl, enum line_kind k, ee_player *other, ee_play
          keep, NULL);
     sb_msg(&b, "user", u);
     if (!b.p) return 0;
+    j->deed = g_say_deed;
+    g_say_deed.again = NULL;
     llm_queue(j, llm_finish(&b, 0, ai, h));
     return 1;
 }
@@ -1309,10 +1371,10 @@ internal int llm_propose_treaty(const struct llm_job *j, int ai, int h, char *wh
 }
 // a move of the rules towards the local player (diplo.c P_ALLY ...): the model decides - 1 (asked now, still asking,
 // or it declined that move in the last 10 minutes: not now), 0: the rules go ahead (no model deciding, or no room)
-internal uint32_t g_prop_no[16][P_N];   // [ai][move]: when the model last declined it
+internal uint32_t g_prop_no[PLAYER_SLOTS][P_N];   // [ai][move]: when the model last declined it
 internal int llm_propose(int ai, int h, int kind, int third, uint32_t now) {
     ee_player *pl = player_at(ai), *ph = player_at(h);
-    if (g_llm_rules || !pl || !ph || h != own_player() || !llm_deciding() || kind < 0 || kind >= P_N) return 0;
+    if (g_llm_rules || g_say_instead || !pl || !ph || h != own_player() || !llm_deciding() || kind < 0 || kind >= P_N) return 0;
     if (g_prop_no[ai][kind] && now - g_prop_no[ai][kind] < 600000) return 1;
     for (int i = 0; i < LLM_JOBS; i++)
         if (g_llm_jobs[i].state != J_FREE && g_llm_jobs[i].ai == ai && g_llm_jobs[i].decide == 3) return 1;
@@ -1386,7 +1448,9 @@ internal void llm_apply(struct llm_job *j, int ok) {
     if (j->decide == 4) {   // his treaty: accepted (accept_treaty) or refused, its words its answer; no answer: the rules
         char tw[600], e[900];
         int yes = ok && (j->act & TOOL_ACCEPT_TREATY);
+        g_llm_rules = !ok;   // (the rules' answer in its fixed line: the model has just failed)
         int r = treaty_llm_done(ai, ok ? yes : -1, ok && j->reply[0], tw, sizeof tw);
+        g_llm_rules = 0;
         if (g_llm_log && g_log) fprintf(g_log, "# llm: P%d decides on the treaty of P%d (%.1f s): %s - %s\n", ai, h, j->ms / 1000.0,
                                         r < 0 ? "none waits" : r == 3 ? "no answer, the rules decide" : r == 2 ? "not possible any more" :
                                         r ? "accepts" : "refuses", ok && j->reply[0] ? j->reply : "(no words)");
@@ -1414,7 +1478,7 @@ internal void llm_apply(struct llm_job *j, int ok) {
         g_offer_t[ai][h] = now ? now : 1;
         g_offer_kind[ai][h] = 0;
         g_offer_vs[ai][h] = 0;
-        block_line(h, sysf("peace_offer", pl, ph, NULL, NULL));
+        offer_line(h, pl, sysf("peace_offer", pl, ph, NULL, NULL));
         tsub(ev[nev++], sizeof ev[0], "ev_offered_peace", pl, ph, NULL);
         did |= TOOL_PEACE;
     }
@@ -1502,7 +1566,7 @@ internal int word_in(const char *text, const char *name) {
 // sender's chat mode player +0x9E0 - 0 everyone, 1 allies (his stance towards j allied), 2 enemies, 3 chosen
 // players (a byte per player index at +0xB2C)
 internal int chat_reaches(void *pm, void *pj) {
-    int j = player_get_index(pj) & 15;
+    int j = pslot(player_get_index(pj));
     switch (player_get_chat_to(pm)) {
     case 0: return 1;
     case 1: return !stance_of(pm, j);
@@ -1612,7 +1676,7 @@ internal void pair_history(struct sbuf *b, int ai, int other) {   // from ai's s
         char u[LLM_MAXLEN + 120];
         int w = g_pair_hist[lo][hi].kind[i];
         if (w == ai) { sb_msg(b, "assistant", g_pair_hist[lo][hi].text[i]); continue; }
-        if (w >= 16) {   // the event that opened an exchange
+        if (w >= MEM_EVENT) {   // the event that opened an exchange
             char ev[LLM_MAXLEN + 40];
             os_sprintf(ev, "%s.", g_pair_hist[lo][hi].text[i]);
             tsub(u, sizeof u, "event", pa, po, "text", ev, NULL);
@@ -1687,7 +1751,7 @@ internal int llm_ai_offer(int from, int to, int kind, int third) {
     if (!llm_ai_deciding() || !mod_ai(from) || !mod_ai(to)) return 0;
     if (g_offer_t[from][to] || g_offer_t[to][from]) return 0;   // one offer at a time between them: the rules
     void *pf = player_at(from), *pt = player_at(to), *p3 = third ? player_at(third) : NULL;
-    enum line_kind k = kind ? L_CAPITULATE : L_ALLIANCE_OFFER;
+    enum line_kind k = kind ? L_CAPITULATE : L_OFFER_ALLIANCE;
     char sit[400], ev[400];
     const struct xvars *sv, *ev3v;
     const char *st = llm_situation(pf, k, &sv), *e3 = llm_event3(pf, k, &ev3v);
@@ -1697,7 +1761,7 @@ internal int llm_ai_offer(int from, int to, int kind, int third) {
     for (int i = 0; i < 4; i++)   // the offer's line waits as a talk: this exchange is it
         if (g_talk_wait[i].t && ((g_talk_wait[i].a == from && g_talk_wait[i].b == to) || (g_talk_wait[i].a == to && g_talk_wait[i].b == from)))
             g_talk_wait[i].t = 0;
-    pair_add(from, to, 16, ev);
+    pair_add(from, to, MEM_EVENT, ev);
     if (g_llm_log && g_log) fprintf(g_log, "# llm: talk P%d -> P%d opened (the model decides): %s\n", from, to, sit);
     return 1;
 }
@@ -1715,7 +1779,7 @@ internal int talk_apply(struct llm_job *j) {
         if (k >= 0) {   // h's offer accepted: allied both ways / tribute and vassal (diplo.c offer_accept)
             offer_accept(h, ai, now);
             tsub(ev, sizeof ev, "ev3_accepted", pl, ph, "what", tpl_text(pl, k == 1 ? "what_capitulation" : "what_alliance"), NULL);
-            pair_add(ai, h, 16, ev);
+            pair_add(ai, h, MEM_EVENT, ev);
             did |= TOOL_PEACE;
         } else if (stance_of(ph, ai) && tool_peace_ok(ai, h, now) && !g_offer_t[h][ai]) {   // its offer: h decides next
             g_offer_t[ai][h] = now ? now : 1;
@@ -1723,14 +1787,14 @@ internal int talk_apply(struct llm_job *j) {
             g_offer_vs[ai][h] = 0;
             g_offer_last[ai][h] = now;
             tsub(ev, sizeof ev, "ev3_offered", pl, ph, NULL);
-            pair_add(ai, h, 16, ev);
+            pair_add(ai, h, MEM_EVENT, ev);
             did |= TOOL_PEACE;
         }
     }
     if ((act & TOOL_WAR) && tool_war_ok(ai, h, now)) {
         declare_war(ai, h, now);
         tsub(ev, sizeof ev, "ev3_war", pl, ph, NULL);
-        pair_add(ai, h, 16, ev);
+        pair_add(ai, h, MEM_EVENT, ev);
         did |= TOOL_WAR;
     }
     if ((act & TOOL_TRIBUTE) && tool_tribute_ok(ai, now)) {
@@ -1738,7 +1802,7 @@ internal int talk_apply(struct llm_job *j) {
         int total = llm_pay(pl, ph, ai, h, j->amt, now, what, sizeof what, paid);
         if (total > 0) {
             tsub(ev, sizeof ev, "ev3_tribute", pl, ph, "tribute", what, NULL);
-            pair_add(ai, h, 16, ev);
+            pair_add(ai, h, MEM_EVENT, ev);
             diplo_tribute(ph, pl, paid);   // its opinion; its thanks wait (the pair is talking)
             did |= TOOL_TRIBUTE;
         }
@@ -1799,7 +1863,7 @@ internal void talk_tick(void) {
     g_talk.t = now ? now : 1;
     g_talk_started = g_talk.t;
     g_talk_n_ex++;
-    pair_add(g_talk.a, g_talk.b, 16, g_talk_wait[w].ev);   // after the opener's request: it has it there
+    pair_add(g_talk.a, g_talk.b, MEM_EVENT, g_talk_wait[w].ev);   // after the opener's request: it has it there
     if (g_llm_log && g_log) fprintf(g_log, "# llm: talk P%d -> P%d opened: %s\n", g_talk.a, g_talk.b, g_talk_wait[w].sit);
 }
 // "[end]" in a message of a talk between AIs (any case): taken out, the spaces around it too - 1 if it was there
@@ -1944,7 +2008,7 @@ internal void llm_tick(void) {
             older |= o != i && g_llm_jobs[o].state != J_FREE && !g_llm_jobs[o].talk && g_llm_jobs[o].ai == j->ai &&
                      (int)(g_llm_jobs[o].seq - j->seq) < 0;
         if (older) continue;
-        ee_player *pl = j->ai > 0 && j->ai < 16 ? g_players[j->ai] : NULL;
+        ee_player *pl = j->ai > 0 && j->ai < PLAYER_SLOTS ? g_players[j->ai] : NULL;
         int ok = j->state == J_DONE;
         for (int m = 0; ok && m < j->nmust; m++)
             if (!strstr(j->reply, j->must[m])) {
@@ -1959,7 +2023,8 @@ internal void llm_tick(void) {
             const char *say = ok ? j->reply : j->chat ? NULL : j->fixed;
             if (ok) g_llm_n_ok++; else if (j->state == J_FAILED) g_llm_n_fail++;
             if (!ok && !j->chat) g_llm_n_fixed++;
-            if (say) {   // every line shown here is one the local player hears
+            if (j->deed.again) llm_deed(j, pl, say);
+            else if (say) {   // every line shown here is one the local player hears
                 ee_player *to = j->to_name ? player_at(j->to) : NULL;
                 if (to && reads_along()) chat_line_to(pl, to, say, g_chat_ms);
                 else chat_line(pl, say, g_chat_ms);
@@ -1997,16 +2062,16 @@ internal void cmd_llm(char *out, const char *args) {
         ee_player *pm = player_at((int)local_player_index());
         if (!pm || p < 0 || p > 3) { REPLY("error: no local player or bad mode\n"); return; }
         player_set_chat_to(pm, p);
-        for (int i = 0; i < 16; i++) player_set_chat_to_player(pm, i, 0);
+        for (int i = 0; i < PLAYER_SLOTS; i++) player_set_chat_to_player(pm, i, 0);
         for (const char *s = args + n; p == 3 && *s;) {
             char *e;
             long v = strtol(s, &e, 10);
             if (e == s) break;
-            if (v >= 0 && v < 16) player_set_chat_to_player(pm, v, 1);
+            if (v >= 0 && v < PLAYER_SLOTS) player_set_chat_to_player(pm, v, 1);
             s = e;
         }
         REPLY("chat mode %d, chosen:", p);
-        for (int i = 0; i < 16; i++) if (player_get_chat_to_player(pm, i)) REPLY(" P%d", i);
+        for (int i = 0; i < PLAYER_SLOTS; i++) if (player_get_chat_to_player(pm, i)) REPLY(" P%d", i);
         REPLY("\n");
         return;
     }

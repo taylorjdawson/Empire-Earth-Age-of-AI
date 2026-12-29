@@ -16,7 +16,9 @@
 //               soldiers, wherever they stand. Of its 1000 thousandths
 //                 AN ATTACK comes first: a territory it holds with enemy soldiers in it needs PR_MARGIN times their
 //                 number - converted: that many of the force as a share of it (more than the whole force in all:
-//                 each its part of the whole, and the look says by how much the force is too small);
+//                 each its part of the whole, and the look says by how much the force is too small); without one,
+//                 a neighbour's soldiers at peace who stay on its ground (territories.c THE WATCH) need their number
+//                 and one;
 //                 THE REST is divided by weight among the land territories it holds: DEFENCE, a front's guard (the
 //                 view's: a third of its citizens, 3 to 12, 8 with enemy soldiers seen there in the last 5 minutes;
 //                 backland none), EXPLORATION, 1 with a land neighbour nobody is known to hold, ATTACK, beside a
@@ -64,14 +66,15 @@ internal struct pr_st {
     ivec2 at;                // ... by this building of its there
     const char *why;
     int hubs, buildings, force, attack, over, shortn, claims, fed, nonstop, rate;   // fed: FED; its citizen producers' food a minute (for the citizens still wanted), the food coming in a minute   // the last look: territories with production, production buildings; its land soldiers; the share an attack takes, what the attacks ask beyond the whole force, the share missing where no neighbour gives (thousandths); territories whose claim reaches PR_LOCAL
-} g_pr[16];
+} g_pr[PLAYER_SLOTS];
 // the shares of the last look, by territory (thousandths of the force): what it should have, what stands there
-internal uint16_t g_pr_share[16][PR_T], g_pr_has[16][PR_T];
-internal uint16_t g_pr_foe[16][PR_T]; internal uint32_t g_pr_foe_t[16][PR_T];   // the attack's size that holds: enemy soldiers, seen when
+internal uint16_t g_pr_share[PLAYER_SLOTS][PR_T], g_pr_has[PLAYER_SLOTS][PR_T];
+internal uint16_t g_pr_foe[PLAYER_SLOTS][PR_T]; internal uint32_t g_pr_foe_t[PLAYER_SLOTS][PR_T];   // the attack's size that holds: enemy soldiers, seen when
 internal int pr_kind(int type) {
     for (int k = 0; k < PR_NK; k++) if (g_ut[PR_KINDS[k]] >= 0 && g_ut[PR_KINDS[k]] == type) return k;
     return -1;
 }
+internal int sch_gathers(unsigned idx, int r);   // scheme.c
 internal void produce_look(ee_player *pl, unsigned idx, uint32_t now) {
     static int want[PR_T], have[PR_T], fre[PR_T], sh[PR_T], hard[PR_T], wgt[PR_T];
     static uint8_t dist[PR_T], np[PR_T][PR_NK], anc[PR_T];
@@ -130,6 +133,7 @@ internal void produce_look(ee_player *pl, unsigned idx, uint32_t now) {
             if (foe >= g_pr_foe[idx][r] || now < g_pr_foe_t[idx][r] || now - g_pr_foe_t[idx][r] >= PR_HOLD) { g_pr_foe[idx][r] = (uint16_t)(foe > 65535 ? 65535 : foe); g_pr_foe_t[idx][r] = now; }
             else foe = g_pr_foe[idx][r];
             if (foe > 0) { int need = foe * PR_MARGIN + 1; hard[r] = force > 0 ? need * 1000 / force : 1000; }
+            else if (t->watch > 0) { int need = t->watch + 1; hard[r] = force > 0 ? need * 1000 / force : 1000; }   // territories.c THE WATCH: a neighbour's at peace who stay
             d = t->role == TVR_FRONT || (t->foe_t && now >= t->foe_t && now - t->foe_t < TV_FOE_MEMORY) ? t->want : 0;
             for (int k = 0; k < g_ter.t[r].nbn; k++) {
                 unsigned o = g_ter.nb[g_ter.t[r].nb0 + k].to;
@@ -144,6 +148,8 @@ internal void produce_look(ee_player *pl, unsigned idx, uint32_t now) {
         for (int k = 0; k < PR_NK; k++) any += np[r][k];
         z->hubs += any > 0;
     }
+    for (int r = 0; r < n; r++)   // scheme.c THE SCHEME: where it gathers wants twice as much as all the others' wishes
+        if (!g_ter.t[r].water && s->t[r].role != TVR_NONE && sch_gathers(idx, r)) { int w = wsum - wgt[r] > 0 ? 2 * (wsum - wgt[r]) : 1; wsum += w - wgt[r]; wgt[r] = w; }
     z->force = force; z->over = hsum > 1000 ? hsum - 1000 : 0; z->attack = hsum > 1000 ? 1000 : hsum;
     for (int r = 0; r < n; r++) {   // ... the share each should have, the share that stands there
         int h = hsum > 1000 ? hard[r] * 1000 / hsum : hard[r];

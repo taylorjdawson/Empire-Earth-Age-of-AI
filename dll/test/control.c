@@ -34,11 +34,13 @@ internal void cmd_intel(char *out, const char *args);
 internal void cmd_calloff(char *out, const char *args);
 internal void cmd_aitoggle(char *out, const char *args);
 internal void cmd_scentarget(char *out, const char *args);   // scen_targets.c
+internal void cmd_wonders(char *out, const char *args);   // wonders.c
 internal void cmd_handover(char *out, const char *args);     // takeover.c
 internal void cmd_vistrack(char *out, const char *args);
 internal void cmd_terrain(char *out, const char *args);
 internal void cmd_board(char *out, const char *args);
 internal void cmd_transports(char *out, const char *args);
+internal void cmd_clickwork(char *out, const char *args);   // engine/work_places.c
 internal void cmd_bunker(char *out, const char *args);
 internal void cmd_teleporter(char *out, const char *args);   // ai/teleporter.c
 internal void cmd_fogwatch(char *out, const char *args);   // ai/watch.c
@@ -131,11 +133,15 @@ internal void aim_tick(void);
 internal void cmd_ddinfo(char *out, const char *args);
 internal void cmd_topbar(char *out, const char *args);
 internal void cmd_form(char *out, const char *args);
-internal void cmd_edmap(char *out, const char *args);   // engine/mapgen_dialog.c
+internal void cmd_edmap(char *out, const char *args);   // engine/mapgen_ask.c
 internal void cmd_mptake(char *out, const char *args);   // engine/mp_settings.c
 internal void cmd_controls(char *out, const char *args);   // below
 internal void cmd_uifire(char *out, const char *args);     // below
-internal void cmd_mapoptions(char *out, const char *args); // engine/mapgen_button.c
+internal void cmd_mapoptions(char *out, const char *args); // screens/map_options.c
+internal void cmd_ruleoptions(char *out, const char *args);   // screens/rule_options.c
+internal void cmd_terraincolour(char *out, const char *args);   // screens/terrain_colour.c
+internal void cmd_playercolour(char *out, const char *args);    // screens/player_colour.c
+internal void cmd_rules(char *out, const char *args);       // engine/game_rules.c
 internal void cmd_mapkeep(char *out, const char *args);    // engine/mapgen_button.c
 internal void cmd_dscreen(char *out, const char *args);    // screens/diplomacy.c
 internal void cmd_treaty(char *out, const char *args);     // ai/treaty.c
@@ -240,7 +246,7 @@ internal void cmd_save(char *out, const char *args) {
 internal void cmd_status(char *out) {
     REPLY("time_ms=%u speed=%.2f paused=%d game_type=%d\n", game_time(), *game_speed_var(),
         game_paused(), *game_type_var());
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
         ee_player *pl = g_players[i];
         if (!pl) continue;
         void *tt = ((void *)player_get_tech_tree(pl));
@@ -372,7 +378,7 @@ internal void cmd_daynight(char *out, const char *args) {
 // cap from table 0x917BB0 entry 0x16 (0x48E817) when it picks a mine.
 internal void cmd_sites(char *out, const char *args) {
     int p = atoi(args);
-    ee_player *pl = (p >= 0 && p < 16) ? g_players[p] : NULL;
+    ee_player *pl = (p >= 0 && p < PLAYER_SLOTS) ? g_players[p] : NULL;
     if (!pl) { REPLY("error: no AI player %d (AI players are registered on their first update)\n", p); return; }
     unsigned cap = table_value(0x16);
     REPLY("P%d cap(table 0x16)=%u\n", p, cap);
@@ -396,7 +402,7 @@ internal void cmd_sites(char *out, const char *args) {
 // zone (0x4886F2(2)), relative to the AI's base (build manager +0x12C/+0x130).
 internal void cmd_foodcheck(char *out, const char *args) {
     int p = atoi(args);
-    ee_player *pl = (p >= 0 && p < 16) ? g_players[p] : NULL;
+    ee_player *pl = (p >= 0 && p < PLAYER_SLOTS) ? g_players[p] : NULL;
     void *cm = pl ? player_get_civ_mgr(pl) : NULL;
     if (!cm) { REPLY("error: no AI player %d\n", p); return; }
     void *bm = civ_mgr_get_build_mgr(cm);
@@ -432,7 +438,7 @@ internal void print_costs(char *out, const char *tag, ee_tech_data *data) {
 internal void cmd_costs(char *out, const char *args) {
     int p = 0, n = 0;
     sscanf(args, "%d %n", &p, &n);
-    ee_player *pl = (p >= 0 && p < 16) ? g_players[p] : NULL;
+    ee_player *pl = (p >= 0 && p < PLAYER_SLOTS) ? g_players[p] : NULL;
     if (!pl) { REPLY("error: no AI player %d\n", p); return; }
     ee_tech_tree *tt = player_get_tech_tree(pl);
     int ep = tech_tree_get_epoch(tt);
@@ -460,7 +466,7 @@ internal void cmd_costs(char *out, const char *args) {
 // +0x10 count), grouped by current goal (unit+0x1EC) and gather target (EEUGGather+0x38).
 internal void cmd_units(char *out, const char *args) {
     int p = atoi(args);
-    ee_player *pl = (p >= 0 && p < 16) ? g_players[p] : NULL;
+    ee_player *pl = (p >= 0 && p < PLAYER_SLOTS) ? g_players[p] : NULL;
     void *cm = pl ? player_get_civ_mgr(pl) : NULL;
     ee_resource_mgr *rm = cm ? civ_mgr_get_resource_mgr(cm) : NULL;
     if (!rm) { REPLY("error: no AI player %d\n", p); return; }
@@ -550,11 +556,13 @@ internal void execute(const char *cmd, char *out) {
     else if (!strcmp(verb, "calloff")) cmd_calloff(out, args);
     else if (!strcmp(verb, "aitoggle")) cmd_aitoggle(out, args);
     else if (!strcmp(verb, "scentarget")) cmd_scentarget(out, args);
+    else if (!strcmp(verb, "wonders")) cmd_wonders(out, args);
     else if (!strcmp(verb, "handover")) cmd_handover(out, args);
     else if (!strcmp(verb, "vistrack")) cmd_vistrack(out, args);
     else if (!strcmp(verb, "terrain")) cmd_terrain(out, args);
     else if (!strcmp(verb, "board")) cmd_board(out, args);
     else if (!strcmp(verb, "transports")) cmd_transports(out, args);
+    else if (!strcmp(verb, "clickwork")) cmd_clickwork(out, args);
     else if (!strcmp(verb, "bunker")) cmd_bunker(out, args);
     else if (!strcmp(verb, "teleporter")) cmd_teleporter(out, args);
     else if (!strcmp(verb, "fogwatch")) cmd_fogwatch(out, args);
@@ -639,6 +647,10 @@ internal void execute(const char *cmd, char *out) {
     else if (!strcmp(verb, "uifire")) cmd_uifire(out, args);
     else if (!strcmp(verb, "mapoptions")) cmd_mapoptions(out, args);
     else if (!strcmp(verb, "mapkeep")) cmd_mapkeep(out, args);
+    else if (!strcmp(verb, "ruleoptions")) cmd_ruleoptions(out, args);
+    else if (!strcmp(verb, "terraincolour")) cmd_terraincolour(out, args);
+    else if (!strcmp(verb, "playercolour")) cmd_playercolour(out, args);
+    else if (!strcmp(verb, "rules")) cmd_rules(out, args);
     else if (!strcmp(verb, "dscreen")) cmd_dscreen(out, args);
     else if (!strcmp(verb, "treaty")) cmd_treaty(out, args);
     else if (!strcmp(verb, "neutral")) cmd_neutral(out, args);
@@ -700,6 +712,7 @@ internal void script_triggers(uint32_t now);   // scripts.c: the setup scripts' 
 internal void fm_tick(void);            // fleetmove.c: `fmove trace`
 internal void ff_linger_tick(void);     // groupmove.c: units of an arrived formation back to their spots
 internal void build_retry_tick(void);   // buildretry.c: citizens that stopped a tile off a building site sent again
+internal void work_places_tick(void);   // work_places.c: citizens that gave up their way into a building to populate sent again
 internal void walls_safe_point(void);   // walls.c: the scenario editor's walls, after its place actions
 internal void units_first_tick(void);   // unitsfirst.c: a unit shooting a building looks for an enemy unit between shots
 internal void mapgen_safe_point(int running);  // mapgen.c: a start's citizens taken aboard (THE START)
@@ -795,6 +808,14 @@ internal void console_run(void) {
 // step would fault too. A pause is the lockstep server's (game.paused) and keeps it set. Not the world's, so always:
 // the pipe's commands and the chat's console (menus too), the scenario editor's walls (its own test), the notices on
 // the screen, the sound log, a random map's start at sea (mapgen.c: a game's or the editor's).
+// UNDER THE WORLD'S LOCK (the player's crash 2026-12-15, the frame a vassal's treaty was accepted): this ran at the
+// Receive, before the loop takes the world's write lock for its steps - and changes the world as a step does. The
+// alliance shared the vassal's sight, the game dropped the trees the player remembered there, and the next frame drew
+// them from the copy made at the last step's end (engine/collect_copy.c: as good as the world while nobody writes it
+// without the lock) - one whose tree had been felled long ago was freed memory. So while the simulation runs it is
+// called once the steps have the lock (render_3d.c g_rwl_step_in), still before them, and the copy at their end holds
+// what it changed. At the Receive as before: no game running (no lock is taken then), and without the own renderer
+// (its hooks of the lock; a frame there copies the world itself, at its start).
 // OpenEE64 has no such loop to hook: its tick_end event (ee/EEModEvents.h: after each tick's flush, on the simulation's
 // thread, under the world's write lock) calls the same safe point - only while a game runs, so the menus' and the
 // editor's parts there have no pass (the editor's hooks are not there either).
@@ -809,6 +830,7 @@ internal void safe_point(void) {
         aim_tick();
         ff_linger_tick();
         build_retry_tick();
+        work_places_tick();
         units_first_tick();
         answer_fire_tick();
         nearest_first_tick();
@@ -834,8 +856,12 @@ internal void safe_point(void) {
 int ageofai_on_tick_end(void (*fn)(void));   // openee64/api/main.cpp: a handler of OpenEE64's tick_end
 internal BOOL patch_sim_loop(void) { return ageofai_on_tick_end(safe_point); }
 #else
+internal void (*g_rwl_step_in)(void);   // engine/render_3d.c: called once the steps have the world's lock ...
+internal int g_rwl_step_seen;           // ... which its hook has seen
+internal void safe_point_locked(void) { if (sim_started()) safe_point(); }
 internal long __thiscall hook_sim_receive(void *thread, void *a, void *b, void *c) {
-    safe_point();
+    if (g_rwl_step_seen) g_rwl_step_in = safe_point_locked;   // from this pass's lock on
+    if (!g_rwl_step_in || !sim_started()) safe_point();
     return ts_receive(thread, a, b, c);
 }
 
@@ -852,6 +878,7 @@ internal long __thiscall hook_sim_wait(void *ev, unsigned long ms) {
     // only while steps are granted: otherwise a real (short) wait, so the client, server and pathfinding threads
     // the simulation waits for get the CPU instead of a spinning loop
     ee_physics *phys = game_physics();
+    if (pic_clock_on() && pic_clock_hold()) return phys && physics_get_steps_granted(phys) ? 0 : ts_wait(ev, 1);   // a recording's time
     if (g_turbo && phys && physics_get_steps_granted(phys)) return 0;
     return ts_wait(ev, g_turbo ? 1 : ms);
 }
@@ -967,8 +994,10 @@ internal void step_samples_log(void) {
 // The rest (turbo's step flag, the slow step's samples, the step's time, the sync trace) only with the test tools.
 internal void __thiscall hook_phys_step(ee_physics *phys) {
     gate_chains_check();
+    pic_clock_step(phys, 0);
     if (!g_step_tools) {
         physics_step(phys);
+        pic_clock_step(phys, 1);
         if (g_step_after) g_step_after(phys);
         return;
     }
@@ -986,6 +1015,7 @@ internal void __thiscall hook_phys_step(ee_physics *phys) {
         os_perf_freq(&fq);
         do os_perf_count(&n); while ((double)(n.QuadPart - t0.QuadPart) * 1000.0 / (double)fq.QuadPart < g_step_load_ms);
     }
+    pic_clock_step(phys, 1);
     os_atomic_xchg(&g_in_step, 0);
     os_perf_count(&t1);
     os_perf_freq(&f);
@@ -1013,7 +1043,7 @@ internal int sim_started(void) { ee_physics *phys = game_physics(); return phys 
 #ifdef _WIN32
 internal DWORD WINAPI hook_send_wait(DWORD n, const HANDLE *h, BOOL all, DWORD ms) {
     if (!sim_started()) return WaitForMultipleObjects(n, h, all, ms);   // the game's own wait till the simulation runs
-    if (!g_turbo || !game_time()) {
+    if (!(g_turbo || pic_clock_on()) || !game_time()) {   // (a recording's time: as turbo, the steps held by the picture)
         // turbo off (or switched off over the pipe): the real wait, in slices so "turbo 1" takes effect at once
         DWORD t0 = GetTickCount();
         for (;;) {
@@ -1024,7 +1054,7 @@ internal DWORD WINAPI hook_send_wait(DWORD n, const HANDLE *h, BOOL all, DWORD m
                 if (!game_time()) return r;
                 break;   // the tick is due: as with turbo
             }
-            if (g_turbo && game_time()) break;
+            if ((g_turbo || pic_clock_on()) && game_time()) break;
         }
     }
     DWORD since = 0;   // when the simulation was drained but a message not in the list yet
@@ -1220,12 +1250,12 @@ internal OS_THREAD(gameover_watch, unused) {
     for (;;) {
         os_sleep(500);
         unsigned me = local_player_index();
-        ee_player *pl = me < 16 ? game_players()[me] : NULL;
+        ee_player *pl = me < PLAYER_SLOTS ? game_players()[me] : NULL;
         if (!pl || !game_time() || !player_get_result(pl)) continue;
         if (g_log) {
             os_lock_enter(&g_lock);
             fprintf(g_log, "# autotest: game over at %.1f min:", game_time() / 60000.0);
-            for (int i = 1; i < 16; i++) {
+            for (int i = 1; i < PLAYER_SLOTS; i++) {
                 ee_player *p = game_players()[i];
                 if (p) fprintf(g_log, " P%d=%d", i, player_get_result(p));
             }
@@ -1251,6 +1281,7 @@ internal void ctl_start(int pipe) {
         g_turbo = g_auto.turbo;
         g_step_tools = 1;
         int a = patch_sim_wait(hook_sim_wait), b = patch_send_wait(hook_send_wait);
+        g_pclk.hooked = a && b;
         ctl_log("turbo hooks: sim wait %s, tick send %s; turbo %d", a ? "ok" : "FAILED", b ? "ok" : "FAILED", g_turbo);
     }
     g_req.done = os_event_new(TRUE, FALSE);
@@ -1291,6 +1322,9 @@ internal void cmd_uifire(char *out, const char *args) {
     if (sscanf(args, "%u %15s %u", &i, what, &line) < 2 || (strcmp(what, "select") && strcmp(what, "click"))) { REPLY("usage: uifire <index> select <line> | click\n"); return; }
     if (!form || i >= ui_form_control_count(form) || !ui_form_control_at(form, i)) { REPLY("error: no control %u\n", i); return; }
     ee_ui_control *c = ui_form_control_at(form, i);
+    // (another screen over the one meant has another control there: a line of it selected crashed the game; the
+    // lists' classes: UIComboBox, the editor's EESETSEComboBox, EESECBMaxPlayer ...)
+    if (!strcmp(what, "select") && !strstr(rtti_name(c), "ComboBox") && !strstr(rtti_name(c), "CB")) { REPLY("error: control %u is no list (%s)\n", i, rtti_name(c)); return; }
     if (!strcmp(what, "select")) { combo_box_select((ui_combo_box *)c, line); ui_control_fire_select(c); }
     else ui_control_fire_click(c);
     REPLY("ok: %s %u (%s) fired\n", what, i, rtti_name(c));

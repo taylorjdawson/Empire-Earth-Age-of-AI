@@ -137,6 +137,11 @@ unsafe struct EEUnitClass
     [offset((ee)0x474, (aoc)0x178), found(c)]
     float32 collider_size;
 
+    /// what a climb of 30 degrees and more takes off its top speed, as a share (a gentler climb less, in proportion; 1: no
+    /// climb slows it): speed_decide brakes the unit while it is faster than that
+    [offset((ee)0x488, (aoc)0x18C), found(c)]
+    float32 uphill_loss;
+
     /// the game data's "Unit type" (dbobjects column 36): the class of the type data - EEUCBuilding, EEUCNaval ... (the
     /// spec called it family until 2026-10-25, and the family category)
     [offset((ee)0x4B4, (aoc)0x1B8), found(c)]
@@ -723,6 +728,12 @@ static unsafe class unit_type
     /// attack_bonus_game's object
     [address((ee)0x00917DE0, (aoc)0x009318E8)]
     static EEToHitTable bonus_table;
+
+    /// the terrain kinds EEUnitClass.terrain_ok answers for. The 2017 update's type loader fills 12 (0x61BDB3 ..
+    /// 0x61BE37) of the 17 its tables have room for (0x11) and leaves the rest unset: what the heap held before. Art of
+    /// Conquest's clears all 17 first
+    [value((ee)12, (aoc)17)]
+    static uint32 terrain_kinds;
 
     /// EEUnitClass: thiscall(type data, unit), as the game's goal assignment
     [value(29)]

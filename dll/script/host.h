@@ -14,8 +14,8 @@
 // 128 a script's structs, from 0x400 the types that hold types (expr.c THE TYPES THAT HOLD TYPES: a function with its
 // parameters and result, a record with its members, a list's items when they are lists or may be null); + X_LIST_OF
 // a list of them, + X_NULLABLE or null (T?). In 15 bits: a short holds one
-enum { XT_INT = 64, XT_FLOAT, XT_BOOL, XT_TEXT, XT_VEC2, XT_VEC3, XT_VEC4, XT_EPOCH, XT_COLOR, XT_UTYPE, XT_FN, XT_REC,
-       XT_TRIG, XT_STOP, XT_VOID };
+enum { XT_INT = 64, XT_FLOAT, XT_BOOL, XT_TEXT, XT_VEC2, XT_VEC3, XT_VEC4, XT_EPOCH, XT_COLOR, XT_GENDER, XT_UTYPE, XT_FN,
+       XT_REC, XT_TRIG, XT_STOP, XT_VOID };
 #define X_NULLABLE 0x200
 #define X_TBASE(t) ((t) & 0x7CFF)   // without list and null
 enum { X_FROM_SITUATION = 1, X_FROM_GAME = 2 };   // x_host.name_class: a text's names by where they come from
@@ -49,7 +49,7 @@ struct x_host {
     // X_FROM_GAME (minutes: using aoai.game), 0 neither (expr.c USING A CLASS)
     int (*name_class)(const char *name);
     // the names the code guarantees for a key - " lord " where it is only said to a vassal (lord a player there, not
-    // a player?), or NULL
+    // a player?), or NULL; " !them ": nobody is them in it, a mistake there
     const char *(*has)(const char *file, const char *sec, const char *key);
     // an object's identity for == (a unit on its way: the unit it became, once there - the script holds for it)
     int (*obj_key)(const struct xval *v);
@@ -67,6 +67,13 @@ struct x_host {
     // written key => ...; 0 it reads it once, a value: key = ...; -1 a record of the file's own - its members as the
     // names outside the records (= data, => worked out where used)
     int (*entry_arrow)(const char *file, const char *sec, const char *key);
+    int (*deed)(const char *name);   // a method by which the speaker acts in the game (me.declare_war(p)): not in a line
+    // a method's argument that names a row of one of the files' records - written as the record's member, by name:
+    // me.attitude(p, attitude.war) ("attitude" for attitude's argument 1). NULL: an argument as any, a value
+    const char *(*named_row)(const char *method, int arg);
+    // member (of the record rec) is a cell of its row `row`: the member of that name, or one of the row's members
+    // by the program's rule (attitude: war_<role>, a role after it - war_rival, not war_chest)
+    int (*row_cell)(const char *rec, const char *row, const char *member);
 };
 internal int xh_value(struct xctx *c, const char *name, struct xval *v) { (void)c; (void)name; (void)v; return 0; }
 internal int xh_name(const char *name) { (void)name; return 0; }
@@ -92,6 +99,9 @@ internal int xh_field_set(struct xctx *c, const char *name, const struct xval *v
     (void)c; (void)name; (void)v; (void)why; return 0;
 }
 internal int xh_entry_arrow(const char *file, const char *sec, const char *key) { (void)file; (void)sec; (void)key; return -1; }
+internal const char *xh_named_row(const char *method, int arg) { (void)method; (void)arg; return NULL; }
+internal int xh_row_cell(const char *rec, const char *row, const char *member) { (void)rec; return !strcmp(row, member); }
 internal struct x_host g_x_host = { xh_value, xh_name, xh_name, xh_method, xh_object, xh_constant, xh_rnd, xh_rnd, xh_scan,
                                   xh_placeholders, xh_name, xh_name, xh_kind, xh_name, xh_member, xh_set, xh_name,
-                                  xh_name, xh_name, xh_placeholders, xh_obj_key, xh_field_get, xh_field_set, 0, xh_get, xh_entry_arrow };
+                                  xh_name, xh_name, xh_placeholders, xh_obj_key, xh_field_get, xh_field_set, 0, xh_get, xh_entry_arrow, xh_name,
+                                  xh_named_row, xh_row_cell };
