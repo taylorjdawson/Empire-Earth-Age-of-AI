@@ -43,7 +43,6 @@
 #define CA_MARGIN 1.5f
 #define CA_LEASH 8
 #define CA_PLANES 128
-#define CA_FOES 256
 // THE STATION (the player 2026-12-05, of the Space Carriers: "basicly never hold still for a second, never allowing
 // their fighters to recharge" - a plane refuels on its carrier's deck, landing at a point of it): BEHIND THE FLEET's
 // point follows the main group's middle, and every carrier was sent to the same tile of it - in the player's game
@@ -65,7 +64,7 @@ internal struct ca_st {
     unsigned moves, trained, queued, poor, refused, nowing, intercepts, strikes, risky, leashed; int last_wing;
     int planes, aboard, room;
     struct { int id, hp, fl; ivec2 at; const char *goal; } last[CA_PLANES]; int nlast; unsigned lost_logged;   // PLANES LOST (tests): the last look's
-} g_ca[16];
+} g_ca[PLAYER_SLOTS];
 internal void carriers_new_game(void) { memset(g_ca, 0, sizeof g_ca); memset(g_nv_carr_free, 0, sizeof g_nv_carr_free); }
 // HELD THROUGH ITS ARRIVAL (the player 2026-12-08, a Space Carrier that "start moving/exploring after reaching its target,
 // getting called back by our ai every time"): the fleet holds its carriers (fleet.c, ai_held), and the game's computer
@@ -198,11 +197,11 @@ internal int ca_flight_ok(int pi, ee_unit_type *ptd, ee_unit_stats *pst, ivec2 f
     return dmg * CA_MARGIN < hp;
 }
 internal void carriers_tick(ee_player *pl, unsigned idx, struct fleet *f, uint32_t now) {
-    static ee_unit *planes[CA_PLANES], *foe[CA_FOES], *aa[CA_FOES];
+    static ee_unit *planes[CA_PLANES], **foe, **aa;
     static int base[CA_PLANES];
-    struct ca_st *s = &g_ca[idx & 15];
+    struct ca_st *s = &g_ca[pslot(idx)];
     if (now < s->t) memset(s, 0, sizeof *s);
-    if (!CARRIERS(idx) || !g_fs.ncv) memset(g_nv_carr_free[idx & 15], 0, sizeof g_nv_carr_free[0]);   // no carrier: the first may be bought
+    if (!CARRIERS(idx) || !g_fs.ncv) memset(g_nv_carr_free[pslot(idx)], 0, sizeof g_nv_carr_free[0]);   // no carrier: the first may be bought
     if (!CARRIERS(idx) || !g_fs.ncv || (s->t && now - s->t < CA_EVERY)) return;
     s->t = now ? now : 1;
     // BEHIND THE FLEET: each carrier at its station (THE STATION)
@@ -253,7 +252,7 @@ internal void carriers_tick(ee_player *pl, unsigned idx, struct fleet *f, uint32
     memset(cfree, 0, sizeof cfree);
     for (int k = 0; k < g_fs.ncv; k++) cfree[k] = unit_alive(g_fs.cv[k]) ? unit_get_room(g_fs.cv[k]) : 0;
     for (int i = 0; i < np; i++) if (base[i] >= 0 && unit_on_map(planes[i])) cfree[base[i]]--;
-    int *lf = g_nv_carr_free[idx & 15];
+    int *lf = g_nv_carr_free[pslot(idx)];
     lf[0] = lf[1] = lf[2] = 0;
     for (int k = 0; k < g_fs.ncv; k++) {
         if (cfree[k] <= 0) { cfree[k] = 0; continue; }
@@ -328,10 +327,10 @@ internal void carriers_tick(ee_player *pl, unsigned idx, struct fleet *f, uint32
     }
     // THE WINGS: the enemy it sees - aircraft, ships and spaceships
     int nf = 0, naa = 0;   // and its anti-air (airstrike.c ah_aa), for the flights' way
-    for (struct grid_it it = grid_it_all(1); np && grid_it_next(&it) && nf < CA_FOES; ) {
+    for (struct grid_it it = grid_it_all(1); np && grid_it_next(&it) && list_room(foe, nf + 1); ) {
         ee_player *o = unit_get_owner(it.u);
         if (!o || player_get_index(o) <= 0 || !is_enemy(pl, o) || !unit_alive(it.u) || !unit_on_map(it.u)) continue;
-        if (naa < CA_FOES && ah_aa(it.td) && seen_by(it.u, pl)) aa[naa++] = it.u;
+        if (ah_aa(it.td) && seen_by(it.u, pl)) list_add(aa, naa, it.u);
         if (!is_air_class(unit_type_get_class_id(it.td)) && navy_kind(it.td) == NV_NONE) continue;
         if (seen_by(it.u, pl)) foe[nf++] = it.u;
     }

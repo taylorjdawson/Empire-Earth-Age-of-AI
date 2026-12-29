@@ -74,7 +74,7 @@
 //     for its 5) but A TOWN OF ITS OWN's (found_take: a big start's parties found towns of their own, each Town Center
 //     trains citizens). The other parties come (GATHER): those on another land board again, each transport puts its citizens
 //     off at the shore of the place's land nearest its spot, FOUND_GATHER_T at most. The place taken before its town is
-//     laid (two AIs found the same island): the nearest other place on that land at any level, none - the party that
+//     laid, or its foundation built on (two AIs found the same island): the nearest other place on that land at any level, none - the party that
 //     settled it aboard again, and the search goes on. The sea start ends with a town laid and the parties ashore.
 //   THE PACE - a look every FOUND_EVERY, and one early (FOUND_QUICK after the last at least) when something stands waiting for
 //     it (found_due): a transport at its goal or empty by the shore, a citizen at its edge, a party's next phase. A party
@@ -194,13 +194,13 @@ internal struct found_st {
     int ngbad; struct { ivec2 g; uint32_t t; } gbad[FOUND_GBAD];             // edge tiles given up as goals
     int nopen; unsigned open[FOUND_LANDS];   // the lands with an edge (found_scan): more of them to see
     struct found_cell *cell; int n, size; ee_map *map;
-} g_found[16];
-internal struct { ivec2 spot; uint32_t t; } g_found_town[16][FOUND_TOWNS];   // A TOWN OF ITS OWN: the places, when (kept past the sea start: build.c)
-internal int g_found_ntown[16];
-internal unsigned g_found_load;   // A LOADED GAME: the players whose parties' units are still to be found again (founding_loaded)
+} g_found[PLAYER_SLOTS];
+internal struct { ivec2 spot; uint32_t t; } g_found_town[PLAYER_SLOTS][FOUND_TOWNS];   // A TOWN OF ITS OWN: the places, when (kept past the sea start: build.c)
+internal int g_found_ntown[PLAYER_SLOTS];
+internal player_set g_found_load;   // A LOADED GAME: the players whose parties' units are still to be found again (founding_loaded)
 // a place this near one of its towns (the first's spot, a party's own): no town of its own there
 internal int found_near_town(const struct found_st *s, ivec2 p) {
-    unsigned idx = (unsigned)(s - g_found) & 15;
+    unsigned idx = pslot((int)(s - g_found));
     if (s->phase == FOUND_SETTLED && ivec2_dist2(p, s->spot) < FOUND_TOWN_APART * FOUND_TOWN_APART) return 1;
     for (int k = 0; k < g_found_ntown[idx]; k++) if (ivec2_dist2(p, g_found_town[idx][k].spot) < FOUND_TOWN_APART * FOUND_TOWN_APART) return 1;
     return 0;
@@ -219,11 +219,11 @@ internal int g_found_npl;
 internal struct { ivec2 at; uint8_t owner, building; } g_found_other[FOUND_OTHERS];
 internal int g_found_nother;
 internal int found_others_at(ivec2 spot, int citizens) {
-    int cits[16] = { 0 };
+    int cits[PLAYER_SLOTS] = { 0 };
     for (int i = 0; i < g_found_nother; i++) {
         if (ivec2_dist2(g_found_other[i].at, spot) > FOUND_TAKEN_R * FOUND_TAKEN_R) continue;
         if (g_found_other[i].building) return 1;
-        if (citizens && ++cits[g_found_other[i].owner & 15] >= FOUND_TAKEN_CITS) return 1;
+        if (citizens && ++cits[pslot(g_found_other[i].owner)] >= FOUND_TAKEN_CITS) return 1;
     }
     return 0;
 }
@@ -241,7 +241,7 @@ internal int found_others_at(ivec2 spot, int citizens) {
 // picks pass it over; found_settled (bit 1 alone: a building it has seen) never gives a settled place up for it.
 #define FOUND_ALLY_TOWNS 64
 internal void found_allies(ee_player *pl, unsigned idx, const struct found_st *s, int nc) {
-    for (unsigned j = 1; j < 16; j++) {
+    for (unsigned j = 1; j < PLAYER_SLOTS; j++) {
         const struct found_st *o = &g_found[j];
         ee_player *po = j != idx ? game_player((int)j) : NULL;
         if (!po || !is_ally(pl, po) || !is_ally(po, pl)) continue;
@@ -771,7 +771,7 @@ internal int found_way_to(ivec2 p) {
 // dark's pockets one after the other, a few tiles each: the seed 4 transport above went from 81,56 to 111,56, 83,80,
 // 93,38, 59,4, 61,61, 47,17, 57,64 and 48,79 in 8 minutes, a land beside it every time already known. 1 and *out
 internal int found_far_way(struct found_st *s, int k, unsigned idx, ivec2 at, int ocean, ivec2 *out) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     int n = e->n, size = e->size, best = -1;
     float bscore = 0;
     if (!e->left || e->map != game_map() || !e->dark || n <= 0 || !found_ways(at, ocean) || size * size != g_found_wn) return 0;
@@ -909,7 +909,7 @@ internal unsigned found_ashore_land(ee_player *pl, ivec2 at) {
         if (!l) continue;
         int j = 0;
         while (j < nl && land[j] != l) j++;
-        if (j == nl) { if (nl == 8) continue; land[nl++] = l; }
+        if (j == nl) { if (nl == 8) continue; land[nl++] = l; }   // LIMIT: lands round one transport
         cnt[j]++;
     }
     int b = -1;
@@ -1321,8 +1321,31 @@ internal void found_party(ee_player *pl, unsigned idx, struct found_st *s, int k
 // aboard again and the search on. NO ROOM the same: build.c found no spot for the Town Center FOUND_NOROOM looks running
 // with its price in the bank (a planet's place of 9 trees and 9 food, cramped by cliffs: 162 looks without a spot in 6
 // minutes, its 20 citizens idle, 2026-12-06 planetfall)
+// NOT STARTED YET: laid, its builders on their way, the place taken the same - the foundation taken up, else the town goes
+// up beside the other's, whom it saw only on the way there (planetfall seed 2, 2026-12-16: P4's town 2 tiles off). Only
+// what wins a place over a foundation (build.c bd_covers): another's building it sees that is built on, no foundation -
+// two AIs laying at one place would both leave it
+internal ee_unit *found_unstarted(ee_player *pl) {   // its one town's foundation nobody has built on yet (NULL: none, or a town started)
+    ee_unit *f = NULL;
+    FOR_PLAYER_UNITS(u, pl) {
+        int t = unit_type_id(u);
+        if ((t != UT(B_TOWN_CENTER) && t != UT(B_CAPITOL) && t != UT(B_SETTLEMENT)) || !unit_alive(u)) continue;
+        if (f || unit_is_built(u) || unit_get_hp(u) > 1) return NULL;
+        f = u;
+    }
+    return f;
+}
+internal int found_spot_lost(const struct found_st *s, ee_player *pl) {
+    int cx = s->spot.x / XP_CELL, cy = s->spot.y / XP_CELL;
+    for (struct grid_it it = grid_it_all(1); grid_it_next(&it); ) {
+        ee_unit *u = it.u;
+        if (unit_owner_index(u) <= 0 || unit_get_owner(u) == pl || !class_is_building(unit_type_get_class_id(it.td)) || unit_get_hp(u) <= 1 || !seen_by(u, pl)) continue;
+        if (abs(unit_get_x(u) / XP_CELL - cx) <= 1 && abs(unit_get_y(u) / XP_CELL - cy) <= 1) return 1;
+    }
+    return 0;
+}
 internal void found_no_room(unsigned idx) {
-    struct found_st *s = &g_found[idx & 15];
+    struct found_st *s = &g_found[pslot(idx)];
     if (s->phase == FOUND_SETTLED) s->noroom++;
 }
 internal void found_settled(ee_player *pl, unsigned idx, struct found_st *s, uint32_t now) {
@@ -1395,8 +1418,8 @@ internal int found_due(const struct found_st *s, ee_player *pl, unsigned idx, ui
     return 0;
 }
 internal void found_tick(ee_player *pl, unsigned idx, uint32_t now) {
-    struct found_st *s = &g_found[idx & 15];
-    idx &= 15;
+    struct found_st *s = &g_found[pslot(idx)];
+    idx = pslot(idx);
     if (g_found_load & (1u << idx)) {   // A LOADED GAME: its parties' units found again (founding_loaded)
         g_found_load &= ~(1u << idx);
         for (int k = 0; k < s->np && k < FOUND_SHIPS; k++) {
@@ -1435,11 +1458,17 @@ internal void found_tick(ee_player *pl, unsigned idx, uint32_t now) {
     s->t = now ? now : 1;
     s->due = 0;
     int town = towns_laid(pl, 1) > 0;
-    if (town) {   // a town stands or is laid: over once the others are ashore by it
+    ee_unit *unstarted = town && s->phase == FOUND_SETTLED && now - s->since < FOUND_GATHER_T ? found_unstarted(pl) : NULL;
+    if (town && !unstarted) {   // a town stands or goes up: over once the others are ashore by it
         if (s->phase != FOUND_SETTLED) { found_end(pl, idx, s, now, "a town laid meanwhile"); return; }
         if (!found_active(s, -1) || now - s->since >= FOUND_GATHER_T) { found_end(pl, idx, s, now, "its town laid"); return; }
     }
     if (!found_scan(s, pl, idx)) return;
+    if (unstarted && (found_spot_taken(s, s->spot) & 1) && found_spot_lost(s, pl)) {   // NOT STARTED YET: taken up, its price back
+        found_say(idx, now, "its town's foundation at %d,%d taken up, not started yet", unit_get_x(unstarted), unit_get_y(unstarted));
+        foundation_take_up(unstarted);
+        town = 0;
+    }
     if (s->phase == FOUND_SETTLED && !town) found_settled(pl, idx, s, now);
     uint8_t was[FOUND_SHIPS], phase = s->phase;
     for (int k = 0; k < s->np; k++) was[k] = s->pa[k].phase;
@@ -1459,35 +1488,35 @@ internal void found_tick(ee_player *pl, unsigned idx, uint32_t now) {
     else found_end(pl, idx, s, now, "no party out");
 }
 // priority.c THE FIRST TOWN: no town laid while it seeks a place
-internal int found_hold(unsigned idx) { return g_found[idx & 15].phase == FOUND_SEEK; }
+internal int found_hold(unsigned idx) { return g_found[pslot(idx)].phase == FOUND_SEEK; }
 // build.c: the place it settled on (1 and *p), none 0
 internal int found_spot(unsigned idx, ivec2 *p) {
-    if (g_found[idx & 15].phase != FOUND_SETTLED) return 0;
-    *p = g_found[idx & 15].spot;
+    if (g_found[pslot(idx)].phase != FOUND_SETTLED) return 0;
+    *p = g_found[pslot(idx)].spot;
     return 1;
 }
 // expand.c LANDFALL: a transport of a party out (the serial too: a lost transport's address may be another's)
 internal int found_ship(unsigned idx, ee_unit *u) {
-    const struct found_st *s = &g_found[idx & 15];
+    const struct found_st *s = &g_found[pslot(idx)];
     for (int k = 0; s->phase && k < s->np; k++)
         if (u && s->pa[k].ship == u && s->pa[k].ship_id == unit_get_serial(u) && s->pa[k].phase >= FOUNDP_SAIL && s->pa[k].phase <= FOUNDP_GATHER) return 1;
     return 0;
 }
 internal void founding_tick(ee_player *pl, uint32_t now) {
     if (!pl || is_vanilla(pl)) return;
-    found_tick(pl, (unsigned)player_get_index(pl) & 15, now);
+    found_tick(pl, pslot(player_get_index(pl)), now);
 }
 // build.c: a town of its own (A TOWN OF ITS OWN) whose Town Center is still to be laid - none of its, standing or
 // going up, within BD_SEA_R + 4 of the place (1 and *p)
 internal int found_town_due(ee_player *pl, unsigned idx, uint32_t now, ivec2 *p) {
-    idx &= 15;
+    idx = pslot(idx);
     for (int k = 0; k < g_found_ntown[idx]; k++) {
         if (now < g_found_town[idx][k].t || now - g_found_town[idx][k].t >= FOUND_TOWN_LIFE) continue;
         ivec2 q = g_found_town[idx][k].spot;
         int has = 0, r = BD_SEA_R + 4;
         FOR_PLAYER_UNITS(u, pl) {
             int t = unit_type_id(u);
-            if ((t == UT(B_TOWN_CENTER) || t == UT(B_CAPITOL)) && ivec2_dist2(unit_get_tile(u), q) <= r * r) { has = 1; break; }
+            if ((t == UT(B_TOWN_CENTER) || t == UT(B_CAPITOL)) && ivec2_rings(unit_get_tile(u), q) <= r) { has = 1; break; }
         }
         if (!has) { *p = q; return 1; }
     }
@@ -1495,8 +1524,8 @@ internal int found_town_due(ee_player *pl, unsigned idx, uint32_t now, ivec2 *p)
 }
 // build.c: at lies by a town of its own (a Town Center may go up there while the sea start holds its town elsewhere)
 internal int found_town_at(unsigned idx, ivec2 at) {
-    idx &= 15;
-    for (int k = 0; k < g_found_ntown[idx]; k++) if (ivec2_dist2(at, g_found_town[idx][k].spot) <= (BD_SEA_R + 2) * (BD_SEA_R + 2)) return 1;
+    idx = pslot(idx);
+    for (int k = 0; k < g_found_ntown[idx]; k++) if (ivec2_rings(at, g_found_town[idx][k].spot) <= BD_SEA_R + 2) return 1;
     return 0;
 }
 // A LOADED GAME (persist.c, after a save's blocks were read): the search for the first town goes on where it was. Not
@@ -1506,7 +1535,7 @@ internal int found_town_at(unsigned idx, ivec2 at) {
 // finds its force at the first tick too)
 internal void founding_loaded(void) {
     g_found_load = 0;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
         struct found_st *s = &g_found[i];
         s->cell = NULL; s->map = NULL; s->n = s->size = 0;
         if (s->np < 0 || s->np > FOUND_SHIPS) s->np = 0;
@@ -1519,7 +1548,7 @@ internal void founding_loaded(void) {
 }
 internal void founding_new_game(void) {
     g_found_load = 0;
-    for (int i = 0; i < 16; i++) free(g_found[i].cell);
+    for (int i = 0; i < PLAYER_SLOTS; i++) free(g_found[i].cell);
     memset(g_found, 0, sizeof g_found);
     memset(g_found_town, 0, sizeof g_found_town); memset(g_found_ntown, 0, sizeof g_found_ntown);
     free(g_found_pl); g_found_pl = NULL; g_found_npl = 0; g_found_nedge = 0;

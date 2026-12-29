@@ -42,6 +42,8 @@ internal inline void path_msg_make(ee_path_msg *msg, int from, float x, float y,
 }
 // the move forced (1, a plain move) or not (0: an attack-move - the goal's +0x30)
 internal inline void path_msg_set_forced(ee_path_msg *msg, int forced) { FIELD(msg, of_path_msg_goal_30, uint8_t) = (uint8_t)forced; }
+// is it a move (the server's send sees every kind of message)
+internal inline int msg_is_path_to(const ee_msg *msg) { return msg && *(const uintptr_t *)msg == vt_eem_path_to; }
 // the right-click's orders on a unit (0x18 bytes, made in zeroed memory as path_msg_make, carried out through their
 // vtables: msg_execute): an attack (EEMAttackUnit), a gathering (EEMGatherResource), a repair (EEMRepairUnit) - the
 // target's id, queued (shift); a load into a transport or a building (EEMLoadTransport: load_msg_make, unit -1)
@@ -212,6 +214,10 @@ internal inline void server_order_seq_add(ee_server *net, int d) {
         server_set_order_seq_host_now(net, (uint8_t)(server_get_order_seq_host_now(net) + d));
     else server_set_order_seq_client_now(net, (uint8_t)(server_get_order_seq_client_now(net) + d));
 }
+// this PC's order counter as it is: a message stamped with it was sent after this PC's last selection
+internal inline uint8_t server_order_seq_now(ee_server *net) {
+    return ((char (__thiscall *)(void *))(*(void ***)net)[value_messages_slot_server_is_host])(net) ? server_get_order_seq_host_now(net) : server_get_order_seq_client_now(net);
+}
 // a cheat message built in mem (game_new(value_messages_size_cheat_msg))
 internal inline void *msg_chat_alloc(void) { return game_new(value_messages_size_msg_chat); }
 internal inline void *msg_cheat_alloc(void) { return game_new(value_messages_size_cheat_msg); }
@@ -278,6 +284,47 @@ internal inline int select_these_send(const uint32_t *ids, unsigned n) {
     return 1;
 }
 
+// the right-click's on a mine (target: its id) and on a silo, as the mouse makes them (the kinds and the 0x18 bytes of
+// both builds' click handler), for server_send_all
+internal inline ee_gather_msg *gather_msg_new(unsigned target) {
+    ee_gather_msg *m = (ee_gather_msg *)game_new(0x18);
+    if (!m) return NULL;
+    msg_construct((ee_msg *)m, 0x51, 0);
+    *(uintptr_t *)m = vt_eem_gather_resource;
+    gather_msg_set_target(m, target);
+    gather_msg_set_queued(m, 0);
+    return m;
+}
+internal inline ee_farmers_msg *farmers_msg_new(unsigned silo) {
+    ee_farmers_msg *m = (ee_farmers_msg *)game_new(0x18);
+    if (!m) return NULL;
+    msg_construct((ee_msg *)m, 0x8F, 0);
+    *(uintptr_t *)m = vt_eem_smart_farmers;
+    farmers_msg_set_silo(m, silo);
+    farmers_msg_set_queued(m, 0);
+    return m;
+}
+
+// the populate button's on a building (its id), as its click makes it (0x1C bytes, zeroed but for the ids)
+internal inline ee_garrison_msg *garrison_msg_new(unsigned holder, unsigned unit) {
+    ee_garrison_msg *m = (ee_garrison_msg *)game_new(0x1C);
+    if (!m) return NULL;
+    memset(m, 0, 0x1C);
+    msg_construct((ee_msg *)m, 0x7B, 0);
+    *(uintptr_t *)m = vt_eem_load_garrison;
+    garrison_msg_set_holder(m, holder);
+    garrison_msg_set_unit(m, unit);
+    return m;
+}
+
+// the same made by hand in zeroed memory (0x1C bytes) for its Execute alone: executed, never sent (engine/work_places.c)
+internal inline void garrison_msg_make(ee_garrison_msg *msg, int8_t from, unsigned holder, unsigned unit) {
+    *(uintptr_t *)msg = vt_eem_load_garrison;
+    garrison_msg_set_from(msg, from);
+    garrison_msg_set_holder(msg, holder);
+    garrison_msg_set_unit(msg, unit);
+}
+
 // a message that changes nothing of the game: a selection (a click's, a box's, shift's, control's, the deselect), a chat line, the
 // speed - the only ones godview lets through from the UI (godmode.c god_srv_send)
 internal inline int msg_changes_nothing(const ee_msg *m) {
@@ -293,6 +340,8 @@ internal inline int msg_changes_nothing(const ee_msg *m) {
 // the lockstep server's send (its vtable slot 6, on the live object: EEServer or EEClient) - the slot's previous
 // function, NULL when not patched; two hooks chain (the second calls the first)
 typedef void (__thiscall *server_send_fn)(ee_server *net, ee_msg *msg, int to);
+// the send in the slot now: a hook's next, known before the hook is put in (another thread may send at once)
+internal inline server_send_fn server_send_now(ee_server *net) { return (server_send_fn)((void **)*(void ***)net)[value_messages_slot_server_send]; }
 internal inline server_send_fn patch_server_send(ee_server *net, server_send_fn h) {
     void **slot = &((void **)*(void ***)net)[value_messages_slot_server_send];
     DWORD old;
@@ -312,6 +361,10 @@ internal inline int patch_msg_resign(resign_msg_execute_fn h) { return patch_vta
 // the load and unload commands (transports.c)
 internal inline int patch_msg_load(load_msg_execute_fn h) { return patch_vtable(data_messages_vt_msg_load, value_messages_slot_msg_execute, (uintptr_t)fn_load_msg_execute, (void *)h); }
 internal inline int patch_msg_unload(unload_msg_execute_fn h) { return patch_vtable(data_messages_vt_msg_unload, value_messages_slot_msg_execute, (uintptr_t)fn_unload_msg_execute, (void *)h); }
+// the gather, silo and populate commands (engine/work_places.c)
+internal inline int patch_msg_garrison(garrison_msg_execute_fn h) { return patch_vtable(vt_eem_load_garrison, value_messages_slot_msg_execute, (uintptr_t)fn_garrison_msg_execute, (void *)h); }
+internal inline int patch_msg_gather(gather_msg_execute_fn h) { return patch_vtable(vt_eem_gather_resource, value_messages_slot_msg_execute, (uintptr_t)fn_gather_msg_execute, (void *)h); }
+internal inline int patch_msg_farmers(farmers_msg_execute_fn h) { return patch_vtable(vt_eem_smart_farmers, value_messages_slot_msg_execute, (uintptr_t)fn_farmers_msg_execute, (void *)h); }
 // the stop and halt commands (groupmove.c: the stopped units leave their formations)
 internal inline int patch_msg_stop(stop_msg_execute_fn h) { return patch_vtable(data_messages_vt_stop_group, value_messages_slot_msg_execute, (uintptr_t)fn_stop_msg_execute, (void *)h); }
 // a stop of from's selected group made in mem (0x10 bytes) as the stop button's, for msg_execute (test/fleetmove.c
@@ -343,8 +396,8 @@ internal inline int patch_start_exec(start_msg_execute_fn h) { return patch_code
 #define MOD_MSG_MAX 480
 // the subjects: test/testcmd.c `modmsg` (the message itself tested); a multiplayer host's Age of AI map options at
 // its Start (engine/mapgen.c); a PC's fingerprint of its build and settings in a multiplayer lobby, the host's values
-// for a PC whose differ (engine/mp_settings.c)
-enum { MOD_MSG_TEST, MOD_MSG_MAP_OPTIONS, MOD_MSG_FINGERPRINT, MOD_MSG_HOST_VALUES, MOD_MSG_TREATY };
+// for a PC whose differ (engine/mp_settings.c); a host's Age of AI game rules at its Start (engine/game_rules.c)
+enum { MOD_MSG_TEST, MOD_MSG_MAP_OPTIONS, MOD_MSG_FINGERPRINT, MOD_MSG_HOST_VALUES, MOD_MSG_TREATY, MOD_MSG_GAME_RULES };
 struct mod_msg { uint8_t base[0x10]; uint8_t subject, spare; uint16_t n; uint8_t data[MOD_MSG_MAX]; };
 typedef void (*mod_msg_fn)(int from_slot, const uint8_t *data, int n);
 internal mod_msg_fn g_mod_msg_on[16];

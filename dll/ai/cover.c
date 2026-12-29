@@ -24,11 +24,11 @@
 // the Hospitals, the Docks, elsewhere; Hospitals and Docks standing; what fall_back did.
 //
 // fall_back ([ai_base], bits; [autotest] v_fall_back for the variant players; per unit, never an attack called back):
-// 1 HEAL: a land unit worth fall_back_value (100) or more below fall_back_hp (40%) of its hit points walks to the
+// 1 HEAL: a land unit worth fall_back_value (40) or more below fall_back_hp (80%) of its hit points walks to the
 //   nearest own Hospital on its land within fall_back_dist (60) tiles (none seen near it) and stays until 90% (4
 //   minutes at most) - its attack subgroup's orders refused meanwhile (landing.c hook_asg_give_goal) - then rejoins.
-// 2 BREAK: a land unit with enemies seen near (its cell or the cells around) whose fight is clearly lost - the
-//   estimate with only what the AI sees (enemy defences known: their reach) below fall_back_ratio (50%) - falls back to
+// 2 BREAK: a land unit with enemies seen near (its cell or the cells around) whose fight would be lost - the
+//   estimate with only what the AI sees (enemy defences known: their reach) below fall_back_ratio (90%) - falls back to
 //   cover: the nearest own defence building (towers, fortress) on its land within fall_back_dist tiles that no known
 //   enemy defence covers, 2 tiles on the base's side of it; else a Hospital; else the base. Held 20 s after it arrived
 //   (90 s at most), then the subgroup has it again. Not while within 4 tiles of the cover already (it fights there).
@@ -41,13 +41,12 @@
 //   one with no own cover near falls back toward home; an attack most of whose units gave up is called off.
 // Measured (base AI at hard, 6 maps x both cheats, 40 games a cell; head-to-head): docs/economy.md "Fall back to
 // cover" - 7 on by default; 8 no clear gain (docs/economy.md "8 END"), off.
+// The three thresholds since 2026-12-20 (50%, 60%, 100 before): docs/economy.md "Fall back to cover", "The thresholds".
 internal int g_fall_back = 7, g_v_fall_back = -1;
-internal int g_fb_ratio = 50, g_fb_hp = 40, g_fb_value = 100, g_fb_dist = 60, g_fb_breaks = 2, g_fb_end = 50;
+internal int g_fb_ratio = 90, g_fb_hp = 80, g_fb_value = 40, g_fb_dist = 60, g_fb_breaks = 2, g_fb_end = 50;
 #define FALL_BACK(idx) PV(idx, g_v_fall_back, g_fall_back)
 #define CV_N 8192
 #define CV_TOMB ((ee_unit *)1)
-#define CV_HOLD 128
-#define CV_MIL 2048
 #define CV_CELL 8
 #define CV_CELLS 64
 // IN ITS REACH (the player 2026-11-30: "i belive the curently selected unit is suposed to heal, but its standing outside
@@ -78,16 +77,20 @@ internal struct cv_pl {
     unsigned samples, mil, dmg, dmgq;
     float heal_h, heal_d, heal_o;
     int nhs, ndk, ncv, base;
-    ivec2 b, h[16], dk[16], cv[64];   // the base; own Hospitals, Docks, defences
-    struct cv_hold hold[CV_HOLD]; int nh;
+    ivec2 b, *h, *dk, *cv;   // the base; own Hospitals, Docks, defences: all of them (base/list.h)
+    struct cv_hold *hold; int nh;
     unsigned heal_sent, heal_done, broke, back, refused, judged;   // since the last line
     struct cv_brk brk[256];
     uint32_t end_t;
     unsigned gaveup, home, ended;   // since the last line (END)
-} g_cv[16];
+} g_cv[PLAYER_SLOTS];
 internal uint8_t g_cv_foe[CV_CELLS][CV_CELLS], g_cv_seen[CV_CELLS][CV_CELLS];   // enemy fighters per 8-tile cell (all / seen)
 internal struct st_side g_cvs_own, g_cvs_foe;
-internal void cover_new_game(void) { memset(g_cvr, 0, sizeof g_cvr); g_cvr_n = 0; g_cvr_purge = 0; memset(g_cv, 0, sizeof g_cv); }
+internal void cover_new_game(void) { 
+    memset(g_cvr, 0, sizeof g_cvr); g_cvr_n = 0; g_cvr_purge = 0;
+    for (int i = 0; i < PLAYER_SLOTS; i++) { list_free(g_cv[i].h); list_free(g_cv[i].dk); list_free(g_cv[i].cv); list_free(g_cv[i].hold); }
+    memset(g_cv, 0, sizeof g_cv);
+}
 
 // The tables are keyed by the unit's serial, not its address (lockstep: an address is the PC's allocator's - its probe
 // path, and a new unit at a dead one's address taking over its record, made the table fill differently on each PC)
@@ -160,7 +163,7 @@ internal int cv_foe_near(ivec2 p, int seen) {
 // each); head-to-head (24 games) no cost - losses -6.0 (se 7.0), workers +7.3 (5.9), the rest within 1.
 #define CV_MEMORY 180000
 internal void cv_foe_mem(ee_player *pl, struct st_side *foe, ivec2 p, int r, int reach, float *rg) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct intel *in = &g_intel[idx];
     if (!g_honest_vision) return;
     for (int k = 0; k < in->n; k++) {
@@ -188,7 +191,7 @@ internal void cv_foe_mem(ee_player *pl, struct st_side *foe, ivec2 p, int r, int
 #define TM_MEMORY 60000   // a remembered soldier counts for the citizens a minute
 // a remembered enemy soldier whose range + RAID_MARGIN (at least r0, at most rmax) covers p
 internal int cv_mem_raider(ee_player *pl, ivec2 p, int r0, int rmax) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct intel *in = &g_intel[idx];
     if (!g_honest_vision) return 0;
     for (int k = 0; k < in->n; k++) {
@@ -209,7 +212,7 @@ internal int cv_mem_raider(ee_player *pl, ivec2 p, int r0, int rmax) {
 }
 // the remembered enemy soldiers into the danger map's threats (attack.c danger_refresh), at their reach as the seen ones
 internal void cv_mem_threats(ee_player *pl, unsigned pi) {
-    struct intel *in = &g_intel[pi & 15];
+    struct intel *in = &g_intel[pslot(pi)];
     if (!g_honest_vision) return;
     for (int k = 0; k < in->n; k++) {
         struct intel_rec *e = &in->r[k];
@@ -227,7 +230,7 @@ internal void cv_mem_threats(ee_player *pl, unsigned pi) {
 }
 // the cells with enemy soldiers pl remembers (as cv_foe_mem) into g_cv_seen - judged as those seen
 internal void cv_mark_mem(ee_player *pl) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct intel *in = &g_intel[idx];
     if (!g_honest_vision) return;
     for (int k = 0; k < in->n; k++) {
@@ -386,7 +389,7 @@ internal int cv_held(struct cv_pl *c, ee_unit *u) {
 }
 
 // THE SCAN: own Hospitals, Docks and defences (finished), the enemy fighters by cell, and the own military units
-internal ee_unit *g_cv_units[CV_MIL];
+internal ee_unit **g_cv_units;
 internal int g_cv_nu;
 internal void cv_scan(ee_player *pl, struct cv_pl *c) {
     c->nhs = c->ndk = c->ncv = 0; g_cv_nu = 0;
@@ -403,10 +406,10 @@ internal void cv_scan(ee_player *pl, struct cv_pl *c) {
             if (class_is_building(fam)) {
                 float rg, at;
                 if (!unit_is_built(u)) continue;
-                if (t == UT(B_HOSPITAL) && c->nhs < 16) c->h[c->nhs++] = p;
-                else if (t == UT(B_DOCK) && c->ndk < 16) c->dk[c->ndk++] = p;
-                else if (defence_stats(u, &rg, &at) && at > 0 && c->ncv < 64) c->cv[c->ncv++] = p;
-            } else if (cv_mil(td) && g_cv_nu < CV_MIL) g_cv_units[g_cv_nu++] = u;
+                if (t == UT(B_HOSPITAL)) list_add(c->h, c->nhs, p);
+                else if (t == UT(B_DOCK)) list_add(c->dk, c->ndk, p);
+                else if (defence_stats(u, &rg, &at) && at > 0) list_add(c->cv, c->ncv, p);
+            } else if (cv_mil(td)) list_add(g_cv_units, g_cv_nu, u);
             continue;
         }
         if (!is_enemy(pl, o)) continue;
@@ -467,7 +470,7 @@ internal void cover_death(ee_unit *dead, int k) {
     ee_unit_type *td = unit_get_type_data(dead);
     ee_player *pl = unit_get_owner(dead);
     if (!td || !pl || !unit_on_map(dead)) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     int kind = cv_mil(td);
     if (!kind || !(g_players[idx] || is_vanilla_idx((int)idx))) return;
     struct cv_pl *c = &g_cv[idx];
@@ -502,16 +505,16 @@ internal void cover_death(ee_unit *dead, int k) {
 internal int cover_refuses(ee_attack_subgroup *sg, ee_unit *u) {
     ee_player *pl = attack_subgroup_get_player(sg);
     if (!pl) return 0;
-    struct cv_pl *c = &g_cv[(unsigned)player_get_index(pl) & 15];
+    struct cv_pl *c = &g_cv[pslot(player_get_index(pl))];
     if (!c->nh || !cv_held(c, u)) return 0;
     c->refused++;
     return 1;
 }
-internal int cover_sea(unsigned idx) { return (FALL_BACK(idx & 15) & 4) != 0; }   // fleet.c
+internal int cover_sea(unsigned idx) { return (FALL_BACK(pslot(idx)) & 4) != 0; }   // fleet.c
 // the cover *t for a unit at p on land area a: the nearest own defence no known enemy defence covers (2 tiles on the
 // base's side of it), else a Hospital, else the base; 0 none within reach
 internal int cv_cover(ee_player *pl, struct cv_pl *c, ivec2 p, unsigned a, ivec2 *t) {
-    unsigned pi = (unsigned)player_get_index(pl) & 15;
+    unsigned pi = pslot(player_get_index(pl));
     int best = -1, bd = g_fb_dist * g_fb_dist + 1;
     threat_refresh(pl, game_time());
     for (int k = 0; k < c->ncv; k++) {
@@ -535,7 +538,7 @@ internal int cv_cover(ee_player *pl, struct cv_pl *c, ivec2 p, unsigned a, ivec2
 }
 internal void cv_take(struct cv_pl *c, ee_unit *u, int kind, ivec2 t, uint32_t now, ee_attack_group *g, uint32_t gid,
                       int home) {
-    if (c->nh >= CV_HOLD) return;
+    if (!list_room(c->hold, c->nh + 1)) return;
     if (!cl_take(u, kind == 1 ? CLP_REPAIR : CLP_SURVIVE, kind == 1 ? CLW_HEAL : CLW_COVER, CL_SURVIVE_T)) return;   // ORDERS BY PRIORITY (claims.c): nobody sends it back out meanwhile
     if (kind == 1) cl_stance(u, 1);   // stand ground while it heals
     struct cv_hold *h = &c->hold[c->nh++];
@@ -649,7 +652,7 @@ internal void cv_end(ee_player *pl, unsigned idx, struct cv_pl *c, uint32_t now)
         int stronger = 0;   // the call-off ends all attacks on that player: not while another one on it fights on stronger
         for (int i = 0; i < g_cvg_n; i++) stronger |= i != j && g_cvg[i].target == q->target && g_cvg[i].fpow > q->fpow && g_cvg[i].gu * 100 < g_cvg[i].n * g_fb_end;
         if (stronger) continue;
-        int t = player_get_index(q->target) & 15;
+        int t = pslot(player_get_index(q->target));
         g_cancel_why[idx][t] = "attack (fall back: given up)";
         cancel_citizen_attack((int)idx, t);
         c->end_t = now ? now : 1; c->ended++;
@@ -762,7 +765,7 @@ internal void cv_behave(ee_player *pl, unsigned idx, struct cv_pl *c, uint32_t n
 
 internal void cover_tick(ee_player *pl, uint32_t now) {
     if (!pl) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct cv_pl *c = &g_cv[idx];
     if (now < c->ts || now < c->tb) { memset(c, 0, sizeof *c); }
     int plan = is_vanilla(pl) ? 0 : FALL_BACK(idx) & 11, meas = g_autotest && g_log;

@@ -145,6 +145,11 @@ internal inline float *unit_type_formation_size_at(const ee_unit_type *o) { retu
 internal inline float unit_type_get_collider_size(const ee_unit_type *o) { return *(float *)((uint8_t *)o + of_unit_type_collider_size); }
 internal inline void unit_type_set_collider_size(ee_unit_type *o, float v) { *(float *)((uint8_t *)o + of_unit_type_collider_size) = v; }
 internal inline float *unit_type_collider_size_at(const ee_unit_type *o) { return (float *)((uint8_t *)o + of_unit_type_collider_size); }
+// what a climb of 30 degrees and more takes off its top speed, as a share (a gentler climb less, in proportion; 1: no
+// climb slows it): speed_decide brakes the unit while it is faster than that
+internal inline float unit_type_get_uphill_loss(const ee_unit_type *o) { return *(float *)((uint8_t *)o + of_unit_type_uphill_loss); }
+internal inline void unit_type_set_uphill_loss(ee_unit_type *o, float v) { *(float *)((uint8_t *)o + of_unit_type_uphill_loss) = v; }
+internal inline float *unit_type_uphill_loss_at(const ee_unit_type *o) { return (float *)((uint8_t *)o + of_unit_type_uphill_loss); }
 // the game data's "Unit type" (dbobjects column 36): the class of the type data - EEUCBuilding, EEUCNaval ... (the
 // spec called it family until 2026-10-25, and the family category)
 internal inline enum unit_class unit_type_get_class_id(const ee_unit_type *o) { return *(enum unit_class *)((uint8_t *)o + of_unit_type_class_id); }
@@ -635,6 +640,9 @@ internal inline int *upgrade_table_max_level_at(const ee_upgrade_table *o) { ret
 internal inline uint8_t *unit_type_upgrade_tables_at(void) { return (uint8_t *)(uintptr_t)data_unit_type_upgrade_tables; }
 // attack_bonus_game's object
 internal inline ee_to_hit_table *unit_type_bonus_table_at(void) { return (ee_to_hit_table *)(uint8_t *)(uintptr_t)data_unit_type_bonus_table; }
+// the terrain kinds EEUnitClass.terrain_ok answers for. The 2017 update's type loader fills 12 (0x61BDB3 ..
+// 0x61BE37) of the 17 its tables have room for (0x11) and leaves the rest unset: what the heap held before. Art of
+// Conquest's clears all 17 first
 // EEUnitClass: thiscall(type data, unit), as the game's goal assignment
 // EEUCTransport: char thiscall(type data, transport, unit) - its family against the unit type's board flags
 // (0x609095; AoC put a stub at 60)
@@ -699,6 +707,7 @@ internal int spec_unit_type_select(int build) {
         of_unit_type_has_power = 0x57C;
         of_unit_type_formation_size = 0x470;
         of_unit_type_collider_size = 0x474;
+        of_unit_type_uphill_loss = 0x488;
         of_unit_type_class_id = 0x4B4;
         of_unit_type_id = 0x4B8;
         of_unit_type_damage_class = 0x4C0;
@@ -805,6 +814,7 @@ internal int spec_unit_type_select(int build) {
         of_upgrade_table_max_level = 0x84;
         data_unit_type_upgrade_tables = 0x008D202C;
         data_unit_type_bonus_table = 0x00917DE0;
+        value_unit_type_terrain_kinds = 12;
         value_unit_type_slot_type_assign = 29;
         value_unit_type_slot_type_can_carry = 60;
         fn_unit_type_priest_can_convert = (unit_type_priest_can_convert_fn)0;
@@ -845,6 +855,7 @@ internal int spec_unit_type_select(int build) {
         of_unit_type_has_power = NA;
         of_unit_type_formation_size = 0x174;
         of_unit_type_collider_size = 0x178;
+        of_unit_type_uphill_loss = 0x18C;
         of_unit_type_class_id = 0x1B8;
         of_unit_type_id = 0x1BC;
         of_unit_type_damage_class = 0x1C4;
@@ -951,6 +962,7 @@ internal int spec_unit_type_select(int build) {
         of_upgrade_table_max_level = 0x84;
         data_unit_type_upgrade_tables = 0x008E872C;
         data_unit_type_bonus_table = 0x009318E8;
+        value_unit_type_terrain_kinds = 17;
         value_unit_type_slot_type_assign = 29;
         value_unit_type_slot_type_can_carry = 61;
         fn_unit_type_priest_can_convert = (unit_type_priest_can_convert_fn)0x0060DA86;

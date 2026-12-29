@@ -442,7 +442,7 @@ internal const char *lsp_type_text(int t, char *out, int cap) {   // a type as t
     int base = X_TBASE(t), list = (t & X_LIST_OF) != 0;
     const char *n = base == XT_INT ? "int" : base == XT_FLOAT ? "float" : base == XT_BOOL ? "bool" : base == XT_TEXT ? "text" :
                     base == XT_VEC2 ? "vec2" : base == XT_VEC3 ? "vec3" : base == XT_VEC4 ? "vec4" : base == XT_EPOCH ? "epoch" :
-                    base == XT_COLOR ? "color" : base == XT_UTYPE ? "unit type" : base == XT_TRIG ? "trigger" :
+                    base == XT_COLOR ? "color" : base == XT_GENDER ? "gender" : base == XT_UTYPE ? "unit type" : base == XT_TRIG ? "trigger" :
                     base == XK_PLAYER ? "player" : base == XK_UNIT ? "unit" : base == XK_GAME ? "game" : base == XK_SLOT ? "slot" : "";
     snprintf(out, (size_t)cap, "%s%s%s", list ? "list of " : "", n, *n && (t & X_NULLABLE) ? "?" : "");
     return out;
@@ -511,8 +511,9 @@ internal const char *const k_lsp_pers_doc[][2] = {
     { "name", "The player's name in the game - who it is, chosen once: a text, or a list in order of preference (the first no other player has). A loaded game finds the personality by it." },
     { "title", "A title before the name (\"Khan\" makes \"Khan Temur\") - worked out every 10 s from the game: `epoch < epoch.dark ? \"Chieftain\" : \"King\"`. A new title is the situation `title`." },
     { "civilization", "Its civilization's name as the game shows it - worked out every 10 s, like the title." },
-    { "character", "For the AI voice ([llm]): who this is, in a few words - the model plays it." },
-    { "color", "Favoured colours on random maps, the first free one wins: `[\"blue\", \"cyan\"]`, `color.red`, `rgb(128, 64, 0)`." },
+    { "character", "For the AI voice ([llm]): who this is, in a few words - the model plays it. Written character => \"...\": its {words} are filled each time the model is told." },
+    { "color", "Favoured colours on random maps, the first free one wins: `[color.blue, color.cyan]`, `rgb(128, 64, 0)`, `[rgb(128, 64, 0), color.orange]`." },
+    { "gender", "`gender.female` or `gender.male` (left out: none): `X.gender` - for words in the lines (`female ? \"Queen\" : \"King\"`), the model's intro, the translations." },
     { "aggression", "0% to 100%: betrays, refuses peace" }, { "loyalty", "0% to 100%: keeps its alliances; a vassal under 50% rebels" },
     { "pride", "0% to 100%: how long it holds a grudge, fights on, serves" }, { "greed", "0% to 100%: what a tribute is worth to it" },
     { "forgiveness", "0% to 100%: how fast a grudge fades, how little a betrayal costs a player its trust" }, { "caution", "0% to 100%: capitulates earlier, pays more, trusts a new ally later" },
@@ -523,13 +524,11 @@ internal const char *const k_lsp_rec_doc[][2] = {
     { "lines", "What it says: a line per situation, `greeting => [...]` - worked out each time it is said." },
     { "style", "ageofai.ini settings for this AI (ai_style=1): read once." },
     { "priorities", "What this AI saves for (ai_style=1): worked out every 10 s." },
-    { "decide", "Its decisions as numbers: peace_score, seek_ally, ally_score - worked out at each." },
+    { "decide", "Its decisions as numbers: peace_score - worked out at each." },
     { "prompt", "What its language model is told, instead of mod\\prompt.eeai's texts." },
 };
 internal const char *const k_lsp_decide_doc[D_N] = {
     "Whether it takes peace with them: a score, above 0 yes (opinion and more - mod\\computer.eeai's rule the base)",
-    "Whether it looks for an ally now: above 0 yes",
-    "Whom it asks: the score of them as an ally, the highest asked",
 };
 internal void lsp_keys(struct lsp_items *it, const char *text, const char *path, const char *rec) {
     char present[2000] = " ";   // the keys the record has already
@@ -691,6 +690,7 @@ internal void lsp_top(struct lsp_items *it) {   // a personality file's top: its
     lsp_item(it, "using aoai.game", 14, "the game's names: time, minutes, players_in, player(n) ... (else game.minutes)", "`using aoai.game`", "using aoai.game", 0, "1");
     lsp_item(it, "const", 14, "the class's own value: the same in every AI, never set (a class's name = value is a field)", "`const recent_minutes = 20`", "const ${1:name} = $0", 1, "1");
     lsp_item(it, "merge", 14, "a base's record: its entries over the base's, the rest stay the base's", "`merge lines = { ... }`", "merge ", 0, "1");
+    lsp_item(it, "on_second", 23, "what it does of its own accord: statements run once a second", NULL, "on_second() {\n\t$0\n}", 1, "2");
     for (int k = 0; k < L_N; k++) {
         char lab[64], ins[96];
         snprintf(lab, sizeof lab, "on_%s", k_lines[k].key);
@@ -715,7 +715,7 @@ internal void lsp_members(struct lsp_items *it, const char *base) {
     if (kind == XK_PLAYER)
         for (int i = 0; i < N_XMEMBERS; i++) {
             const struct xmember *m = &k_xmembers[i];
-            int call = m->kind == XM_REL || m->kind == XM_FILTER || m->kind == XM_DO;
+            int call = m->kind == XM_REL || m->kind == XM_FILTER || m->kind == XM_DO || m->kind == XM_DEED;
             char det[96], ins[64];
             snprintf(det, sizeof det, "%s%s", call ? "a relation or method " : "", lsp_type_text(m->type, ty, sizeof ty));
             snprintf(ins, sizeof ins, call ? "%s($0)" : "%s", m->name);
@@ -729,6 +729,7 @@ internal void lsp_members(struct lsp_items *it, const char *base) {
     }
     if (!strcmp(base, "epoch")) for (int i = 0; i < 15; i++) { char d[32]; snprintf(d, sizeof d, "epoch %d", i + 1); lsp_item(it, k_epoch_const[i], 20, d, NULL, NULL, 0, d + 6); }
     if (!strcmp(base, "color")) for (int i = 0; i < 17; i++) { char d[32]; snprintf(d, sizeof d, "colour %d", i + 1); lsp_item(it, k_color_names[i][0], 20, d, NULL, NULL, 0, NULL); }
+    if (!strcmp(base, "gender")) { lsp_item(it, "female", 20, "gender 1", NULL, NULL, 0, NULL); lsp_item(it, "male", 20, "gender 2", NULL, NULL, 0, NULL); }
     if (!strcmp(base, "resource")) { for (int i = 0; i < 5; i++) lsp_item(it, k_resource_const[i], 20, "a resource", NULL, NULL, 0, NULL); lsp_item(it, "all", 20, "every resource", NULL, NULL, 0, NULL); }
     if (!strcmp(base, "kind")) for (int i = 0; i < UNIT_KINDS; i++) if (k_kind_ident[i] && *k_kind_ident[i]) lsp_item(it, k_kind_ident[i], 20, "a kind of unit (the game's family, every epoch's)", NULL, NULL, 0, NULL);
     if (!strcmp(base, "word")) for (int i = 0; i < N_WORDS; i++) lsp_item(it, k_words[i], 21, "a word of language.eeai, in the game's language", NULL, NULL, 0, NULL);
@@ -812,7 +813,7 @@ internal void lsp_complete(int d, int line, int ch, struct lsb *out) {
     else if (at.kind == LW_CLASS) lsp_classes(&it);
     else if (at.kind == LW_MEMBER && lsp_ns_members(&it, at.base)) ;   // a namespace's (aoai.word., unitkinds.)
     else if (at.kind == LW_MEMBER) {   // by the type of what stands before the dot (check/lsp_refs.c) - in a text file
-        int guess = !at.script && (lsp_base_kind(at.base) || !strcmp(at.base, "epoch") || !strcmp(at.base, "color") ||   // only
+        int guess = !at.script && (lsp_base_kind(at.base) || !strcmp(at.base, "epoch") || !strcmp(at.base, "color") || !strcmp(at.base, "gender") ||   // only
                     !strcmp(at.base, "resource") || !strcmp(at.base, "kind") || !strcmp(at.base, "word"));              // where
         if (guess || !lsp_typed_members(d, line, ch, at.script, &it)) lsp_members(&it, at.base);                     // the name
     }                                                                                                                // doesn't tell
@@ -849,6 +850,8 @@ internal void lsp_hover(int d, int line, int ch, struct lsb *out) {
     } else if (at.kind == LW_KEY && !strcmp(at.rec, "decide")) {
         for (int k = 0; k < D_N; k++) if (!strcmp(k_decide_keys[k], word)) { snprintf(m, sizeof m, "**%s** - a decision\n\n%s", word, k_lsp_decide_doc[k]); lsb_str(&h, m); }
     } else if (at.kind == LW_TOP) {
+        if (!strcmp(word, "on_second")) lsb_str(&h, "**on_second** - runs once a second for each AI of the class: what it does of its own accord (`me.declare_war(p)` ...). "
+                                                    "No `them` in it, `enemy` is its strongest enemy (or none)");
         if (!strncmp(word, "on_", 3))
             for (int k = 0; k < L_N; k++) if (!strcmp(k_lines[k].key, word + 3)) { snprintf(m, sizeof m, "**%s** - runs each time **%s** is raised\n\n", word, word + 3); lsb_str(&h, m); lsp_sit_doc(scope, k, &h); }
         for (size_t i = 0; i < sizeof k_lsp_rec_doc / sizeof *k_lsp_rec_doc; i++) if (!strcmp(k_lsp_rec_doc[i][0], word)) { snprintf(m, sizeof m, "**%s** - %s", word, k_lsp_rec_doc[i][1]); lsb_str(&h, m); }

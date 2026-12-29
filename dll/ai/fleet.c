@@ -81,7 +81,7 @@ internal struct fleet {
     uint32_t pull_t;   // the last fishing boat pulled back from an enemy warship (fl_boats)
     unsigned no_dock;   // sea_fleet: orders not given for want of a finished dock on its sea
     int need; uint32_t need_t; unsigned held;   // fleet_own without the navy account: the enemy warships known in its sea (the most, until 10 minutes after the last); ships held out of the game's groups
-} g_fl[16];
+} g_fl[PLAYER_SLOTS];
 internal unsigned g_fl_refused;
 // u's place in f's docked list, f->ndocked none: by address and serial (u is a ship that stands now)
 internal int fl_docked(const struct fleet *f, ee_unit *u) {
@@ -103,17 +103,17 @@ internal void carriers_tick(ee_player *pl, unsigned idx, struct fleet *f, uint32
 // there (160 orders a game on Continental, 2026-11-13); its size target and task forces still only where the water
 // matters (fleet_builds)
 internal int fleet_on(unsigned idx) {
-    idx &= 15;
+    idx = pslot(idx);
     return PV(idx, g_v_navy_fleet, g_navy_fleet) && g_nv_map[idx].done;
 }
 // stage 4 (navy_fleet=big): the size target and the mod's own warship orders (navy.c), task forces (below)
-internal int fleet_builds(unsigned idx) { return fleet_on(idx) && navy_strength(idx) > 0 && PV(idx & 15, g_v_navy_fleet, g_navy_fleet) >= 2; }
+internal int fleet_builds(unsigned idx) { return fleet_on(idx) && navy_strength(idx) > 0 && PV(pslot(idx), g_v_navy_fleet, g_navy_fleet) >= 2; }
 // sea_fleet (territories.c THE SEAS): the warships the fleet's sea wants - before it has a sea, the most any wants
 internal int tv_sea_need(unsigned idx, unsigned ocean);
 internal int tv_sea_best(unsigned idx, unsigned *ocean);
 internal int tv_sea_fish(unsigned idx, unsigned ocean);
-internal int fleet_sea_need(unsigned idx) { idx &= 15; return g_fl[idx].ocean ? tv_sea_need(idx, (unsigned)g_fl[idx].ocean) : tv_sea_best(idx, NULL); }
-internal int fleet_sheltering(unsigned idx) { return g_fl[idx & 15].shelter; }
+internal int fleet_sea_need(unsigned idx) { idx = pslot(idx); return g_fl[idx].ocean ? tv_sea_need(idx, (unsigned)g_fl[idx].ocean) : tv_sea_best(idx, NULL); }
+internal int fleet_sheltering(unsigned idx) { return g_fl[pslot(idx)].shelter; }
 // EVERY WARSHIP THE MOD'S (own_ships, econ.c EVERY UNIT THE MOD'S; the player 2026-11-13: "go after the ships next").
 // With the fleet on every map the game still led and ordered them: a new warship was offered to its groups before the
 // fleet's next scan, joined one and got its order (18 games, 60 min, 4 AIs: 47 orders to frigates and battleships a
@@ -127,10 +127,10 @@ internal int fleet_sheltering(unsigned idx) { return g_fl[idx & 15].shelter; }
 // mix's type, paid by the military account: none while no enemy ship shows. Not where neither applies (navy_fleet=1
 // on a water map: the game's requests are its only ships). Carriers, transports and fishing boats stay the game's.
 internal int fleet_own(unsigned idx) {
-    idx &= 15;
+    idx = pslot(idx);
     return fleet_on(idx) && (fleet_builds(idx) || navy_strength(idx) <= 0);
 }
-internal int fleet_need(unsigned idx) { return g_fl[idx & 15].need; }
+internal int fleet_need(unsigned idx) { return g_fl[pslot(idx)].need; }
 internal int fleet_own_ship(ee_player *pl, ee_unit *u) {   // one of them: a warship or submarine, not a landing's
     ee_unit_type *td = pl && u ? unit_get_type_data(u) : NULL;
     int k = td ? navy_kind(td) : NV_NONE;
@@ -143,7 +143,7 @@ internal int fleet_own_type(ee_player *pl, int type) {   // a type the game's re
 internal int g_fl_s4;   // set while a stage-4 fleet is led (fl_orders' preferences, fl_safe_toward's margin)
 internal int fleet_has(ee_player *pl, ee_unit *u) {
     if (!pl || !u) return 0;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     if (!fleet_on(idx)) return 0;
     struct fleet *f = &g_fl[idx];
     int id = unit_get_serial(u);   // lockstep: by address alone a new ship at a sunk one's was the fleet's on some PCs
@@ -153,22 +153,22 @@ internal int fleet_has(ee_player *pl, ee_unit *u) {
 // a sea subgroup holding one of the fleet's ships: its update skipped (landing.c hook_asg_sea_update)
 internal int fleet_leads(ee_attack_subgroup *sg) {
     ee_player *pl = attack_subgroup_get_player(sg);
-    if (!pl || !g_fl[(unsigned)player_get_index(pl) & 15].n) return 0;
+    if (!pl || !g_fl[pslot(player_get_index(pl))].n) return 0;
     for (ee_asg_unit **r = attack_subgroup_get_units_begin(sg); r && r < attack_subgroup_get_units_end(sg); r++)
-        if (*r && fleet_has(pl, asg_unit_get_unit(*r))) { g_fl[(unsigned)player_get_index(pl) & 15].sg_skipped++; return 1; }
+        if (*r && fleet_has(pl, asg_unit_get_unit(*r))) { g_fl[pslot(player_get_index(pl))].sg_skipped++; return 1; }
     return 0;
 }
 // a subgroup's order (vf57) to one of the fleet's ships (landing.c hook_asg_give_goal refuses it)
 internal int fleet_refuses(ee_attack_subgroup *sg, ee_unit *u) {
     ee_player *pl = attack_subgroup_get_player(sg);
     if (!fleet_has(pl, u)) return 0;
-    g_fl_refused++; g_fl[(unsigned)player_get_index(pl) & 15].refused++;
+    g_fl_refused++; g_fl[pslot(player_get_index(pl))].refused++;
     return 1;
 }
 // the naval maintenance (0x4779FA) short of its "Ships to Maintain": it deletes own units for the room (0x430D40,
 // thiscall(player, request, 0)) and opens a Defend group - the deletion is skipped while the fleet leads the ships
 internal int __thiscall hook_nv_maint_delete(ee_player *pl, void *req, int flag) {
-    if (pl && !is_vanilla(pl) && fleet_on((unsigned)player_get_index(pl))) { g_fl[(unsigned)player_get_index(pl) & 15].maint_skipped++; return 0; }
+    if (pl && !is_vanilla(pl) && fleet_on((unsigned)player_get_index(pl))) { g_fl[pslot(player_get_index(pl))].maint_skipped++; return 0; }
     return player_delete_for_room(pl, req, flag);
 }
 
@@ -180,10 +180,10 @@ internal struct fl_scan {
     struct fl_ship ev[64]; int nev;                   // enemy fishing boats and transports (prey)
     struct fl_ship ec[96]; int nec;                   // enemy units and buildings on the coast of the fleet's sea (seen now)
     struct { ivec2 p; float r; } dz[FL_DZ];           // danger zones (radius incl. the margin)
-    ee_unit *boat[96]; int nb;                        // own fishing boats
+    ee_unit **boat; int nb;                           // own fishing boats
     ivec2 b[FL_BLD]; int nbl;                         // own buildings
-    ivec2 dk[16]; int nd;                             // own docks
-    ivec2 eb, ed[16]; int eb_known, ned;              // the nearest known enemy building (to the guard base), enemy docks
+    ivec2 *dk; int nd;                                // own docks
+    ivec2 eb, *ed; int eb_known, ned;                 // the nearest known enemy building (to the guard base), enemy docks
     ivec2 tw[FL_TW]; int ntw; float twr[FL_TW];       // own towers and defence buildings (their range)
     uint8_t twl[FL_TW]; int lbit;                     // the layers each one hits (fl_hits_layer: 1 water, 2 space), the fleet's sea's
     ee_unit *cv[16]; int ncv;                         // own carriers (navy.c THE CARRIERS: carriers.c leads them)
@@ -316,13 +316,13 @@ internal void fl_scan(ee_player *pl, unsigned idx) {
                 f->id[f->n] = unit_get_serial(u); f->u[f->n++] = u;
                 if (!unit_get_ai_held(u) && fleet_own(idx)) { player_hold_unit(pl, u); f->held++; }   // EVERY WARSHIP THE MOD'S: out of the game's groups
             }
-            else if (k == NV_FISH && s->nb < 96) s->boat[s->nb++] = u;
+            else if (k == NV_FISH) list_add(s->boat, s->nb, u);
             else if (k == NV_CARRIER && CARRIERS(idx)) {   // THE CARRIERS: the mod's, out of the game's groups
-                if (s->ncv < 16 && !landing_has_unit(pl, u)) s->cv[s->ncv++] = u;
+                if (s->ncv < 16 && !landing_has_unit(pl, u)) s->cv[s->ncv++] = u;   // LIMIT: carriers.c's rows
                 if (!unit_get_ai_held(u)) player_hold_unit(pl, u);
             }
             else if (class_is_building(fam)) {
-                if ((unit_type_get_id(td) == UT(B_DOCK) || unit_type_get_id(td) == UT(B_SPACE_DOCK)) && s->nd < 16) s->dk[s->nd++] = iv2(x, y);   // a Space Dock a space sea's (forces.c SPACE AS A SEA)
+                if ((unit_type_get_id(td) == UT(B_DOCK) || unit_type_get_id(td) == UT(B_SPACE_DOCK))) list_add(s->dk, s->nd, iv2(x, y));   // a Space Dock a space sea's (forces.c SPACE AS A SEA)
                 float tr, ta;
                 int lm = fl_hits_layer(td, 0) | fl_hits_layer(td, 1) << 1;   // a planet's guard tower covers no Space Dock, a Space Turret no Dock
                 if (s->ntw < FL_TW && lm && defence_stats(u, &tr, &ta)) { s->tw[s->ntw] = iv2(x, y); s->twl[s->ntw] = (uint8_t)lm; s->twr[s->ntw++] = tr; }
@@ -336,7 +336,7 @@ internal void fl_scan(ee_player *pl, unsigned idx) {
             continue;
         }
         if (k == NV_FISH || k == NV_TRANSPORT || (k == NV_CARRIER && CARRIERS(idx))) {   // prey: an enemy carrier too, no gun of its own
-            if (s->nev < 64) { struct fl_ship *e = &s->ev[s->nev++]; e->u = u; e->td = td; e->p = iv2(x, y); e->hp = unit_get_hp(u); e->pi = unit_owner_index(u); e->seen = 1; e->dps = 0; }
+            if (s->nev < 64) { struct fl_ship *e = &s->ev[s->nev++]; e->u = u; e->td = td; e->p = iv2(x, y); e->hp = unit_get_hp(u); e->pi = unit_owner_index(u); e->seen = 1; e->dps = 0; }   // LIMIT: prey, some of it is enough
             continue;
         }
         if (f->ocean && s->nec < 96 && (class_is_building(fam) || is_soldier(td) || is_siege(unit_type_get_id(td))) && !is_wall(unit_type_get_id(td)) && fl_coast(iv2(x, y), f->ocean)) {
@@ -345,7 +345,7 @@ internal void fl_scan(ee_player *pl, unsigned idx) {
         if (class_is_building(fam)) {
             int d = ivec2_dist2(iv2(x, y), h);
             if (d < bd) { bd = d; s->eb = iv2(x, y); s->eb_known = 1; }
-            if (unit_type_get_id(td) == UT(B_DOCK) && s->ned < 16) s->ed[s->ned++] = iv2(x, y);
+            if (unit_type_get_id(td) == UT(B_DOCK)) list_add(s->ed, s->ned, iv2(x, y));
         }
         fl_dz_add(s, iv2(x, y), fl_danger_r(u, td, space));
     }
@@ -362,7 +362,7 @@ internal void fl_scan(ee_player *pl, unsigned idx) {
         if (e->kind == 0) {
             int d = ivec2_dist2(iv2(e->x, e->y), h);
             if (d < bd) { bd = d; s->eb = iv2(e->x, e->y); s->eb_known = 1; }
-            if (e->type == UT(B_DOCK) && s->ned < 16) s->ed[s->ned++] = iv2(e->x, e->y);
+            if (e->type == UT(B_DOCK)) list_add(s->ed, s->ned, iv2(e->x, e->y));
             fl_dz_add(s, iv2(e->x, e->y), fl_danger_r(NULL, td, space));
         } else if (e->kind == 1 && age <= 300000) fl_dz_add(s, iv2(e->x, e->y), fl_danger_r(NULL, td, space));
         else if ((nk == NV_WAR || nk == NV_SUB) && age <= 300000 && s->ne < FL_ES) {
@@ -424,11 +424,11 @@ internal float fl_hp(struct fleet *f) {
 // fishing boats towards the nearest enemy building. One fleet, one station so far; the massing, the rally, the
 // defence of boats and buildings and the hunt are as they were.
 internal int tv_sea_station(unsigned idx, unsigned ocean, ivec2 *out, unsigned *terr);   // territories.c
-internal int squadrons_lead(unsigned idx) { return !GAME_AI(idx & 15); }
+internal int squadrons_lead(unsigned idx) { return !GAME_AI(pslot(idx)); }
 internal void sq_tick(ee_player *pl, unsigned idx, struct fleet *f, uint32_t now);   // squadrons.c
 internal void squadrons_new_game(void);
 #define HB_RALLY 3                 // HARBOURS (below): a place in the station's sea counts as so many towers more for the rally
-internal unsigned g_fl_station_t[16];   // the territory it stands in + 1 (the log, on a change)
+internal unsigned g_fl_station_t[PLAYER_SLOTS];   // the territory it stands in + 1 (the log, on a change)
 internal void fl_guard_point(struct fleet *f) {
     float bx = 0, by = 0; int n = 0;
     for (int k = 0; k < g_fs.nb; k++) {
@@ -445,7 +445,7 @@ internal void fl_guard_point(struct fleet *f) {
         float dx = (float)(g_fs.eb.x - m.x), dy = (float)(g_fs.eb.y - m.y), len = sqrtf(dx * dx + dy * dy);
         if (len > 1) t = iv2(m.x + (int)(5.0f * dx / len), m.y + (int)(5.0f * dy / len));
     }
-    if (f >= g_fl && f < g_fl + 16) {   // FLEET STATION
+    if (f >= g_fl && f < g_fl + PLAYER_SLOTS) {   // FLEET STATION
         unsigned idx = (unsigned)(f - g_fl), terr = g_fl_station_t[idx] ? g_fl_station_t[idx] - 1 : 0xFFFF;
         ivec2 st;
         if (tv_sea_station(idx, (unsigned)f->ocean, &st, &terr)) {
@@ -541,7 +541,7 @@ internal int cover_sea(unsigned idx);   // cover.c: fall_back 4 SEA
 // SEA (fall_back 4): where a retreat and a damaged force go - under the towers (the rally while towers cover it), else
 // the haven (by the dock farthest from the enemy), else the guard point
 internal void fl_cover_point(unsigned idx, ivec2 *t) {
-    struct fleet *m = &g_fl[idx & 15];
+    struct fleet *m = &g_fl[pslot(idx)];
     if (m->rcover && (m->rally.x || m->rally.y)) *t = m->rally;
     else if (m->hv.x || m->hv.y) *t = m->hv;
 }
@@ -657,9 +657,9 @@ internal uint32_t fl_lost(unsigned idx, int sunk) {   // warships and submarines
 // to stop: the ratio is worked out against the enemy group a force goes for, not against everything known.
 enum { TF_HOME, TF_HUNT, TF_RAID, TF_PATROL, TF_ESCORT, TF_N };
 internal const char *const k_tf[TF_N] = { "home", "hunt", "raid", "patrol", "escort" };
-internal struct fleet g_tf[16][TF_N];
-internal struct { ee_unit *u; int id; signed char tf; } g_tfm[16][FL_MAX];   // the ship's force (pointer + unit id +0x60)
-internal int g_ntfm[16], g_help;
+internal struct fleet g_tf[PLAYER_SLOTS][TF_N];
+internal struct { ee_unit *u; int id; signed char tf; } g_tfm[PLAYER_SLOTS][FL_MAX];   // the ship's force (pointer + unit id +0x60)
+internal int g_ntfm[PLAYER_SLOTS], g_help;
 // how well a role fits a force (NR_NONE, F, L, A, S, AA)
 internal const signed char k_tf_fit[TF_N][NR_N] = {
     { 1, 1, 2, 2, 1, 3 },   // home: battleships and galleys by the towers; cruisers against aircraft
@@ -676,7 +676,7 @@ internal void fl_log(ee_player *pl, unsigned idx, struct fleet *f, uint32_t now,
     uint32_t blost = 0, bsunk = 0;
     ee_combat_mgr *cbm = player_get_combat_mgr(pl); ee_attack_cmd *cmd = cbm ? combat_mgr_get_commander(cbm) : NULL;
     unsigned ngroups = cmd ? (unsigned)attack_cmd_get_group_count(cmd) : 0;   // the attack commander's groups (frozen ones pile up?)
-    for (int j = 0; j < 16; j++) { blost += g_nv_boat_kills[j][idx]; bsunk += g_nv_boat_kills[idx][j]; }
+    for (int j = 0; j < PLAYER_SLOTS; j++) { blost += g_nv_boat_kills[j][idx]; bsunk += g_nv_boat_kills[idx][j]; }
     struct fleet s = *f;   // stage 4: the counters of the task forces added
     int s4 = fleet_builds(idx);
     for (int t = 0; s4 && t < TF_N; t++) {
@@ -733,7 +733,7 @@ internal void fl_ring(struct fleet *m, int sunk) {
 // or the fleet (stage 3) whose ship had it as its target gets the kill - warship, fishing boat, transport, citizen,
 // building, other
 internal void fleet_kill(int k, ee_unit *dead, int n) {
-    if (k <= 0 || k >= 16 || !dead || !g_fl[k].n || !fleet_on((unsigned)k)) return;
+    if (k <= 0 || k >= PLAYER_SLOTS || !dead || !g_fl[k].n || !fleet_on((unsigned)k)) return;
     ee_unit_type *td = unit_get_type_data(dead);
     int id = unit_get_serial(dead), c = 5;
     if (n == 2) c = 4;
@@ -752,8 +752,8 @@ internal void fleet_kill(int k, ee_unit *dead, int n) {
 // that force had (stage 4) - where the fleet loses its ships
 internal void sq_lost(unsigned idx, ee_unit *dead);   // squadrons.c: where its squadrons lose their ships
 internal void fleet_lost(int v, ee_unit *dead) {
-    if (v > 0 && v < 16 && dead) sq_lost((unsigned)v, dead);
-    if (v <= 0 || v >= 16 || !dead || !fleet_builds((unsigned)v)) return;
+    if (v > 0 && v < PLAYER_SLOTS && dead) sq_lost((unsigned)v, dead);
+    if (v <= 0 || v >= PLAYER_SLOTS || !dead || !fleet_builds((unsigned)v)) return;
     int id = unit_get_serial(dead);
     for (int j = 0; j < g_ntfm[v]; j++)
         if (g_tfm[v][j].u == dead && g_tfm[v][j].id == id) {
@@ -799,7 +799,7 @@ internal void fl_rally(struct fleet *m, uint32_t now) {
     m->rally_t = now ? now : 1;
     float best = -1e9f;
     int bc = 0, br = 0;
-    unsigned sidx = m >= g_fl && m < g_fl + 16 ? (unsigned)(m - g_fl) : 0, st = g_fl_station_t[sidx] ? g_fl_station_t[sidx] - 1 : TER_NONE;   // HARBOURS: its station's sea
+    unsigned sidx = m >= g_fl && m < g_fl + PLAYER_SLOTS ? (unsigned)(m - g_fl) : 0, st = g_fl_station_t[sidx] ? g_fl_station_t[sidx] - 1 : TER_NONE;   // HARBOURS: its station's sea
     static int wet[FL_TW];   // the towers with water within their reach: only they cover a tile of the sea (all its towers, FL_TW)
     int nwet = 0;
     for (int k = 0; k < g_fs.ntw; k++) {
@@ -866,7 +866,7 @@ internal int tv_sea_threat(unsigned idx, unsigned sea);
 #define HB_SERVED_R 12
 #define HB_SERVED_MS 300000
 #define HB_YARD_BAD 6
-internal struct { uint32_t t, laid_t; unsigned docks, towers; int yards, yard_tries; struct { unsigned sea; ivec2 at; uint32_t t; } served[HB_SERVED]; int nserved; ivec2 yard_at, yard_bad[HB_YARD_BAD]; int nbad; } g_hb[16];   // yard_at: where the last Navy Yard was laid; yard_bad: spots laid at with none standing after   // laid_t: the last one laid with the game's computer player off (HB_LAID)
+internal struct { uint32_t t, laid_t; unsigned docks, towers; int yards, yard_tries; struct { unsigned sea; ivec2 at; uint32_t t; } served[HB_SERVED]; int nserved; ivec2 yard_at, yard_bad[HB_YARD_BAD]; int nbad; } g_hb[PLAYER_SLOTS];   // yard_at: where the last Navy Yard was laid; yard_bad: spots laid at with none standing after   // laid_t: the last one laid with the game's computer player off (HB_LAID)
 #define HB_BUILDERS 2               // hb_lay: citizens sent to a foundation it lays
 // a harbour's building at q: into the build manager's queue - the game's computer player off (nobody works that queue:
 // the player 2026-11-15, "it dosnt buidl habous and claims water territories yet") laid at once, when it pays: its
@@ -917,11 +917,11 @@ internal void fl_harbours(ee_player *pl, unsigned idx, uint32_t now) {
     int e = current_epoch(pl);
     if (!bm || e < 0 || e >= epoch_lists()) return;
     if (!GAME_AI(idx) && g_hb[idx].laid_t && now >= g_hb[idx].laid_t && now - g_hb[idx].laid_t < HB_LAID) return;   // the last one first: the builder is on its way, nothing queued tells of it
-    unsigned dock_seas[32];   // the sea territory each of its docks stands on ...
+    static unsigned *dock_seas;   // the sea territory each of its docks stands on ...
     int nds = 0;
-    for (int k = 0; k < g_fs.nd && k < 16; k++) {
+    for (int k = 0; k < g_fs.nd; k++) {
         ivec2 dw = g_fs.dk[k];
-        dock_seas[nds++] = ocean_near(g_fs.dk[k], 4, &dw) ? territory_at(dw.x, dw.y) : TER_NONE;
+        list_add(dock_seas, nds, ocean_near(g_fs.dk[k], 4, &dw) ? territory_at(dw.x, dw.y) : TER_NONE);
     }
     // ... and the seas it laid a dock for (HB_SERVED): the shore tv_harbour_next finds lies on the line to the sea's
     // middle and can be another sea's - the dock then stood on that one, the sea asked for never had its dock and got the
@@ -929,9 +929,9 @@ internal void fl_harbours(ee_player *pl, unsigned idx, uint32_t now) {
     // HB_SERVED_R of where it was laid, or it was laid less than HB_SERVED_MS ago.
     for (int k = 0; k < g_hb[idx].nserved; k++) {
         int stands = now >= g_hb[idx].served[k].t && now - g_hb[idx].served[k].t < HB_SERVED_MS;
-        for (int j = 0; j < g_fs.nd && j < 16 && !stands; j++) stands = ivec2_dist2(g_fs.dk[j], g_hb[idx].served[k].at) <= HB_SERVED_R * HB_SERVED_R;
+        for (int j = 0; j < g_fs.nd && !stands; j++) stands = ivec2_dist2(g_fs.dk[j], g_hb[idx].served[k].at) <= HB_SERVED_R * HB_SERVED_R;
         if (!stands) { g_hb[idx].served[k--] = g_hb[idx].served[--g_hb[idx].nserved]; continue; }
-        if (nds < 32) dock_seas[nds++] = g_hb[idx].served[k].sea;
+        list_add(dock_seas, nds, g_hb[idx].served[k].sea);
     }
     int ttype = tower_newest(pl), sturret = ut_has(UT(B_SPACE_TURRET)) && can_build(pl, UT(B_SPACE_TURRET)) ? UT(B_SPACE_TURRET) : 0;
     for (int k = 0; (ttype || sturret) && k < g_fs.nd && k < 16 && (!GAME_AI(idx) || !tower_queued(bm)); k++) {   // its towers first: a dock without one is no harbour
@@ -950,7 +950,9 @@ internal void fl_harbours(ee_player *pl, unsigned idx, uint32_t now) {
                     if ((abs(ax) != r && abs(ay) != r) || !(tt == sturret ? fl_space_shore(q, (unsigned)oc) && can_place_open(pl, tt, q) : fl_coast(q, oc)) || !can_place(pl, tt, q)) continue;
                     int close = 0;   // along the shore, not beside another tower (HB_TOWER_GAP)
                     for (int j = 0; j < g_fs.ntw && !close; j++) close = ivec2_dist2(g_fs.tw[j], q) < HB_TOWER_GAP * HB_TOWER_GAP;
-                    if (close) continue;
+                    struct rm_round way;   // one of its citizens can walk there (reachmap.c ROUND A BUILDING)
+                    if (!close) rm_round_box(&way, (int)idx, q, q);
+                    if (close || rm_round_shut(&way, pl, q)) continue;
                     if (!hb_lay(pl, idx, bm, e, tt, q)) return;
                     g_hb[idx].towers++; g_hb[idx].laid_t = now ? now : 1;
                     if (g_log) fprintf(g_log, "# navy: P%u at %.1f min: harbour - tower %d queued at %d,%d by the dock %d,%d (%d of %d towers there)\n", idx, now / 60000.0, tt, q.x, q.y, dk.x, dk.y, cov, want);
@@ -1025,7 +1027,7 @@ internal void fl_harbours(ee_player *pl, unsigned idx, uint32_t now) {
 #define FL_DOCK_LOOK 60000
 #define FL_DOCK_MAX 8
 #define FL_DOCK_LAID 90000
-internal struct { uint32_t t, laid_t; unsigned have, busy, laid; } g_fdk[16];
+internal struct { uint32_t t, laid_t; unsigned have, busy, laid; } g_fdk[PLAYER_SLOTS];
 internal void fl_busy_docks(ee_player *pl, unsigned idx, struct fleet *f, uint32_t now) {
     int dtype = sea_is_space((unsigned)f->ocean) ? UT(B_SPACE_DOCK) : UT(B_DOCK);   // SPACE FLEETS: a space sea's are Space Docks
     if (GAME_AI(idx) || !ut_has(dtype)) return;
@@ -1563,7 +1565,7 @@ internal int fl_sea_docks(ee_unit_mgr *um, unsigned ocean, unsigned *area, unsig
             if (oc != ocean || !a) continue;
             int k = 0;
             while (k < na && ar[k] != a) k++;
-            if (k == na) { if (na >= 16) continue; ar[na] = a; cnt[na++] = 0; }
+            if (k == na) { if (na >= 16) continue; ar[na] = a; cnt[na++] = 0; }   // LIMIT: docks' areas of one sea
             cnt[k]++; all++;
         }
     }
@@ -1711,7 +1713,7 @@ internal void fl_bad_space_docks(ee_player *pl, unsigned idx) {
     }
 }
 internal void fleet_tick(ee_player *pl, uint32_t now) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct fleet *f = &g_fl[idx];
     if (now < f->last) { memset(f, 0, sizeof *f); memset(g_tf[idx], 0, sizeof g_tf[idx]); g_ntfm[idx] = 0; memset(&g_hb[idx], 0, sizeof g_hb[idx]); }   // a new game (also fleet_new_game)
     if (!fleet_on(idx)) { if (f->n) fl_armies(idx, f, 0, now); f->n = 0; f->need = 0; return; }
@@ -1820,7 +1822,7 @@ internal void fleet_tick(ee_player *pl, uint32_t now) {
 #define FB_EVERY 30000
 #define FB_DANGER 120000
 #define FB_AGAIN 2000
-internal struct { uint32_t t; unsigned orders, ordered, idle, no_fish, danger, making; } g_fb[16];
+internal struct { uint32_t t; unsigned orders, ordered, idle, no_fish, danger, making; } g_fb[PLAYER_SLOTS];
 // THE BOATS' WORK (the game's computer player off; the player 2026-11-16, Small Islands at minute 178: "in my current
 // game no transports or fishing ships got orderd" - both AIs in epoch 1 with 4 and 23 food, nobody on food): with
 // the game's computer player off its citizen assignment, which gave the boats their fish, doesn't run, and the order
@@ -1838,15 +1840,15 @@ internal int xsea_is_boat(unsigned idx, ee_unit *u);                            
 internal int xsea_boat_take(unsigned idx, ee_player *pl, ee_unit *u, unsigned sea, int fishing, int free_fish, uint32_t now);
 internal void xsea_boats_free(unsigned idx, unsigned sea);
 internal unsigned xsea_boat_wanted(unsigned idx, const unsigned *seas, int n, uint32_t now);
-internal struct { uint32_t t; int boats, idle, sent, room; unsigned total_sent; } g_fbw[16];   // room: places for a boat on safe fish (the order)
+internal struct { uint32_t t; int boats, idle, sent, room; unsigned total_sent; } g_fbw[PLAYER_SLOTS];   // room: places for a boat on safe fish (the order)
 internal void boats_work(ee_player *pl, unsigned idx, ee_resource_mgr *rm, uint32_t now) {
-    struct { ee_unit *u; ivec2 p; unsigned area; int n; } static fish[1024];
-    static ee_unit *idle[256];
+    struct { ee_unit *u; ivec2 p; unsigned area; int n; } static *fish;
+    static ee_unit **idle;
     if (g_fbw[idx].t && now >= g_fbw[idx].t && now - g_fbw[idx].t < FB_WORK) return;
     g_fbw[idx].t = now ? now : 1;
-    static unsigned at[256];   // the seas of the boats at work
+    static unsigned *at;   // the seas of the boats at work
     int nf = 0, ni = 0, nat = 0, boats = 0;
-    for (struct grid_it it = grid_it_all(1); nf < 1024 && grid_it_next(&it); ) {
+    for (struct grid_it it = grid_it_all(1); list_room(fish, nf + 1) && grid_it_next(&it); ) {
         if (unit_type_get_id(it.td) != UT(RES_FISH) || unit_get_amount(it.u) <= 0 || !explored_by(it.u, pl)) continue;
         ivec2 p = unit_get_tile(it.u);
         if (raiders_near(pl, p, FB_SAFE) || wk_danger(idx, p)) continue;
@@ -1860,11 +1862,11 @@ internal void boats_work(ee_player *pl, unsigned idx, ee_resource_mgr *rm, uint3
         ee_unit *site = g && !strcmp(rtti_name(g), "EEUGGather@@") ? goal_get_site(g) : NULL;
         if (site) {
             for (int k = 0; k < nf; k++) if (fish[k].u == site) { fish[k].n++; break; }
-            if (nat < 256) at[nat++] = area_id(unit_get_tile(u), 1);
+            list_add(at, nat, area_id(unit_get_tile(u), 1));
             continue;
         }
         if (xsea_is_boat(idx, u)) continue;   // it explores
-        if (!g && ni < 256) idle[ni++] = u;   // on an order (a flight from a warship): left alone
+        if (!g) list_add(idle, ni, u);   // on an order (a flight from a warship): left alone
     }
     int sent = 0, left = 0;
     for (int i = 0; i < ni; i++) {
@@ -1882,13 +1884,13 @@ internal void boats_work(ee_player *pl, unsigned idx, ee_resource_mgr *rm, uint3
         if (b < 0) { left++; continue; }
         resource_mgr_assign(rm, idle[i], fish[b].u);
         fish[b].n++; sent++;
-        if (nat < 256) at[nat++] = a;
+        list_add(at, nat, a);
     }
     g_fbw[idx].boats = boats; g_fbw[idx].idle = left; g_fbw[idx].sent = sent; g_fbw[idx].total_sent += (unsigned)sent;
     for (int k = 0; k < nf; k++) if (fish[k].n < FB_PER_FISH && fish[k].area) xsea_boats_free(idx, fish[k].area);   // a fish for the boat looking for one
     int room = 0;
     for (int k = 0; k < nf; k++) room += FB_PER_FISH - fish[k].n > 0 ? FB_PER_FISH - fish[k].n : 0;
-    static uint32_t log_t[16];
+    static uint32_t log_t[PLAYER_SLOTS];
     if (g_log && (!log_t[idx] || now < log_t[idx] || now - log_t[idx] >= 60000)) {
         log_t[idx] = now ? now : 1;
         log_locked("# fishing: P%u at %.1f min: %d boats, %d sent to fish now (%u so far), %d without a fish; %d fish safe to work, room for %d more boats on them; %u boats ordered so far (%u asked)\n",
@@ -1897,7 +1899,7 @@ internal void boats_work(ee_player *pl, unsigned idx, ee_resource_mgr *rm, uint3
     g_fbw[idx].room = room;
 }
 internal void boats_tick(ee_player *pl, uint32_t now) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     if (is_vanilla(pl)) return;
     ee_civ_mgr *cm = player_get_civ_mgr(pl);
     ee_resource_mgr *rm = cm ? civ_mgr_get_resource_mgr(cm) : NULL;

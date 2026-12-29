@@ -24,7 +24,7 @@
 #define RM_GATE_MS 1000
 #define RM_GATES 4096              // gates kept; the tiles of more count blocked
 #define RM_GATE_TILES 8            // tiles kept of a gate (the game's are 5) - the rest join it unasked
-#define RM_PLAYERS 16
+#define RM_PLAYERS PLAYER_SLOTS
 #define RM_PIECES 4              // pieces kept per cell; a fifth and more join the fourth (rare: a maze of water)
 #define RM_SIDE_MAX 256          // a 1024-tile map
 #define RM_NODES (RM_SIDE_MAX * RM_SIDE_MAX * RM_PIECES)
@@ -44,7 +44,7 @@ internal struct {
     int16_t node_gate[RM_NODES];           // per node: its gate, -1 none
     struct { short x[RM_GATE_TILES], y[RM_GATE_TILES]; int n; } gate[RM_GATES];   // each gate's tiles (its objects looked up there again: they may be gone)
     int gates;
-    uint16_t gate_open[RM_GATES];          // per gate: bit p - open to player p (rm_players)
+    player_set gate_open[RM_GATES];        // per gate: bit p - open to player p (rm_players)
     int *player_region;                    // [RM_PLAYERS][regions]: the map's region -> player p's (rm_players)
     uint32_t players_at, players_built;    // game time worked out, and for the map's version then
     int scan_row; uint32_t scan_at;        // rm_scan: the next row, the game time of the last scan
@@ -333,7 +333,7 @@ internal void rm_players(void) {
         g_reach.gate_open[k] = 0;
         for (int t = 0; t < g_reach.gate[k].n; t++) {
             ee_unit *g = rm_gate_on(map_tile_of(map, g_reach.gate[k].x[t], g_reach.gate[k].y[t]));
-            for (int p = 0; g && p < RM_PLAYERS; p++) if (rm_gate_open(g, p)) g_reach.gate_open[k] |= (uint16_t)(1u << p);
+            for (int p = 0; g && p < RM_PLAYERS; p++) if (rm_gate_open(g, p)) g_reach.gate_open[k] |= (player_set)(1u << p);
         }
     }
     static ee_map *logged;   // once a map: how many gates let someone through, to how many players on average
@@ -401,6 +401,49 @@ internal int rm_node_region_of(int p, int i) {
     return g_reach.player_region[p * g_reach.regions + r];
 }
 internal int rm_region_of(int p, int x, int y) { return rm_node_region_of(p, rm_node(x, y)); }
+// ROUND A BUILDING (the player 2026-12-23, of citizens sent to a tower behind another's wall: "wouldnt it be easy to
+// checkif the citezens comanded to go there can path to it?"): player p's regions on the tiles round it - a citizen in
+// one of them walks to it. None found, more than kept, or a citizen on a tile without a region: not known, taken as a way
+// (rm_round_shut passes over such a citizen: of a thousand one always stands so)
+#define RM_ROUND 24
+struct rm_round { int p, n, reg[RM_ROUND]; };
+internal void rm_round_box(struct rm_round *w, int p, ivec2 lo, ivec2 hi) {   // lo to hi: its ground
+    w->p = p; w->n = 0;
+    for (int y = lo.y - 1; y <= hi.y + 1; y++)
+        for (int x = lo.x - 1; x <= hi.x + 1; x++) {
+            if (x >= lo.x && x <= hi.x && y >= lo.y && y <= hi.y) continue;
+            int k = 0, a = rm_region_of(p, x, y);
+            while (k < w->n && w->reg[k] != a) k++;
+            if (a < 0 || k < w->n) continue;
+            if (w->n == RM_ROUND) { w->n = 0; return; }   // LIMIT: not known
+            w->reg[w->n++] = a;
+        }
+}
+internal void rm_round_unit(struct rm_round *w, int p, ee_unit *b) {
+    ivec2 lo, hi;
+    w->p = p; w->n = 0;
+    if (b && unit_footprint(b, &lo, &hi)) rm_round_box(w, p, lo, hi);
+}
+internal int rm_round_has(const struct rm_round *w, int region) {
+    for (int k = 0; k < w->n; k++) if (w->reg[k] == region) return 1;
+    return !w->n || region < 0;
+}
+internal int rm_round_walks(const struct rm_round *w, ivec2 from) { return !w->n || rm_round_has(w, rm_region_of(w->p, from.x, from.y)); }
+// pl has citizens on the land of p, and none of them can walk there (w: round the building at p). None on that land: 0,
+// the ferry brings them
+internal int rm_round_shut(const struct rm_round *w, ee_player *pl, ivec2 p) {
+    unsigned land = map_area(p, 2);
+    int there = 0;
+    if (!w->n || !land) return 0;
+    FOR_PLAYER_UNITS(u, pl) {
+        if (!is_citizen_type(unit_type_id(u)) || !unit_alive(u) || !unit_on_map(u) || map_area(unit_get_tile(u), 2) != land) continue;
+        int a = rm_region_of(w->p, unit_get_x(u), unit_get_y(u));
+        if (a < 0) continue;   // not known: on a building's tile, in a gate
+        if (rm_round_has(w, a)) return 0;
+        there = 1;
+    }
+    return there;
+}
 
 // THE CORRIDOR (general route_corridor, with land_routes): a land route's search (engine/shiproute.c sr_find) only
 // over the cells of the coarse route through the reach map and RM_MARGIN cells round them - the citizens' long trips
@@ -417,10 +460,16 @@ internal int rm_region_of(int p, int x, int y) { return rm_node_region_of(p, rm_
 // the corridor's nodes) as the search's estimate - 970 tiles but 1.26 x (it overestimates beside obstacles: the search
 // turns greedy); scaled to 85 / 70 / 50% of it - 1360 / 1540 / 1450 tiles, 1.08 / 1.05 / 1.04 x. Cheaper only where the
 // routes get longer.
+// BY THE DANGER MAP (the player 2026-12-15: "ai just suiceded its citezens into my archers"): the coarse route was the
+// shortest whatever stood on it, and the fine search, which pays for each threat on a tile (danger_routes), may leave
+// it by RM_MARGIN cells only - 12 tiles, less than a few archers reach. So where the short way led through them the way
+// round was never looked at. A search with a danger map gives it along: a cell costs its tiles' danger too, as the
+// fine search would pay it.
 #define RM_MARGIN 3
 internal struct {
     uint32_t gen, mark;
     uint32_t seen[RM_NODES], closed[RM_NODES], cell[RM_SIDE_MAX * RM_SIDE_MAX];
+    uint32_t on[RM_NODES]; int left[RM_NODES];   // the coarse route's nodes (on == mark) and how many are left from each to the goal
     int g[RM_NODES], parent[RM_NODES], heap[RM_NODES], heap_n;
     float f[RM_NODES];
 } g_rmc;
@@ -441,6 +490,16 @@ internal int rmc_pop(void) {
     if (g_rmc.heap_n) g_rmc.heap[k] = last;
     return top;
 }
+// the threats on a cell's tiles, summed (dm: a danger map of the map's size, game/danger.c; NULL none), and what they
+// cost a coarse step: four tiles' way at the cell's mean danger x 40 a tile (shiproute.c SR_COST_DANGER), in its units
+internal int rm_cell_danger(const uint8_t *dm, int c) {
+    if (!dm) return 0;
+    int x0 = c % g_reach.side * RM_CELL, y0 = c / g_reach.side * RM_CELL, sum = 0;
+    for (int y = y0; y < y0 + RM_CELL && y < g_reach.size; y++)
+        for (int x = x0; x < x0 + RM_CELL && x < g_reach.size; x++) sum += dm[y * g_reach.size + x];
+    return sum;
+}
+internal int rm_danger_cost(int sum) { return sum * 40 / (RM_CELL * RM_CELL); }
 // the node of (x, y) or of the nearest walkable tile within 2 tiles of it, -1 none
 internal int rm_node_near(int x, int y) {
     int n = rm_node(x, y);
@@ -468,20 +527,26 @@ internal int rm_walks_like_citizen(ee_unit *u) {
         }
         if (!asked) return 0;
     }
-    const uint8_t *a = unit_type_terrain_ok_at(td), *b = unit_type_terrain_ok_at(walker);
-    for (int k = 0; k < 18; k++) if (g_reach.kind_on_map[k] && !a[k] != !b[k]) return 0;   // only the kinds this map has
+    for (int k = 0; k < terrain_kinds(); k++) if (g_reach.kind_on_map[k] && unit_type_terrain_ok(td, k) != unit_type_terrain_ok(walker, k)) return 0;   // only the kinds this map has
     return 1;
 }
-internal int rm_corridor(int sx, int sy, int tx, int ty, ee_unit *u) {
+// rm_corridor's first answer alone, for a trip too short for a corridor: 1 start and goal in one walking region of u's
+// owner (*ns, *nt their nodes), 0 in different ones, below 0 can't tell (as rm_corridor's)
+internal int rm_walk_joins(int sx, int sy, int tx, int ty, ee_unit *u, int *ns, int *nt) {
     ee_unit_type *td = u ? unit_get_type_data(u) : NULL;
-    int p = u && unit_owner_index(u);
+    int p = unit_owner_index(u);   // -1 none: can't tell (until 2026-12-24 "u && ...": player 1's gates for every player's units)
     if (!rm_ready() || !rm_walks_like_citizen(u) || unit_type_get_id(td) == 0xD1) return -1;   // 0xD1 passes enemy gates too
-    int ns = rm_node_near(sx, sy), nt = rm_node_near(tx, ty);   // a citizen at its tree, a target beside a mine
-    if (ns < 0) return -2;
-    if (nt < 0) return -3;
-    int rs = rm_node_region_of(p, ns), rt = rm_node_region_of(p, nt);
+    *ns = rm_node_near(sx, sy); *nt = rm_node_near(tx, ty);   // a citizen at its tree, a target beside a mine
+    if (*ns < 0) return -2;
+    if (*nt < 0) return -3;
+    int rs = rm_node_region_of(p, *ns), rt = rm_node_region_of(p, *nt);
     if (rs < 0 || rt < 0) return -1;   // at a gate shut to it
-    if (rs != rt) return 0;
+    return rs == rt;
+}
+internal int rm_corridor(int sx, int sy, int tx, int ty, ee_unit *u, const uint8_t *dm) {   // dm: the search's danger map, NULL none
+    int ns, nt, joins = rm_walk_joins(sx, sy, tx, ty, u, &ns, &nt);
+    if (joins <= 0) return joins;
+    int p = unit_owner_index(u);
     int side = g_reach.side, tcx = (nt / RM_PIECES) % side, tcy = (nt / RM_PIECES) / side;
     if (!++g_rmc.gen) { memset(g_rmc.seen, 0, sizeof g_rmc.seen); memset(g_rmc.closed, 0, sizeof g_rmc.closed); g_rmc.gen = 1; }
     g_rmc.heap_n = 0;
@@ -499,7 +564,7 @@ internal int rm_corridor(int sx, int sy, int tx, int ty, ee_unit *u) {
             int d = b / 4, j = ((cy + k_rm_dy[d]) * side + cx + k_rm_dx[d]) * RM_PIECES + b % 4;
             if (g_rmc.closed[j] == g_rmc.gen) continue;
             if (g_reach.node_gate[j] >= 0 && !(g_reach.gate_open[g_reach.node_gate[j]] >> p & 1)) continue;   // a gate shut to p
-            int g = g_rmc.g[i] + ((d & 1) ? 14 : 10);
+            int g = g_rmc.g[i] + ((d & 1) ? 14 : 10) + rm_danger_cost(rm_cell_danger(dm, j / RM_PIECES));
             if (g_rmc.seen[j] == g_rmc.gen && g >= g_rmc.g[j]) continue;
             g_rmc.seen[j] = g_rmc.gen; g_rmc.g[j] = g; g_rmc.parent[j] = i;
             int hx = abs(tcx - (cx + k_rm_dx[d])), hy = abs(tcy - (cy + k_rm_dy[d]));
@@ -509,8 +574,10 @@ internal int rm_corridor(int sx, int sy, int tx, int ty, ee_unit *u) {
     }
     if (!found) return 0;   // the same region: can't happen - but no corridor then
     if (!++g_rmc.mark) { memset(g_rmc.cell, 0, sizeof g_rmc.cell); g_rmc.mark = 1; }
+    int left = 0;
     for (int i = nt; i >= 0; i = g_rmc.parent[i]) {
         int c = i / RM_PIECES, cx = c % side, cy = c / side;
+        g_rmc.on[i] = g_rmc.mark; g_rmc.left[i] = left++;
         for (int dy = -RM_MARGIN; dy <= RM_MARGIN; dy++)
             for (int dx = -RM_MARGIN; dx <= RM_MARGIN; dx++)
                 if (cx + dx >= 0 && cy + dy >= 0 && cx + dx < side && cy + dy < side) g_rmc.cell[(cy + dy) * side + cx + dx] = g_rmc.mark;
@@ -518,6 +585,102 @@ internal int rm_corridor(int sx, int sy, int tx, int ty, ee_unit *u) {
     }
     return 1;
 }
+// the cells left from tile (x, y) to the goal if it lies on the coarse route rm_corridor found last, -1 if not
+internal int rm_corridor_left(int x, int y) {
+    int i = rm_node(x, y);
+    return i >= 0 && g_rmc.on[i] == g_rmc.mark ? g_rmc.left[i] : -1;
+}
 internal int rm_in_corridor(int x, int y) {   // tile (x, y) in the corridor rm_corridor marked last
     return x >= 0 && y >= 0 && x < g_reach.size && y < g_reach.size && g_rmc.cell[(y / RM_CELL) * g_reach.side + x / RM_CELL] == g_rmc.mark;
+}
+
+// WAYS TO A PLACE (territories.c tv_refuge: where the citizens of a territory being lost go): from several places at
+// once the ways back to every node player p can walk from - the cheapest by length and danger as the corridor's -, each
+// node with the place it leads to and the danger on it. One flood serves every citizen that asks.
+internal struct {
+    uint32_t gen, seen[RM_NODES], closed[RM_NODES];
+    int g[RM_NODES], danger[RM_NODES], src[RM_NODES];   // danger: the threats on the way's cells, the node's own cell left out
+} g_rmw;
+internal int rm_node_by(int x, int y) {   // the node a trip to (x, y) ends in: its own or the nearest walkable tile's within 6 (as shiproute.c SR_RETARGET), -1 none
+    int best = -1, bd = 0x7FFFFFFF;
+    for (int dy = -6; dy <= 6; dy++)
+        for (int dx = -6; dx <= 6; dx++) {
+            int n = dx * dx + dy * dy < bd ? rm_node(x + dx, y + dy) : -1;
+            if (n >= 0) { bd = dx * dx + dy * dy; best = n; }
+        }
+    return best;
+}
+internal int rm_gate_shut(int i, int p) { return g_reach.node_gate[i] >= 0 && !(g_reach.gate_open[g_reach.node_gate[i]] >> p & 1); }
+internal int rm_ways(int p, const ivec2 *to, int n, const uint8_t *dm) {   // 1 worked out (rm_way asks), 0 no reach map
+    if (!rm_ready() || p < 0 || p >= RM_PLAYERS) return 0;
+    rm_players();
+    if (!++g_rmw.gen) { memset(g_rmw.seen, 0, sizeof g_rmw.seen); memset(g_rmw.closed, 0, sizeof g_rmw.closed); g_rmw.gen = 1; }
+    g_rmc.heap_n = 0;
+    for (int k = 0; k < n; k++) {
+        int i = rm_node_by(to[k].x, to[k].y);
+        if (i < 0 || g_rmw.seen[i] == g_rmw.gen) continue;
+        g_rmw.seen[i] = g_rmw.gen; g_rmw.g[i] = 0; g_rmw.danger[i] = 0; g_rmw.src[i] = k; g_rmc.f[i] = 0;
+        if (g_rmc.heap_n < RM_NODES) rmc_push(i);
+    }
+    while (g_rmc.heap_n) {
+        int i = rmc_pop();
+        if (g_rmw.closed[i] == g_rmw.gen) continue;
+        g_rmw.closed[i] = g_rmw.gen;
+        int c = i / RM_PIECES, cx = c % g_reach.side, cy = c / g_reach.side, own = rm_cell_danger(dm, c);
+        for (int b = 0; b < 32; b++) {
+            if (!(g_reach.link[i] >> b & 1)) continue;
+            int d = b / 4, j = ((cy + k_rm_dy[d]) * g_reach.side + cx + k_rm_dx[d]) * RM_PIECES + b % 4;
+            if (g_rmw.closed[j] == g_rmw.gen || rm_gate_shut(j, p)) continue;
+            int g = g_rmw.g[i] + ((d & 1) ? 14 : 10) + rm_danger_cost(own);   // the way goes from j into i's cell
+            if (g_rmw.seen[j] == g_rmw.gen && g >= g_rmw.g[j]) continue;
+            g_rmw.seen[j] = g_rmw.gen; g_rmw.g[j] = g; g_rmw.danger[j] = g_rmw.danger[i] + own; g_rmw.src[j] = g_rmw.src[i];
+            g_rmc.f[j] = (float)g;
+            if (g_rmc.heap_n < RM_NODES) rmc_push(j);
+        }
+    }
+    return 1;
+}
+// the place the last rm_ways leads to from node i, -1 none; the threats on the way
+internal int rm_way(int i, int *danger) {
+    if (i < 0 || g_rmw.seen[i] != g_rmw.gen) return -1;
+    *danger = g_rmw.danger[i];
+    return g_rmw.src[i];
+}
+// the nearest cell without danger player p can walk to from node i, by the same cost (RM_CALM_NODES looked at, at most):
+// a tile of it into *out and the threats on the way there; 0 none
+#define RM_CALM_NODES 600
+internal int rm_calm_near(int p, int i0, const uint8_t *dm, ivec2 *out, int *danger) {
+    if (i0 < 0 || !rm_ready()) return 0;
+    static int dsum[RM_NODES];
+    if (!++g_rmc.gen) { memset(g_rmc.seen, 0, sizeof g_rmc.seen); memset(g_rmc.closed, 0, sizeof g_rmc.closed); g_rmc.gen = 1; }
+    g_rmc.heap_n = 0;
+    g_rmc.seen[i0] = g_rmc.gen; g_rmc.g[i0] = 0; g_rmc.f[i0] = 0; dsum[i0] = 0;
+    rmc_push(i0);
+    for (int looked = 0; g_rmc.heap_n && looked < RM_CALM_NODES; ) {
+        int i = rmc_pop();
+        if (g_rmc.closed[i] == g_rmc.gen) continue;
+        g_rmc.closed[i] = g_rmc.gen;
+        looked++;
+        int c = i / RM_PIECES, cx = c % g_reach.side, cy = c / g_reach.side;
+        if (i != i0 && !rm_cell_danger(dm, c)) {   // its walkable tile nearest the cell's middle
+            int bd = 0x7FFFFFFF;
+            for (int y = cy * RM_CELL; y < (cy + 1) * RM_CELL; y++)
+                for (int x = cx * RM_CELL; x < (cx + 1) * RM_CELL; x++) {
+                    int dx = 2 * (x - cx * RM_CELL) - RM_CELL + 1, dy = 2 * (y - cy * RM_CELL) - RM_CELL + 1;
+                    if (dx * dx + dy * dy < bd && rm_node(x, y) == i) { bd = dx * dx + dy * dy; *out = iv2(x, y); }
+                }
+            *danger = dsum[i];
+            return bd < 0x7FFFFFFF;
+        }
+        for (int b = 0; b < 32; b++) {
+            if (!(g_reach.link[i] >> b & 1)) continue;
+            int d = b / 4, j = ((cy + k_rm_dy[d]) * g_reach.side + cx + k_rm_dx[d]) * RM_PIECES + b % 4;
+            if (g_rmc.closed[j] == g_rmc.gen || rm_gate_shut(j, p)) continue;
+            int dj = rm_cell_danger(dm, j / RM_PIECES), g = g_rmc.g[i] + ((d & 1) ? 14 : 10) + rm_danger_cost(dj);
+            if (g_rmc.seen[j] == g_rmc.gen && g >= g_rmc.g[j]) continue;
+            g_rmc.seen[j] = g_rmc.gen; g_rmc.g[j] = g; g_rmc.f[j] = (float)g; dsum[j] = dsum[i] + dj;
+            if (g_rmc.heap_n < RM_NODES) rmc_push(j);
+        }
+    }
+    return 0;
 }

@@ -500,6 +500,8 @@ internal void us_wings(uc_corpse *k, int32_t serial) {
 // ...; wreck snap [all | none | random]: which ships long enough break in two (A SHIP BREAKING IN TWO); wreck ground
 // [<break tiles/s> [<damage tiles/s>]]: the speeds down over which an aircraft's float breaks on the ground (ITS FLOATS ON THE
 // GROUND TOO) and is damaged (A DAMAGED FLOAT)
+internal int g_um_fall;   // collect_remains_masts.c
+internal int g_ut_mode;   // collect_remains_machines.c
 internal void cmd_wreck(char *out, const char *args) {
     char mode[16] = "", word[16] = "";
     float v[4];
@@ -526,6 +528,25 @@ internal void cmd_wreck(char *out, const char *args) {
         else REPLY("ok: ships of %.1f tiles or longer that don't break at their death break on the seabed: %.0f%% of them, drawn by their ids\n", US_SNAP_LEN, US_SNAP_FLOOR * 100.0f);
         return;
     }
+    if (!strcmp(mode, "masts")) {
+        if (sscanf(args, "%*s %15s", word) == 1) {
+            if (!strcmp(word, "all")) g_um_fall = 1;
+            else if (!strcmp(word, "none")) g_um_fall = -1;
+            else if (!strcmp(word, "random")) g_um_fall = 0;
+            else { REPLY("error: usage: wreck masts [all | none | random]\n"); return; }
+        }
+        REPLY("ok: the masts of ships sunk from now on break: %s\n", g_um_fall > 0 ? "all" : g_um_fall < 0 ? "none" : "most, drawn by the ships' ids");
+        return;
+    }
+    if (!strcmp(mode, "turrets")) {
+        static const char *const k_word[4] = { "none", "random", "all", "crooked" };
+        int got = sscanf(args, "%*s %15s", word) == 1, at = 0;
+        while (got && at < 4 && strcmp(word, k_word[at])) at++;
+        if (at == 4) { REPLY("error: usage: wreck turrets [all | crooked | none | random]\n"); return; }
+        if (got) g_ut_mode = at - 1;
+        REPLY("ok: the turrets of tanks destroyed from now on: %s\n", g_ut_mode == 1 ? "all blown off" : g_ut_mode == 2 ? "all crooked" : g_ut_mode ? "all stay" : "some blown off, some crooked, drawn by the tanks' ids");
+        return;
+    }
     if (!strcmp(mode, "ground")) {
         if (n > 3) { REPLY("error: usage: wreck ground [<break tiles/s> [<damage tiles/s>]]\n"); return; }
         if (n >= 2) {
@@ -536,7 +557,25 @@ internal void cmd_wreck(char *out, const char *args) {
         REPLY("ok: an aircraft's float on the ground breaks when it comes down faster than %.2f tiles/s, is damaged faster than %.2f\n", g_us_gnd_v, g_us_hurt_v);
         return;
     }
-    if (n < 1 || strcmp(mode, "plane")) { REPLY("error: usage: wreck plane [<base> <roll> <pitch> <yaw> | random [<base>]] (degrees) | wreck snap [all | none | random] | wreck floor [all | none | random] | wreck ground [<tiles/s>]\n"); return; }
+    if (!strcmp(mode, "list")) {   // the corpses kept and the wrecks: what a save holds of them (THE REMAINS IN A SAVE)
+        if (!g_kc_cs_ok || !game_physics()) { REPLY("error: no game\n"); return; }
+        double now = physics_get_time_ms(game_physics());
+        os_lock_enter(&g_kc_cs);
+        REPLY("ok: %u kept, %u of a load not yet put in, at %.1f s\n", g_kc_n, g_kc_pend_n, now / 1000.0);
+        for (uint32_t i = 0; i < g_kc_n && i < 120; i++) {
+            const uc_corpse *k = &g_kc[i];
+            float at[3] = { k->t[3], k->t[7], k->t[11] };
+            if (k->ship) for (int j = 0; j < 3; j++) at[j] = 0.25f * (k->sp[0][j] + k->sp[1][j] + k->sp[2][j] + k->sp[3][j]);
+            else if (k->settled) at[0] = k->mw.pose[3], at[1] = k->mw.pose[7], at[2] = k->mw.pose[11];
+            REPLY("  %d type %d %s%s%s%s%s age %.1f s at %.2f %.2f %.2f%s%s\n", (int)k->serial, k->ty ? unit_type_get_id(k->ty) : -1,
+                  k->ship ? (k->air ? "air" : "ship") : k->settled ? "machine" : "corpse", k->half ? " half" : "", k->stuck ? " stuck" : "",
+                  k->burnt ? " burnt" : "", k->gone ? " gone" : "", (now - k->died) / 1000.0, (double)at[0], (double)at[1], (double)at[2],
+                  k->ship_masts ? " masts" : "", k->mw.turret ? " turret" : "");
+        }
+        os_lock_leave(&g_kc_cs);
+        return;
+    }
+    if (n < 1 || strcmp(mode, "plane")) { REPLY("error: usage: wreck plane [<base> <roll> <pitch> <yaw> | random [<base>]] (degrees) | wreck snap [all | none | random] | wreck floor [all | none | random] | wreck masts [all | none | random] | wreck turrets [all | crooked | none | random] | wreck ground [<tiles/s>] | wreck list\n"); return; }
     int drawn = n == 1 && sscanf(args, "%*s %15s", word) == 1 && !strcmp(word, "random");
     if (drawn) nb = sscanf(args, "%*s %*s %f", &v[0]);
     else if (n != 1 && n != 5) { REPLY("error: usage: wreck plane [<base> <roll> <pitch> <yaw> | random [<base>]] (degrees)\n"); return; }
@@ -581,6 +620,10 @@ internal void us_leaks(uc_corpse *k, int32_t serial, int late, int seesaw) {
     for (int i = 0; i < US_PTS; i++) k->dig[i] = us_rnd(&s);   // its share of US_DIG (drawn last: the leaks stay as they were)
     if (late) for (int i = 0; i < 4; i++) k->leak[i][1] = -1000.0f, k->leak[i][2] = 0.01f;
 }
+// how fast it can have gone between its poses (tiles/s): faster was a jump
+internal float us_fastest(const uc_obj *o) {
+    return fmaxf(US_FAST * fmaxf(o->st ? unit_stats_get_speed(o->st) : 0.0f, o->cst ? unit_stats_get_speed(o->cst) : 0.0f), US_JUMP);
+}
 // its velocity at its death (tiles/s) into v: its newest move between the poses the collection kept of it (the game may
 // stop it in the step it dies: then the one before), none if it is met already sinking; along the water - an aircraft's
 // up or down too (the player, 2026-11-12: "can it be that airplanes lose speed when they die?" - "its espacialy
@@ -589,8 +632,7 @@ internal void us_leaks(uc_corpse *k, int32_t serial, int late, int seesaw) {
 internal void us_velocity(const uc_obj *o, float *v, int air, int *pair) {
     v[0] = v[1] = v[2] = 0.0f, *pair = -1;
     const float *now = (const float *)o->pm;
-    float top = fmaxf(o->st ? unit_stats_get_speed(o->st) : 0.0f, o->cst ? unit_stats_get_speed(o->cst) : 0.0f);
-    float fast = fmaxf(US_FAST * top, US_JUMP);
+    float fast = us_fastest(o);
     for (int i = 0; i < 2; i++) {
         const float *a = i ? o->was2 : o->was, *b = i ? o->was : now;
         float dt = (o->ms[i] - o->ms[i + 1]) / 1000.0f;
@@ -663,75 +705,37 @@ internal void us_kick(uc_corpse *k, int32_t serial) {
 // the thin rudders"): a ship's side floats were 0.4 of its model's box's width out - the box takes in its oars, its
 // side rudders, its yards (an oared galley's box 1.8 - 2.2 tiles wide, its hull 0.5 - 0.6: its floats on its oars'
 // tips). The game's collider is a sphere by its length (unit_type collider_size), no beam. The hull is read from the
-// model's mesh at the frame it died in: its vertices welded by place (US_HULL_WELD of its length) into pieces joined by
+// model's mesh at the frame it died in: its vertices welded by place (SP_WELD of its length) into pieces joined by
 // its triangles - the oars, the rudders, the masts, the sails pieces of their own -, and the hull the longest piece that
 // crosses its middle line low down (its lowest point in the box's lowest third: no yard or sail; an oar bank or a side
 // rudder doesn't cross the middle). Its across from lo to hi into hull (the model's units); 0 when the mesh can't be
-// read (its vertices not plain, more than US_HULL_VERTS) or no piece crosses - the box then. Logged, 23 ship types: the
+// read (its vertices not plain, more than SP_VERTS) or no piece crosses - the box then. Logged, 23 ship types: the
 // galleys' hulls 0.13 - 0.30 tiles half wide (their boxes 0.47 - 1.11), the galleons', frigates' and battleships' 0.15 -
 // 0.28 (0.44 - 0.76), the modern ships' 0.12 - 0.28 (as their boxes, but a destroyer's 0.19 of 0.33)
-#define US_HULL_VERTS 4096
-#define US_HULL_WELD 0.005f
 internal int us_hull_beam(ee_model *m, int frame, int x_long, const float *lo, const float *hi, float *hull) {
-    static int up[US_HULL_VERTS], seen[US_HULL_VERTS];   // (the walk's thread alone sets wrecks up)
-    static float P3[US_HULL_VERTS][3], bx[US_HULL_VERTS][6];
-    ee_vertices **fr = m ? model_get_vertices(m) : NULL;
-    if (!fr || frame < 0 || !fr[frame] || vertices_get_type(fr[0])) return 0;
-    const float *V = (const float *)vertices_get_data(fr[frame]);
-    const WORD *I = polygons_get_indices(model_get_polygons(m)[0]);
-    ee_material **mats = model_get_materials(m);
-    int n = 0, a = x_long ? 1 : 0, l = x_long ? 0 : 1, nm = (int)model_get_material_count(m);
-    float weld = US_HULL_WELD * (hi[l] - lo[l]), zlow = lo[2] + (hi[2] - lo[2]) / 3.0f;
-    for (int i = 0; i < nm; i++) {   // the vertices, material by material
-        uint32_t vf = material_get_vertex_first(mats[i]), nv = material_get_vertex_count(mats[i]);
-        if (n + (int)nv > US_HULL_VERTS) return 0;
-        for (uint32_t j = 0; j < nv; j++, n++) {
-            const float *p = V + (vf + j) * 8;
-            P3[n][0] = p[0], P3[n][1] = p[1], P3[n][2] = p[2], up[n] = n;
-        }
+    int a = x_long ? 1 : 0, l = x_long ? 0 : 1, h = sp_read(m, frame, SP_WELD * (hi[l] - lo[l])) ? sp_hull(a, l, lo, hi) : -1;
+    if (h < 0) return 0;
+    hull[0] = g_smp.box[h][a], hull[1] = g_smp.box[h][3 + a];
+    return 1;
+}
+internal void um_start(uc_corpse *k, ee_model *m, int x_long, const float *lo, const float *hi, float s);   // collect_remains_masts.c
+// a model's box at a frame, lo .. hi in its own space (its radius's guess where it has none)
+internal void us_box(ee_model *m, int32_t frame, float *lo, float *hi) {
+    ee_box *box = m ? model_box(m, (uint32_t)frame) : NULL;
+    float r = m ? model_get_radii(m)[frame] : 1.0f;
+    lo[0] = -0.9f * r, lo[1] = -0.3f * r, lo[2] = -0.2f * r, hi[0] = 0.9f * r, hi[1] = 0.3f * r, hi[2] = 0.5f * r;
+    if (box) {
+        vec3 a = box_get_min(box), b = box_get_max(box);
+        if (b.x > a.x && b.y > a.y) lo[0] = a.x, lo[1] = a.y, lo[2] = a.z, hi[0] = b.x, hi[1] = b.y, hi[2] = b.z;
     }
-    for (int i = 0; i < n; i++)   // welded by place
-        for (int j = 0; j < i; j++)
-            if (fabsf(P3[i][0] - P3[j][0]) < weld && fabsf(P3[i][1] - P3[j][1]) < weld && fabsf(P3[i][2] - P3[j][2]) < weld) {
-                int x = uf_find(up, i), y = uf_find(up, j);
-                if (x != y) up[x] = y;
-            }
-    for (int i = 0, at = 0; i < nm; at += (int)material_get_vertex_count(mats[i]), i++) {   // joined by its triangles
-        uint32_t tris = material_lod_count(mats[i], 0), nv = material_get_vertex_count(mats[i]);
-        const WORD *ix = I + material_lod_first(mats[i], 0) * 3;
-        for (uint32_t t = 0; t < tris; t++) {
-            if (ix[3 * t] >= nv || ix[3 * t + 1] >= nv || ix[3 * t + 2] >= nv) continue;
-            int x = uf_find(up, at + ix[3 * t]), y = uf_find(up, at + ix[3 * t + 1]);
-            if (x != y) up[x] = y;
-            int z = uf_find(up, at + ix[3 * t + 2]);
-            y = uf_find(up, at + ix[3 * t + 1]);
-            if (z != y) up[z] = y;
-        }
-    }
-    for (int i = 0; i < n; i++) bx[i][0] = bx[i][1] = bx[i][2] = 1e30f, bx[i][3] = bx[i][4] = bx[i][5] = -1e30f, seen[i] = 0;
-    for (int i = 0; i < n; i++) {   // each piece's box
-        int r = uf_find(up, i);
-        seen[r] = 1;
-        for (int j = 0; j < 3; j++) bx[r][j] = fminf(bx[r][j], P3[i][j]), bx[r][3 + j] = fmaxf(bx[r][3 + j], P3[i][j]);
-    }
-    float mid = 0.5f * (lo[a] + hi[a]), best = 0.0f;
-    for (int i = 0; i < n; i++)
-        if (seen[i] && bx[i][a] < mid && bx[i][3 + a] > mid && bx[i][2] < zlow && bx[i][3 + l] - bx[i][l] > best)
-            best = bx[i][3 + l] - bx[i][l], hull[0] = bx[i][a], hull[1] = bx[i][3 + a];
-    return best > 0.0f;
 }
 internal void us_start(uc_corpse *k, const uc_obj *o, const float *game_t) {
     float t[12];   // (an aircraft's turn its last alive: ITS LAST POSE ALIVE)
     memcpy(t, game_t, sizeof t);
     if (uc_is_aircraft(unit_type_get_class_id(o->ty))) uc_air_last(o->serial, t);
     ee_model *m = ((ee_model **)dmg_model_anim_model_at(o->gfx))[o->anim];
-    ee_box *box = m ? model_box(m, (uint32_t)o->anim_frame) : NULL;
-    float r = m ? model_get_radii(m)[o->anim_frame] : 1.0f, s = o->cu_height;
-    float lo[3] = { -0.9f * r, -0.3f * r, -0.2f * r }, hi[3] = { 0.9f * r, 0.3f * r, 0.5f * r };
-    if (box) {
-        vec3 a = box_get_min(box), b = box_get_max(box);
-        if (b.x > a.x && b.y > a.y) lo[0] = a.x, lo[1] = a.y, lo[2] = a.z, hi[0] = b.x, hi[1] = b.y, hi[2] = b.z;
-    }
+    float lo[3], hi[3], s = o->cu_height;
+    us_box(m, o->anim_frame, lo, hi);
     // a ship's floats at its waterline (its model's 0), a submarine's at its hull's middle height: its model stands on
     // its keel (0 .. 0.5 of its scale, logged), the game holds it 0.4 tiles under the water, wholly under
     int cls = unit_type_get_class_id(o->ty), sub = cls == CLS_SUBMERGED_NAVAL, space = uc_is_space(cls) || uc_space_building(o->ty, t), air = uc_is_aircraft(cls) || space;
@@ -857,6 +861,7 @@ internal void us_start(uc_corpse *k, const uc_obj *o, const float *game_t) {
         for (int j = 0; j < 3; j++) k->sq[i][j] -= v[j] * (float)US_DT;
     if (air && pair >= 0) us_spin(k, o, t, pair);
     if (!late) us_kick(k, o->serial);
+    um_start(k, m, x_long, lo, hi, s);   // (its masts)
     k->sim = k->died;
     k->ship = 1;
 }
@@ -1385,6 +1390,7 @@ internal void us_halves_apart(uc_corpse *k, uc_corpse *o) {
 // simulated on to the walk's game time (at most 3 s at once: one long out of the view jumps there); a ship that breaks
 // in two broken as its time comes
 internal void us_overlay(const uc_corpse *k);   // below
+internal void um_step(uc_corpse *k, float now, const void *mesh), um_snap(uc_corpse *k), um_overlay(const uc_corpse *k);   // collect_remains_masts.c
 internal void us_run(uc_corpse *k) {
     if (g_uc_now < 0.0) return;
     if (g_uc_now - k->sim > 3000.0) k->sim = g_uc_now - 3000.0;
@@ -1402,6 +1408,7 @@ internal void us_run(uc_corpse *k) {
         // (not a spaceship's: its pieces are kicked apart; a short wide one's - a Space Dock's three of 0.5 tiles with
         // capsules 0.75 across - overlapped from the break and were flung at 4 tiles/s, 2026-11-26)
         if (other && !k->space) us_halves_apart(k, other);
+        um_step(k, t, mesh);
         if (k->space && !k->blown) {
             float m[3] = { 0, 0, 0 };
             for (int i = 0; i < 4; i++)
@@ -1469,6 +1476,7 @@ internal void us_overlay(const uc_corpse *k) {
     const int cr = 1 << US_CROWN_BIT;   // (ITS CROWN A FLOAT: coloured as a float, violet free)
     if (k->crown > 0.0f && us_crown_at(k, c))
         overlay_mark_at((vec3){ c[0], c[1], c[2] }, OVM_TRIANGLE, 11.0f, k->gnd_off & cr ? 0xFFFF3030u : k->gnd_hurt & cr ? 0xFFFFC020u : k->floor_on & cr ? 0xFF30E040u : 0xFF9060FFu);
+    um_overlay(k);
     overlay_end();
 }
 // its pose into t (rows, the place in the fourth column) from its floats p (its own, or where they were a step before):
@@ -1664,6 +1672,7 @@ internal void us_snap(uc_corpse *k, float t, int floor) {
     us_half_points(k, 1), us_half_points(o, 0);   // (A HALF KEEPS ITS POINTS)
     us_half_go(k, now, t, 1.0f, floor);
     us_half_go(o, now, t, -1.0f, floor);
+    um_snap(k), um_snap(o);   // (each its own masts)
 }
 // a broken half's cut for its record (render_units.c A BROKEN SHIP'S HALF): the break's plane in the world by its pose t,
 // its normal toward the half kept

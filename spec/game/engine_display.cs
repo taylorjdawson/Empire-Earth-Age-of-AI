@@ -701,6 +701,45 @@ unsafe struct EEE2DParticle
     extern uint32 draw();
 }
 
+/// a unit's blinking lights (an aircraft's, a ship's, a building's): a sprite turned to the camera at each of its
+/// model's light tag points (tag kind 0xD; their names give colour, on time, period and start), an effect of the
+/// fifth queue. Its step (vf19) places them while the unit is near the view (vf21: each lit spot's place from the
+/// unit's matrix - its complex unit's location - and its animation's frame), so once a step; its Queue (vf9) copies
+/// each spot's place and lit flag into what vf6 draws
+[vtable((ee)0x0082AF04, (aoc)0x0083FCA8), c_type("ee_light_glow")]
+unsafe struct EEE2DLightGlow
+{
+    /// whose lights they are (vf21 reads its hit points, model and location)
+    [offset(0x8), found(c)]
+    EEUnit* unit;
+
+    /// its spots (new[]: spot_count of them)
+    [offset(0x54), found(c)]
+    EEE2DLightGlowSpot* spots;
+
+    [offset(0x64), found(c)]
+    uint32 spot_count;
+
+    /// vf6: a sprite at each spot drawn lit, at its drawn place
+    [slot(6), address((ee)0x004DB78A, (aoc)0x004E2512)]
+    [vtable_site("light_glow_draw")]
+    extern uint32 draw();
+}
+
+/// a light of EEE2DLightGlow: its place (+0, vf21's), its colour (+0x18), its blinking (+0x24 on time, +0x28 period,
+/// +0x2C start: lit while (age - start) % period <= on time), lit (+0x30)
+[size(0x34), c_type("ee_light_spot")]
+unsafe struct EEE2DLightGlowSpot
+{
+    /// where vf6 draws it: x, then y and z after it (vf9's copy of its place)
+    [offset(0xC), found(c)]
+    float32 drawn;
+
+    /// drawn lit (vf9's copy of its lit flag): vf6 draws only these
+    [offset(0x31), found(c)]
+    uint8 drawn_lit;
+}
+
 [c_type("ee_screen")]
 unsafe struct DX7Screen
 {
@@ -719,6 +758,13 @@ unsafe struct DX7Screen
 
     [offset(0x3D), found(c)]
     uint8 fullscreen;
+
+    /// CreateSurface(GESurfaceDescription &, GESurface **) (GEScreen's second virtual, both display DLLs of both builds):
+    /// a surface of the description's kind (its 9 dwords: kind - 5 a texture's -, the pixels' format - 0 ARGB of 32 bits,
+    /// 2 ARGB of 4 each -, 0, width, height, 0, 0, the bits a pixel, three bytes of flags - all 0 a texture DirectDraw
+    /// manages); 0: made, its one reference the caller's. GEFontBitmap::CreateNewFontTexture makes a font's so
+    [slot(1)]
+    extern int32 create_surface(void* desc, DX7Surface** surface);
 }
 
 unsafe struct ee_screen_state
@@ -894,6 +940,11 @@ unsafe struct GEBitmap
     [export("Low-Level Engine.dll", "?GetXScale@GEBitmap@@QBEMXZ")]
     extern float32 get_x_scale();
 
+    /// its corners in its texture, 0 .. 1 of its sides (u, v each): top left, top right, bottom left,
+    /// bottom right (compute_stretched_coords_and_scale 0x100267D5 sets them so)
+    [export("Low-Level Engine.dll", "?SetTextureCoordinates@GEBitmap@@QAEXAAVGETextureCoordinate@@000@Z")]
+    extern void set_texture_coordinates(void* a, void* b, void* c, void* d);
+
     /// its scale set (x, y): UISlider's SetLocation sets its ball's so to the bar's width
     [export("Low-Level Engine.dll", "?SetXYScale@GEBitmap@@QAEXMM@Z")]
     extern void set_xy_scale(float32 x, float32 y);
@@ -907,6 +958,14 @@ unsafe struct GETextureManager
     /// loaded once
     [export("Low-Level Engine.dll", "?LoadTexture@GETextureManager@@QAEPAVGETexture@@ABVUString@@ABUGETextureDescription@@@Z")]
     extern GETexture* load_texture(void* name, void* desc);
+
+    /// a texture of a surface (GEFontBitmap::CreateNewFontTexture's): it takes a reference to it
+    [export("Low-Level Engine.dll", "?MakeTexture@GETextureManager@@QAEPAVGETexture@@PAVGESurface@@@Z")]
+    extern GETexture* make_texture(DX7Surface* surface);
+
+    /// its screen (what makes surfaces: create_surface)
+    [export("Low-Level Engine.dll", "?GetScreen@GETextureManager@@QBEPAVGEScreen@@XZ")]
+    extern DX7Screen* get_screen();
 }
 
 /// a model as the engine loaded it from its .cem (GEModel, Low-Level Engine.dll: a unit's EEUnit.model), the same
@@ -1090,6 +1149,27 @@ unsafe struct GETexture
     /// renderer one of its own surfaces)
     [offset(0x38), found(c)]
     DX7Surface* surface;
+
+    /// its pixels for writing: the first one's address, a row's bytes; 0: locked (until unlock)
+    [export("Low-Level Engine.dll", "?Lock@GETexture@@QAEJAAPAEAAK@Z")]
+    extern int32 @lock(void** pixels, uint32* pitch);
+
+    [export("Low-Level Engine.dll", "?Unlock@GETexture@@QAEJXZ")]
+    extern int32 unlock();
+
+    /// how its stage (0xFFFFFFFF: every one) is filtered, mode 1 between pixels (linear), 0 the nearest: smaller, larger
+    [export("Low-Level Engine.dll", "?SetStageMinFilterMode@GETexture@@QAEXKK@Z")]
+    extern void set_stage_min_filter_mode(uint32 mode, uint32 stage);
+
+    [export("Low-Level Engine.dll", "?SetStageMagFilterMode@GETexture@@QAEXKK@Z")]
+    extern void set_stage_mag_filter_mode(uint32 mode, uint32 stage);
+
+    /// what its alpha and its colour do to what is drawn with it: 2, 2 the interface's pictures (UIManager::LoadTexture)
+    [export("Low-Level Engine.dll", "?SetStageAlphaMode@GETexture@@QAEXKK@Z")]
+    extern void set_stage_alpha_mode(uint32 mode, uint32 stage);
+
+    [export("Low-Level Engine.dll", "?SetStageColorMode@GETexture@@QAEXKK@Z")]
+    extern void set_stage_color_mode(uint32 mode, uint32 stage);
 }
 
 /// the display DLLs' triangles (GEPolygonArray; DX7PolygonArray, the same in both and both builds:

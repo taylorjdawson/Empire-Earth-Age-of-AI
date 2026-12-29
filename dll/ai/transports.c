@@ -285,11 +285,11 @@ internal int tw_beach(ivec2 p, unsigned cont, int kind, unsigned ocean, float r,
     return 0;
 }
 
-// nothing on tile q but pl's own soldiers and citizens (they move: the passengers themselves stand on the beach)
+// nothing on tile q but pl's own soldiers, scouts and citizens (they move: the passengers themselves stand on the beach)
 internal int tw_tile_clear(ee_player *pl, ivec2 q) {
     for (struct grid_it it = grid_it_box(q.x, q.y, 2, 1); grid_it_next(&it); ) {
         if (unit_get_x(it.u) != q.x || unit_get_y(it.u) != q.y) continue;
-        if (unit_get_owner(it.u) == pl && (is_soldier(it.td) || is_citizen_type(unit_type_get_id(it.td)))) continue;
+        if (unit_get_owner(it.u) == pl && (is_soldier(it.td) || is_scout(unit_type_get_id(it.td)) || is_citizen_type(unit_type_get_id(it.td)))) continue;
         return 0;
     }
     return 1;
@@ -496,7 +496,7 @@ internal void __thiscall hook_msg_load(ee_load_msg *msg) {
     for (unsigned i = 0, n = group_count(grp); i < n; i++) {
         ee_unit *u = group_get(grp, i);
         if (!u || u == clicked) continue;
-        if (tw_carrier(pl, u)) { if (nt < 16) tr[nt++] = u; continue; }
+        if (tw_carrier(pl, u)) { if (nt < 16) tr[nt++] = u; continue; }   // LIMIT: transports of one click
         if (unit_get_owner(u) != pl || !unit_alive(u) || !unit_on_map(u) || unit_get_holder(u) || nu >= 1024) continue;
         us[nu++] = u;
     }
@@ -591,7 +591,7 @@ internal void cmd_transports(char *out, const char *args) {
     ee_player *pl = p > 0 ? game_player(p) : NULL;
     ee_map *map = game_map();
     if (!pl || !map) { REPLY("no player %d or no map\n", p); return; }
-    static ee_unit *us[1024];
+    static ee_unit **us;
     ee_unit *tr[16];
     ivec2 at[16], c = iv2(x, y);
     float asz[16];
@@ -620,8 +620,8 @@ internal void cmd_transports(char *out, const char *args) {
             continue;
         }
         if (!close) continue;
-        if (tw_carrier(pl, u)) { if (nt < 16) tr[nt++] = u; continue; }
-        if (!strcmp(what, "load") && (is_soldier(it.td) || is_citizen_type(unit_type_get_id(it.td))) && !unit_get_holder(u) && nu < 1024) us[nu++] = u;
+        if (tw_carrier(pl, u)) { if (nt < 16) tr[nt++] = u; continue; }   // LIMIT: transports of one click
+        if (!strcmp(what, "load") && (is_soldier(it.td) || is_citizen_type(unit_type_get_id(it.td))) && !unit_get_holder(u)) list_add(us, nu, u);
     }
     if (!strcmp(what, "id")) return;
     if (order && nt && (nu || strcmp(what, "load"))) {

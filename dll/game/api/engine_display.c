@@ -408,10 +408,15 @@ internal inline int effect_queue_remakes(const void *e) {
     return vt == vt_eee3_d_rain || vt == vt_eee3_d_snow || vt == vt_eee3_d_disease || vt == vt_eee3_d_hurricane || vt == vt_eee3_d_virus;
 }
 // an effect whose draw the mod gives values of its own and puts back after (collect.c: a flying piece, a flame or smoke,
-// a water splash, a farm's stalks) - values its Queue moves or copies: its Queue never beside its draw either
+// a water splash, a farm's stalks, a unit's lights) - values its Queue moves or copies: its Queue never beside its draw either
 internal inline int effect_draw_puts_back(const void *e) {
     uint32_t vt = *(const uint32_t *)e;
-    return vt == vt_eee3_d_particle || vt == vt_eee2_d_particle || vt == vt_eee3_d_water_splash || vt == vt_eee3_d_farm;
+    return vt == vt_eee3_d_particle || vt == vt_eee2_d_particle || vt == vt_eee3_d_water_splash || vt == vt_eee3_d_farm ||
+           vt == vt_eee2_d_light_glow;
+}
+// a unit's lights' spot i (of light_glow_get_spot_count)
+internal inline ee_light_spot *light_glow_spot(const ee_light_glow *g, uint32_t i) {
+    return (ee_light_spot *)((uint8_t *)light_glow_get_spots(g) + (size_t)i * size_eee2_d_light_glow_spot);
 }
 // GEModel::PrepareTransforms as the exe calls it (its import slot: collect.c's blend when hooked)
 internal inline void model_prepare(ee_model *m) { (*(void (__thiscall **)(ee_model *))data_engine_display_iat_prepare_transforms)(m); }
@@ -533,7 +538,7 @@ internal inline void *vector_end(const void *v) { return *(void *const *)((const
 internal inline ee_model *graphics_anim_model(const ee_dmg_model *g, int anim) { return ((ee_model *const *)dmg_model_anim_model_at(g))[anim]; }
 internal inline ee_texture *graphics_anim_texture(const ee_dmg_model *g, int anim) { return ((ee_texture *const *)dmg_model_anim_keys_at(g))[anim]; }
 // the game's operator delete (collect_maps.c: the sort maps' nodes it doesn't keep)
-internal inline void game_delete(void *p) { ((void (__cdecl *)(void *))(uintptr_t)data_unit_fn_op_delete)(p); }
+internal void game_delete(void *p) { ((void (__cdecl *)(void *))(uintptr_t)data_unit_fn_op_delete)(p); }
 internal inline int draw_record_tints_model(const void *rec) { return draw_record_get_type_id(rec) == (int)value_engine_display_tinted_type; }
 // a unit by its id as the world's lookup answers (the fill's: no check of its player first, unlike unit_by_id); whether
 // a group holds a unit (its vf3)

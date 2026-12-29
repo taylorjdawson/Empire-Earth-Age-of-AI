@@ -38,8 +38,16 @@
 //     looked at longest ago (xsea_stale). Space is a sea here (forces.c SPACE AS A SEA).
 //     THE BOATS - until a sea has a warship scouting, one fishing boat explores it within XS_BOAT_R of a dock: one
 //     without a fish, or with XS_BOAT_FISH at work there the next new one, one ordered for it when none would come
-//     (fleet.c boats_tick). While food is short every boat without a fish looks for some, XS_BOATS at most. One lost:
-//     no boat for XP_FORGET, twice as long after the second (4 times at most).
+//     (fleet.c boats_tick). One lost: no boat for XP_FORGET, twice as long after the second (4 times at most).
+//     NO FISH, NO REST (the player 2026-12-15, of 49 boats lying by the docks: "maybe they should explore/patrol instead of
+//     sitting around when they cant find fish?"; until then the first scout alone, or three while food was short, and
+//     within XS_BOAT_R only): with no fish free for it a boat explores, XS_BOATS at most - the dark round its docks,
+//     then other coasts, then the rest of its sea, and with nothing left there it patrols: the water looked at longest ago
+//     (xsea_stale); one lost keeps none of these at home. A fish free again has one of them back. A coast: the nearest territory on its sea none of them went
+//     for yet, on a land it holds nothing of and with ground it hasn't explored, along that coast, and then the next
+//     (xsea_coast) - ring by ring round the docks they laid 1,700 tiles of 37,000 open in 20 minutes and reached none.
+//     Never a boat from the fish for that: three kept exploring though there were fish cost an AI 7 of 21 boats at
+//     work (Small Islands, minute 85, 10 games each) - those sunk, and no new ones ordered for a while after each.
 // The explorers are claimed (claims.c CLW_EXPLORE, routine): work.c, the builders and the stations - routine too - leave
 // them alone; the citizens' safety (a task, the militia survival) takes one off, and it is no explorer then.
 #define XP_CELL 8
@@ -61,15 +69,16 @@
 #define XP_BAD 32
 #define XP_CAND 24
 #define XP_ROUNDS 16
+#define XP_FOOD_BANK 3000         // food in the bank the food search waits with
 #define XP_FOOD_MIN 60000
 #define XS_COAST 12.0f
 #define XS_BOAT_R 60
 #define XS_BOAT_FISH 2
-#define XS_BOATS 3
+#define XS_BOATS 24
 #define XS_ROUNDS 64       // THE SEA's rounds of XP_CAND cells: most of the dark nearest its docks is land
 #define XS_GIVE_UP 90000
 #define XS_HAS_T 20000     // whether a sea has a goal: asked again
-#define XS_GOALS 24
+#define XS_GOALS 48
 #define XP_STALE 300000   // a part of a territory looked at this long ago is looked at again (xp_stale)
 struct xp_unit { ee_unit *u; int id; uint8_t kind; ivec2 goal, base; uint32_t since, taken; };   // kind 1 the food search, 2 the base scout (a citizen), 3 a Canine Scout (base: its town); since: its goal since then; taken: an explorer since then
 internal struct xp_st {
@@ -81,15 +90,15 @@ internal struct xp_st {
     // THE SEA's goals now: the squadrons' and the boats' (who: xp_who)
     struct { int who; ivec2 g; uint32_t t; } sg[XS_GOALS]; int nsg;
     struct { unsigned sea; uint32_t t; int has; } sh[8]; int nsh;             // xsea_has
-    struct xsea_boat { ee_unit *u; int id; unsigned sea; ivec2 goal; uint32_t since; } sb[XS_BOATS]; int nsb;
+    struct xsea_boat { ee_unit *u; int id; unsigned sea; ivec2 goal; uint32_t since; int patrol; } sb[XS_BOATS]; int nsb;
     unsigned sb_taken, sb_lost, sb_row, xsea_goals, xsea_looks; uint32_t sb_lost_t;
     unsigned sent, back, gave_up, goals, scouts, dog_asks, dogs, steps, food_holds;
-} g_xp[16];
-internal uint8_t g_xp_ter[16][PR_T];   // the territories with cells it hasn't all explored (xp_count)
+} g_xp[PLAYER_SLOTS];
+internal uint8_t g_xp_ter[PLAYER_SLOTS][PR_T];   // the territories with cells it hasn't all explored (xp_count)
 // the goals of explorers that are not this file's (founding.c's transports at sea: each its own): the others keep
 // XP_SPREAD away from them, as from its own; a goal noted more than 10 s ago no longer counts
 #define XP_OTHERS 10
-internal struct { int who; ivec2 g; uint32_t t; } g_xp_other[16][XP_OTHERS];   // who: xp_who, 0 none
+internal struct { int who; ivec2 g; uint32_t t; } g_xp_other[PLAYER_SLOTS][XP_OTHERS];   // who: xp_who, 0 none
 // Who an explorer is, as the goals above note it: a unit by its serial, a squadron by -(1 + its index) (squadrons.c
 // sq_scout), nobody 0 - not an address, which another unit takes over once the first is gone
 internal int xp_who(const ee_unit *u) { return u ? unit_get_serial(u) : 0; }
@@ -100,7 +109,7 @@ internal void xp_count(struct xp_st *e, ee_player *pl) {
     ee_tile **tiles = map_tile_table();
     int size = map ? (int)map_get_size(map) : 0;
     if (!tiles || size < XP_CELL) return;
-    unsigned pi = (unsigned)player_get_index(pl) & 15;
+    unsigned pi = pslot(player_get_index(pl));
     if (map != e->map || size != e->size || !e->left) {
         free(e->left);
         e->n = (size + XP_CELL - 1) / XP_CELL; e->size = size; e->map = map; e->scan = 0;
@@ -132,7 +141,7 @@ internal void xp_count(struct xp_st *e, ee_player *pl) {
     }
 }
 // territory r has ground player idx hasn't explored (by its cells' middles; the stations' scouts: A LOOK INSIDE)
-internal int xp_ter_dark(unsigned idx, int r) { return r >= 0 && r < PR_T && g_xp_ter[idx & 15][r]; }
+internal int xp_ter_dark(unsigned idx, int r) { return r >= 0 && r < PR_T && g_xp_ter[pslot(idx)][r]; }
 // the explored tile x, y lies at the edge of the unexplored: one of its four neighbours not explored
 internal int xp_edge(ee_tile **tiles, int size, unsigned pi, int x, int y) {
     if (x < 0 || y < 0 || x >= size || y >= size) return 0;
@@ -160,18 +169,18 @@ internal unsigned xp_land(ivec2 p) {
 // kind, area: what it stands on (area_id: 2 a land, 1 a sea)
 internal int xp_goal_on(unsigned idx, ee_player *pl, ivec2 p, ivec2 base, int rmax, int ter, int self, int kind,
                         unsigned area, ivec2 *out) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     ee_map *map = game_map();
     ee_tile **tiles = map_tile_table();
     if (!e->left || map != e->map || !tiles || !e->dark) return 0;
-    unsigned pi = (unsigned)player_get_index(pl) & 15;
+    unsigned pi = pslot(player_get_index(pl));
     if (!area) return 0;
     uint32_t now = game_time();
     ivec2 avoid[XP_UNITS + XP_BAD + XS_GOALS + XP_OTHERS];
     int na = 0;
     for (int k = 0; k < e->nu; k++) if (e->u[k].id != self && e->u[k].goal.x >= 0) avoid[na++] = e->u[k].goal;
     for (int k = 0; k < XP_OTHERS; k++)
-        if (g_xp_other[idx & 15][k].who && g_xp_other[idx & 15][k].who != self && now >= g_xp_other[idx & 15][k].t && now - g_xp_other[idx & 15][k].t < 10000) avoid[na++] = g_xp_other[idx & 15][k].g;
+        if (g_xp_other[pslot(idx)][k].who && g_xp_other[pslot(idx)][k].who != self && now >= g_xp_other[pslot(idx)][k].t && now - g_xp_other[pslot(idx)][k].t < 10000) avoid[na++] = g_xp_other[pslot(idx)][k].g;
     for (int k = 0; k < e->nbad; k++) if (now >= e->bad_t[k] && now - e->bad_t[k] < XP_FORGET) avoid[na++] = e->bad[k];
     if (kind == 1) for (int k = 0; k < e->nsg; k++) if (e->sg[k].who != self && now >= e->sg[k].t && now - e->sg[k].t < 10000) avoid[na++] = e->sg[k].g;
     static float coast[65536];   // THE SEA: a cell beside land it knows, so much nearer
@@ -232,7 +241,7 @@ internal int xp_goal(unsigned idx, ee_player *pl, ivec2 p, ivec2 base, int rmax,
 // THE TERRITORY SCOUTS' second goal: the land of territory ter (on the land of p) looked at longest ago, XP_STALE ago at
 // least (intel.c's looks: a unit of its or an ally's within 8 tiles) - by the middles of the cells; 0 none
 internal int xp_stale(unsigned idx, ee_player *pl, ivec2 p, int ter, ivec2 *out) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     unsigned land = xp_land(p);
     if (!e->left || !land) return 0;
     uint32_t best = 0;
@@ -249,11 +258,11 @@ internal int xp_stale(unsigned idx, ee_player *pl, ivec2 p, int ter, ivec2 *out)
 
 // a scout's goal g is done: no longer at the edge of the unexplored and looked at within XP_STALE (stations.c)
 internal int xp_done(unsigned idx, ee_player *pl, ivec2 g) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     ee_map *map = game_map();
     ee_tile **tiles = map_tile_table();
     if (g.x < 0 || !tiles || map != e->map) return 1;
-    return !xp_edge(tiles, e->size, idx & 15, g.x, g.y) && intel_looked_ago(pl, g.x, g.y) < XP_STALE;
+    return !xp_edge(tiles, e->size, pslot(idx), g.x, g.y) && intel_looked_ago(pl, g.x, g.y) < XP_STALE;
 }
 internal int xp_alive(const struct xp_unit *m) {
     return unit_same(m->u, m->id) && unit_alive(m->u) && unit_on_map(m->u);
@@ -281,24 +290,24 @@ internal void xp_bad(struct xp_st *e, ivec2 g, uint32_t now) {   // a goal given
 }
 // THE SEA: who's goal now (a squadron, a boat) - the others keep XP_SPREAD away from it
 internal void xsea_note(unsigned idx, int who, ivec2 g, uint32_t now) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     int k = 0, old = 0;
     while (k < e->nsg && e->sg[k].who != who) { if (e->sg[k].t < e->sg[old].t) old = k; k++; }
     if (k == e->nsg) { if (e->nsg < XS_GOALS) e->nsg++; else k = old; }
     e->sg[k].who = who; e->sg[k].g = g; e->sg[k].t = now;
 }
 internal int xsea_edge(unsigned idx, ivec2 g) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     ee_map *map = game_map();
     ee_tile **tiles = map_tile_table();
-    return tiles && map == e->map && xp_edge(tiles, e->size, idx & 15, g.x, g.y);
+    return tiles && map == e->map && xp_edge(tiles, e->size, pslot(idx), g.x, g.y);
 }
 // its finished docks and the water beside each (every XSEA_DOCK_T; not fleet.c's g_fs: that one is whichever AI's fleet
 // looked last - with it no boat was ever taken)
 #define XSEA_DOCK_T 5000
-internal struct { uint32_t t; int n; struct { ivec2 p, w; unsigned sea; } d[16]; } g_xsea_dk[16];
+internal struct { uint32_t t; int n; struct { ivec2 p, w; unsigned sea; } d[16]; } g_xsea_dk[PLAYER_SLOTS];
 internal int xsea_docks(unsigned idx, uint32_t now) {
-    idx &= 15;
+    idx = pslot(idx);
     typeof(g_xsea_dk[0]) *k = &g_xsea_dk[idx];
     if (k->t && now >= k->t && now - k->t < XSEA_DOCK_T) return k->n;
     k->t = now ? now : 1; k->n = 0;
@@ -319,8 +328,8 @@ internal ivec2 xsea_base(unsigned idx, ivec2 p, unsigned sea) {
     ivec2 best = p;
     int bd = 0x7FFFFFFF;
     for (int k = 0, n = xsea_docks(idx, game_time()); k < n; k++) {
-        int d = ivec2_dist2(g_xsea_dk[idx & 15].d[k].p, p);
-        if (d < bd && g_xsea_dk[idx & 15].d[k].sea == sea) { bd = d; best = g_xsea_dk[idx & 15].d[k].p; }
+        int d = ivec2_dist2(g_xsea_dk[pslot(idx)].d[k].p, p);
+        if (d < bd && g_xsea_dk[pslot(idx)].d[k].sea == sea) { bd = d; best = g_xsea_dk[pslot(idx)].d[k].p; }
     }
     return best;
 }
@@ -328,12 +337,12 @@ internal int xsea_goal(unsigned idx, ee_player *pl, ivec2 p, unsigned sea, int r
                        ivec2 *out) {
     if (!xp_goal_on(idx, pl, p, xsea_base(idx, p, sea), rmax, -1, who, 1, sea, out)) return 0;
     xsea_note(idx, who, *out, now);
-    g_xp[idx & 15].xsea_goals++;
+    g_xp[pslot(idx)].xsea_goals++;
     return 1;
 }
 // the sea has water beside the dark to go to, by one of its docks or warships there (every XS_HAS_T)
 internal int xsea_has(unsigned idx, unsigned sea, uint32_t now) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     if (!e->left || !e->dark) return 0;
     int k = 0;
     while (k < e->nsh && e->sh[k].sea != sea) k++;
@@ -341,11 +350,11 @@ internal int xsea_has(unsigned idx, unsigned sea, uint32_t now) {
     if (k == e->nsh) { e->nsh++; e->sh[k].sea = sea; e->sh[k].t = 0; }
     if (e->sh[k].t && now >= e->sh[k].t && now - e->sh[k].t < XS_HAS_T) return e->sh[k].has;
     ivec2 at = iv2(-1, -1), o;
-    for (int d = 0, n = xsea_docks(idx, now); d < n && at.x < 0; d++) if (g_xsea_dk[idx & 15].d[d].sea == sea) at = g_xsea_dk[idx & 15].d[d].w;
+    for (int d = 0, n = xsea_docks(idx, now); d < n && at.x < 0; d++) if (g_xsea_dk[pslot(idx)].d[d].sea == sea) at = g_xsea_dk[pslot(idx)].d[d].w;
     for (int j = 0; j < g_fl[idx].n && at.x < 0; j++)   // fleet.c's list, read outside its prune: the serial first
         if (unit_same(g_fl[idx].u[j], g_fl[idx].id[j]) && (unsigned)fl_ship_ocean(g_fl[idx].u[j]) == sea)
             at = unit_get_tile(g_fl[idx].u[j]);
-    ee_player *pl = g_xp[idx & 15].pl;
+    ee_player *pl = g_xp[pslot(idx)].pl;
     e->sh[k].has = at.x >= 0 && pl && xp_goal_on(idx, pl, at, at, 0, -1, 0, 1, sea, &o);
     e->sh[k].t = now ? now : 1;
     return e->sh[k].has;
@@ -353,8 +362,8 @@ internal int xsea_has(unsigned idx, unsigned sea, uint32_t now) {
 // the squadrons' second goal: the middle of a cell of the sea not looked at for XP_STALE - the longest ago, the nearest,
 // the unheld water twice; 0 none
 internal int xsea_stale(unsigned idx, ee_player *pl, ivec2 p, unsigned sea, int who, uint32_t now, ivec2 *out) {
-    struct xp_st *e = &g_xp[idx & 15];
-    struct tv_st *s = &g_tv[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
+    struct tv_st *s = &g_tv[pslot(idx)];
     if (!e->left || !sea) return 0;
     float best = 0;
     for (int c = 0; c < e->n * e->n; c++) {
@@ -377,7 +386,7 @@ internal int xsea_stale(unsigned idx, ee_player *pl, ivec2 p, unsigned sea, int 
 }
 // THE BOATS
 internal int xsea_is_boat(unsigned idx, ee_unit *u) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     for (int k = 0; k < e->nsb; k++) if (e->sb[k].u == u && e->sb[k].id == (int)unit_get_serial(u)) return 1;
     return 0;
 }
@@ -399,41 +408,96 @@ internal int xsea_boats_on(struct xp_st *e, unsigned sea) {
     for (int k = 0; k < e->nsb; k++) n += e->sb[k].sea == sea;
     return n;
 }
+// A BOAT TO ANOTHER COAST: the goals of boat id at p, 0: no coast left
+#define XC_NEAR 30          // a goal this near the territory's middle lies along its coast
+#define XC_FOR 360000u      // a boat's time for one territory
+internal struct { struct { int id, ter, close; uint32_t t; } b[XS_BOATS]; uint8_t been[PR_T]; unsigned version; } g_xcoast[PLAYER_SLOTS];   // close: it has had a goal along the coast
+internal int xsea_coast(unsigned idx, ee_player *pl, int id, ivec2 p, unsigned sea, uint32_t now, ivec2 *out) {
+    typeof(g_xcoast[0]) *x = &g_xcoast[pslot(idx)];
+    struct tv_st *s = &g_tv[pslot(idx)];
+    int k = 0, old = 0;
+    if (x->version != g_ter.version) { memset(x, 0, sizeof *x); x->version = g_ter.version; }   // other territories
+    while (k < XS_BOATS && x->b[k].id != id) k++;
+    if (k == XS_BOATS) {   // a new one: the place of the one that asked longest ago
+        for (int j = 1; j < XS_BOATS; j++) if (x->b[j].t < x->b[old].t) old = j;
+        k = old; x->b[k].id = id; x->b[k].ter = -1;
+    }
+    if (s->version != g_ter.version) return 0;
+    for (int tries = 0; tries < 4; tries++) {
+        int r = x->b[k].ter, best = -1, bd = 0;
+        if (r >= 0 && r < g_ter.n) {
+            int late = now < x->b[k].t || now - x->b[k].t >= XC_FOR;
+            if (!late && xp_goal_on(idx, pl, p, g_ter.t[r].c, XC_NEAR, -1, id, 1, sea, out)) { x->b[k].close = 1; return 1; }
+            if (!late && !x->b[k].close && xp_goal_on(idx, pl, p, g_ter.t[r].c, 0, -1, id, 1, sea, out)) return 1;   // towards it
+            if (r < PR_T) x->been[r] = 1;
+        }
+        for (r = 0; r < s->n && r < PR_T; r++) {
+            if (g_ter.t[r].water || x->been[r] || s->t[r].role != TVR_NONE || !xp_ter_dark(idx, r)) continue;
+            int on = 0, other = 0;
+            for (int i = 0; i < g_ter.t[r].nbn && !on; i++) {
+                unsigned o = g_ter.nb[g_ter.t[r].nb0 + i].to;
+                on = o < (unsigned)s->n && g_ter.t[o].water && area_id(g_ter.t[o].c, 1) == sea;
+            }
+            for (int j = 0; j < XS_BOATS && !other; j++) other = j != k && x->b[j].ter == r && now - x->b[j].t < XC_FOR;
+            if (!on || other) continue;
+            unsigned land = area_id(g_ter.t[r].c, 2);
+            int held = 0, d = ivec2_dist2(g_ter.t[r].c, p);
+            if (best >= 0 && d >= bd) continue;
+            for (int q = 0; q < s->n && !held; q++) held = !g_ter.t[q].water && s->t[q].role != TVR_NONE && area_id(g_ter.t[q].c, 2) == land;
+            if (!held) { best = r; bd = d; }
+        }
+        x->b[k].ter = best; x->b[k].close = 0; x->b[k].t = now;
+        if (best < 0) return 0;
+        if (g_log) log_locked("# sea scouting: P%u at %.1f min: boat %d at %d,%d to the coast of territory %d (%d,%d)\n", idx, now / 60000.0, id, p.x, p.y, best, g_ter.t[best].c.x, g_ter.t[best].c.y);
+    }
+    return 0;
+}
+// a boat's next goal (NO FISH, NO REST): the dark round its docks, another coast, the rest of the sea; none: 2, water to
+// look at again
+internal int xsea_boat_goal(unsigned idx, ee_player *pl, int id, ivec2 p, unsigned sea, uint32_t now, ivec2 *out) {
+    if (xsea_goal(idx, pl, p, sea, XS_BOAT_R, id, now, out)) return 1;
+    if (xsea_coast(idx, pl, id, p, sea, now, out)) { xsea_note(idx, id, *out, now); g_xp[pslot(idx)].xsea_goals++; return 1; }
+    if (xsea_goal(idx, pl, p, sea, 0, id, now, out)) return 1;
+    if (!xsea_stale(idx, pl, p, sea, id, now, out)) return 0;
+    xsea_note(idx, id, *out, now);
+    return 2;
+}
 // an idle boat made an explorer: 1, else 0 (fishing: the boats at a fish on its sea; free_fish: there is one for it)
 internal int xsea_boat_take(unsigned idx, ee_player *pl, ee_unit *u, unsigned sea, int fishing, int free_fish, uint32_t now) {
-    struct xp_st *e = &g_xp[idx & 15];
-    if (!e->left || !sea || e->nsb >= XS_BOATS || xsea_rest(e, now) || !player_ai_toggle(pl, SM_AIT_EXPLORE)) return 0;
+    struct xp_st *e = &g_xp[pslot(idx)];
+    if (!e->left || !sea || e->nsb >= XS_BOATS || (free_fish && xsea_rest(e, now)) || !player_ai_toggle(pl, SM_AIT_EXPLORE)) return 0;
     if (free_fish && fishing < XS_BOAT_FISH) return 0;
-    int search = !free_fish && g_wk[idx & 15].food_short > 0;
-    if (!search && (xsea_boats_on(e, sea) || sq_scouts_on(idx, sea))) return 0;
+    if (free_fish && (xsea_boats_on(e, sea) || sq_scouts_on(idx, sea))) return 0;
+    static struct { uint32_t t; unsigned sea; } none[PLAYER_SLOTS];   // no goal on that sea this look: none for the next boat either
+    if (none[pslot(idx)].t == now && none[pslot(idx)].sea == sea) return 0;
     ivec2 g;
-    if (!cl_may(u, CLP_ROUTINE, CLW_EXPLORE) || !xsea_has(idx, sea, now) ||
-        !xsea_goal(idx, pl, unit_get_tile(u), sea, XS_BOAT_R, xp_who(u), now, &g))
-        return 0;
+    int how = 0;
+    if (!cl_may(u, CLP_ROUTINE, CLW_EXPLORE)) return 0;
+    if (!(how = xsea_boat_goal(idx, pl, xp_who(u), unit_get_tile(u), sea, now, &g))) { none[pslot(idx)].t = now; none[pslot(idx)].sea = sea; return 0; }
     if (!unit_goal(u, goal_move((float)g.x + 0.5f, (float)g.y + 0.5f), 0, 0x1F40)) return 0;
     cl_take(u, CLP_ROUTINE, CLW_EXPLORE, XP_CLAIM_T);
     struct xsea_boat *b = &e->sb[e->nsb++];
-    b->u = u; b->id = (int)unit_get_serial(u); b->sea = sea; b->goal = g; b->since = now ? now : 1;
+    b->u = u; b->id = (int)unit_get_serial(u); b->sea = sea; b->goal = g; b->since = now ? now : 1; b->patrol = how == 2;
     e->sb_taken++;
     return 1;
 }
-// a fish free on the sea: the boats beyond its one scout go to it (none kept while a squadron scouts there)
+// a fish free on the sea: one of the boats beyond its one scout goes to it (none kept while a squadron scouts there)
 internal void xsea_boats_free(unsigned idx, unsigned sea) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     int keep = !sq_scouts_on(idx, sea);
-    for (int k = e->nsb - 1; k >= 0; k--) if (e->sb[k].sea == sea && xsea_boats_on(e, sea) > keep) xsea_boat_release(e, k, 1);
+    for (int k = e->nsb - 1; k >= 0; k--) if (e->sb[k].sea == sea && xsea_boats_on(e, sea) > keep) { xsea_boat_release(e, k, 1); return; }
 }
 // the first of the seas (those of its docks) nobody explores and that has something to: a boat may be ordered for it
 internal unsigned xsea_boat_wanted(unsigned idx, const unsigned *seas, int n, uint32_t now) {
-    struct xp_st *e = &g_xp[idx & 15];
-    ee_player *pl = g_xp[idx & 15].pl;
+    struct xp_st *e = &g_xp[pslot(idx)];
+    ee_player *pl = g_xp[pslot(idx)].pl;
     if (!e->left || !pl || e->nsb >= XS_BOATS || xsea_rest(e, now) || !player_ai_toggle(pl, SM_AIT_EXPLORE)) return 0;
     for (int k = 0; k < n; k++)
         if (!sea_is_space(seas[k]) && !xsea_boats_on(e, seas[k]) && !sq_scouts_on(idx, seas[k]) && xsea_has(idx, seas[k], now)) {
             ivec2 o;
             for (int d = 0, nd = xsea_docks(idx, now); d < nd; d++)   // within a boat's reach
-                if (g_xsea_dk[idx & 15].d[d].sea == seas[k] &&
-                    xp_goal_on(idx, pl, g_xsea_dk[idx & 15].d[d].w, g_xsea_dk[idx & 15].d[d].w, XS_BOAT_R, -1, 0, 1,
+                if (g_xsea_dk[pslot(idx)].d[d].sea == seas[k] &&
+                    xp_goal_on(idx, pl, g_xsea_dk[pslot(idx)].d[d].w, g_xsea_dk[pslot(idx)].d[d].w, XS_BOAT_R, -1, 0, 1,
                                seas[k], &o))
                     return seas[k];
         }
@@ -441,7 +505,7 @@ internal unsigned xsea_boat_wanted(unsigned idx, const unsigned *seas, int n, ui
 }
 // their goals, with the explorers' (xp_goals): the next one before the boat stops
 internal void xsea_boats(ee_player *pl, unsigned idx, uint32_t now) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     for (int k = e->nsb - 1; k >= 0; k--) {
         struct xsea_boat *b = &e->sb[k];
         if (!unit_same(b->u, b->id) || !unit_alive(b->u) || unit_get_owner(b->u) != pl) {
@@ -452,33 +516,35 @@ internal void xsea_boats(ee_player *pl, unsigned idx, uint32_t now) {
         if (!cl_take(b->u, CLP_ROUTINE, CLW_EXPLORE, XP_CLAIM_T)) { xsea_boat_release(e, k, 0); continue; }
         int edge = xsea_edge(idx, b->goal), idle = !unit_get_goal(b->u);
         xsea_note(idx, b->id, b->goal, now);
+        if (b->patrol && !idle && now - b->since < XS_GIVE_UP && intel_looked_ago(pl, b->goal.x, b->goal.y) >= XP_STALE) continue;   // on its way to look at it
         if (edge && !idle && now - b->since < XS_GIVE_UP) continue;   // on its way (or off to its dock from a warship: fleet.c fl_boats)
         if (edge && (now - b->since >= XS_GIVE_UP || ivec2_dist2(unit_get_tile(b->u), b->goal) <= 4)) xp_bad(e, b->goal, now);
         ivec2 g;
-        if (!xsea_goal(idx, pl, unit_get_tile(b->u), b->sea, XS_BOAT_R, b->id, now, &g) ||
+        int how = 0;
+        if (!(how = xsea_boat_goal(idx, pl, b->id, unit_get_tile(b->u), b->sea, now, &g)) ||
             !unit_goal(b->u, goal_move((float)g.x + 0.5f, (float)g.y + 0.5f), 0, 0x1F40)) {
             xsea_boat_release(e, k, 1);   // nothing left within its reach
             continue;
         }
-        b->goal = g; b->since = now ? now : 1;
+        b->goal = g; b->since = now ? now : 1; b->patrol = how == 2;
     }
 }
 internal int xp_send(unsigned idx, ee_player *pl, struct xp_unit *m, uint32_t now) {
     ivec2 p = unit_get_tile(m->u), g;
-    ivec2 base = m->kind >= 2 ? m->base : xp_base(idx & 15, p);
+    ivec2 base = m->kind >= 2 ? m->base : xp_base(pslot(idx), p);
     // THE FOOD SEARCH WIDENS: within XP_HOME_R of its drop site first, then anywhere on its land
     if (!xp_goal(idx, pl, p, base, m->kind == 1 ? XP_HOME_R : m->kind == 2 ? XP_SCOUT_R : 0, -1, m->u, &g) &&
         (m->kind != 1 || !xp_goal(idx, pl, p, base, 0, -1, m->u, &g))) return 0;
     if (!unit_goal(m->u, goal_move((float)g.x + 0.5f, (float)g.y + 0.5f), 0, 0x1F40)) return 0;
     m->goal = g; m->since = now ? now : 1;
-    g_xp[idx & 15].goals++;
+    g_xp[pslot(idx)].goals++;
     return 1;
 }
 
 // a free citizen made an explorer of kind (2: round base): the idle ones first, then the woodcutters, the nearest to at
 // first; 1 sent, 0 none (or nothing to explore for it)
 internal int xp_take(unsigned idx, ee_player *pl, int kind, ivec2 at, ivec2 base, uint32_t now) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     if (e->nu >= XP_UNITS) return 0;
     for (int pass = 0; pass < 2; pass++) {
         ee_unit *best = NULL;
@@ -512,7 +578,7 @@ internal int xp_take(unsigned idx, ee_player *pl, int kind, ivec2 at, ivec2 base
 // edge: the unit's sight took it in on the way) gives the next one before the unit stops; one without a goal asks
 // again every XP_EVERY
 internal void xp_goals(ee_player *pl, unsigned idx, uint32_t now) {
-    struct xp_st *e = &g_xp[idx & 15];
+    struct xp_st *e = &g_xp[pslot(idx)];
     e->step_t = now ? now : 1; e->steps++;
     xsea_boats(pl, idx, now);
     // each explorer's goal: reached (or no longer at the edge), not reached in XP_GIVE_UP (given up, avoided a while):
@@ -543,21 +609,22 @@ internal void xp_goals(ee_player *pl, unsigned idx, uint32_t now) {
 // ran in this game lately
 internal void explore_step(ee_player *pl, uint32_t now) {
     if (!pl || is_vanilla(pl)) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct xp_st *e = &g_xp[idx];
     if (!e->left || !(e->nu + e->nsb) || !e->t || now < e->t || now - e->t > 3 * XP_EVERY) return;
     if (e->step_t && now >= e->step_t && now - e->step_t < XP_STEP) return;
     xp_goals(pl, idx, now);
 }
 internal void explore_new_game(void) {
-    for (int i = 0; i < 16; i++) free(g_xp[i].left);
+    for (int i = 0; i < PLAYER_SLOTS; i++) free(g_xp[i].left);
+    memset(g_xcoast, 0, sizeof g_xcoast);
     memset(g_xp, 0, sizeof g_xp); memset(g_xp_ter, 0, sizeof g_xp_ter); memset(g_xsea_dk, 0, sizeof g_xsea_dk);
 }
 
 internal void explore_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
     (void)rm;
     if (!pl || is_vanilla(pl)) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct xp_st *e = &g_xp[idx];
     if (now < e->t) { free(e->left); memset(e, 0, sizeof *e); memset(g_xp_ter[idx], 0, sizeof g_xp_ter[idx]); }   // a new game
     if (e->t && now - e->t < XP_EVERY) {   // between the looks: the explorers' next goals only
@@ -583,7 +650,11 @@ internal void explore_tick(ee_player *pl, ee_resource_mgr *rm, uint32_t now) {
         // THE FOOD SEARCH HOLDS: an explorer of it came back with nothing left to go to - none taken for XP_FORGET,
         // the time a goal it gave up is avoided (the player 2026-11-24: with no food on the map citizens were sent off
         // and called back to stand idle every look, 670 times in a game)
-        int hold = e->food_done && now >= e->food_done && now - e->food_done < XP_FORGET;
+        // nor while its base is overrun (attack.c WHERE THE FLIGHT TAKES THEM FROM: the flight called them back), nor with
+        // food piled up in the bank (19,000 in the player's game 2026-12-15, the search still sending citizens off)
+        float mx, my;
+        int hold = (e->food_done && now >= e->food_done && now - e->food_done < XP_FORGET) || muster_rally(idx, &mx, &my) ||
+                   player_get_stock(pl, 2) >= XP_FOOD_BANK;
         if (w->food_short > 0 && nfood < cap && hold) e->food_holds++;
         else if (w->food_short > 0 && nfood < cap) {
             int want = w->food_short < cap - nfood ? w->food_short : cap - nfood;

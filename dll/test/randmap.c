@@ -12,15 +12,15 @@
 //   difficulty (1 medium), +0x400 option bytes.
 //   Map seed: world (0x91977C) +0x54.
 // Ini keys: random_map=<script name>, map_scale (tiny|small|medium|large|huge|gigantic|enormous|colossal|titanic or 0..8, default small - the
-//   real map size), game_mode (standard|tournament|scenarios, default standard - what a skirmish is played in; the
+//   real map size), game_mode (standard|tournament|scenarios|age_of_ai - the mod's, its rules [game_rules]'s keys -, default standard - what a skirmish is played in; the
 //   player 2026-11-30, finding the hero tests in Tournament mode: "that you didnt know is a red flag for the test
 //   setup". Until then the key map_size wrote the mode, its name a leftover of a misread field: a test without it
-//   played Scenarios, map_size=1 Tournament - the test server refuses map_size now), ai_count (1..7), start_epoch, end_epoch (default 13), seed, teams=ffa|pairs,
+//   played Scenarios, map_size=1 Tournament - the test server refuses map_size now), ai_count (1..15), start_epoch, end_epoch (default 13), seed, teams=ffa|pairs,
 //   citizens, unit_limit (shared by all players, the idle human too; default pop_per_player (300) x the players - the
 //   player 2026-10-27: 200-400 a player is what to expect, some go to 1000, under 100 is rare; until then 500, a cap of
 //   105 an AI with 4 of them), reveal_map (0/1, default 1: the setup's reveal map), difficulty (easy|medium|hard or 0..2: the setup's +0x3F8 and 0x918C14, every AI's +0xBA4 - the
 //   menu's AI difficulty; default medium). AI toggles at their first update: ai_cheat (0/1), ai_ignore (Ignorieren 0/1).
-// VANILLA PLAYERS (game/players.c is_vanilla): vanilla_players=<digits>, and for them only vanilla_difficulty (as difficulty)
+// VANILLA PLAYERS (game/players.c is_vanilla): vanilla_players=<numbers apart by +>, and for them only vanilla_difficulty (as difficulty)
 //   and vanilla_cheat (0/1, on top of ai_cheat). The game's cheat (EEComputerPlayer vf27 0x430FBD, AdjustCost): with
 //   Cheat (+0xEFB) on, every price x pct / 100 - pct by difficulty, dbcpbehavior record 96 (easy +0xD48, hard +0xD4C) and
 //   record 67 (medium +0xBB4). The difficulty itself scales the epoch timer (+0xD60/+0xD64), the attack times
@@ -40,8 +40,10 @@ internal struct {
     int reveal;                // the setup's reveal map (+0x403: every player starts with the map explored; fog stays)
     int humans;                // the idle humans, players 1 .. humans (a multiplayer test's every PC's, alike on each)
 } g_rm = { "", 2, 1, 3, 0, 13, 0, 0, 5, 500, -1, -1, 0, 0, 1, -1, -1, 1, 1 };
-internal const char *const k_rm_mode[3] = { "scenarios", "tournament", "standard" };   // the game mode's index (+0x3E8)
+internal const char *const k_rm_mode[4] = { "scenarios", "tournament", "standard", "age_of_ai" };   // the game mode's index (+0x3E8)
 internal const char *const k_rm_scale[9] = { "tiny", "small", "medium", "large", "huge", "gigantic", "enormous", "colossal", "titanic" };
+
+internal unsigned sr_slots(void);   // engine/setup_rows.c: the players a skirmish can have
 
 internal int difficulty_key(const char *ini, const char *key, int def) {   // easy|medium|hard or 0..2
     char v[16];
@@ -60,9 +62,9 @@ internal void randmap_load(const char *ini) {
     char gm[16];
     os_ini_get("autotest", "game_mode", "standard", gm, sizeof gm, ini);
     g_rm.mode = -1;
-    for (int k = 0; k < 3; k++) if (!os_strcmpi(gm, k_rm_mode[k])) g_rm.mode = k;
+    for (int k = 0; k < 4; k++) if (!os_strcmpi(gm, k_rm_mode[k])) g_rm.mode = k;
     if (g_rm.mode < 0) {   // the test server refuses it first (testd.py); a hand-written ini: told, and Standard
-        if (g_log) log_locked("# random map: game_mode '%s' is none of standard, tournament, scenarios - Standard played\n", gm);
+        if (g_log) log_locked("# random map: game_mode '%s' is none of standard, tournament, scenarios, age_of_ai - Standard played\n", gm);
         g_rm.mode = 2;
     }
     char sc[16];
@@ -73,7 +75,7 @@ internal void randmap_load(const char *ini) {
     g_rm.reveal = ini_int("autotest", "reveal_map", 1, ini) != 0;
     g_rm.ais = ini_int("autotest", "ai_count", 3, ini);
     if (g_rm.ais < 1) g_rm.ais = 1;
-    if (g_rm.ais > 7) g_rm.ais = 7;
+    if (g_rm.ais > (int)sr_slots() - 1) g_rm.ais = (int)sr_slots() - 1;   // (one slot the human's: setup_rows.c)
     g_rm.start_epoch = ini_int("autotest", "start_epoch", 0, ini);
     g_rm.end_epoch = ini_int("autotest", "end_epoch", 13, ini);   // the last epoch (0 Prehistoric .. 13 Nano): a game held in an age
     g_rm.seed = ini_int("autotest", "seed", 0, ini);
@@ -90,15 +92,19 @@ internal void randmap_load(const char *ini) {
     g_rm.difficulty = difficulty_key(ini, "difficulty", 1);
     char vp[32];
     os_ini_get("autotest", "vanilla_players", "", vp, sizeof vp, ini);
-    for (char *c = vp; *c; c++) if (*c >= '1' && *c <= '9') g_vanilla_mask |= 1u << (*c - '0');
+    const char *bad;
+    g_vanilla_mask |= player_list(vp, &bad) & ~(player_set)1;   // (not nature)
+    if (bad && g_log) fprintf(g_log, "# vanilla: vanilla_players=%s - \"%s\" is no player number (players apart by +: 2+3)\n", vp, bad);
     g_rm.v_difficulty = difficulty_key(ini, "vanilla_difficulty", -1);
     g_rm.v_cheat = ini_int("autotest", "vanilla_cheat", -1, ini);
 }
 
-// A multiplayer test's host before its Start (netgame.c mp_lobby): the test's map type in the lobby's setup, as the
+// A multiplayer test's host before its Start (netgame.c mp_lobby): the test's map type (and the mod's game variant: its
+// rules go with the Start - game_rules.c) in the lobby's setup, as the
 // player's choice in the list puts it there - what the Start sees (the Age of AI options go with it: mapgen.c)
 internal void randmap_lobby_map(ee_setup *lobby) {
     if (g_rm.map[0]) ustring_set(setup_map_name_at(lobby), g_rm.map);
+    if (g_rm.mode == 3) setup_set_variant(lobby, g_rm.mode);
 }
 
 // Called from hook_game_start before the original runs. A multiplayer test (netgame.c): on every PC alike, whatever
@@ -108,7 +114,7 @@ internal void randmap_rewrite(ee_setup *setup) {
     ustring_set(setup_map_name_at(setup), g_rm.map);
     setup_set_mode(setup, 0);
     int ais = 0;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < (int)setup_slots(); i++) {
         ee_setup_slot *slot = setup_slot_at(setup, i);
         int human = i < (g_net.mode ? g_net.humans : 1);
         int ai = human ? -1 : ais < g_rm.ais ? ais++ : -1;   // the AI's number, from 0

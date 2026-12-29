@@ -20,7 +20,8 @@
 //   ORDERS    - a soldier away from its station's place goes there (attack-move: it fights what it meets): the
 //               middle of the enemy soldiers seen in the territory when there are any (an attack: its share is
 //               there to meet it), else a Town Center, Capitol, Settlement or other building of its there, else
-//               the territory's middle. Asked again when it stands idle elsewhere.
+//               the territory's middle - with a neighbour's soldiers at peace staying there (territories.c THE
+//               WATCH) a third of the way from their middle back to that place. Asked again when it stands idle elsewhere.
 //   A PUSH    - no attack time: a territory it holds with SN_PUSH_MIN of the main force stationed, three quarters
 //               of them there, beside a territory with enemy buildings: its soldiers and siege against what it
 //               knows of the enemy at the nearest of those buildings (stage.c stage_foe: soldiers seen, defences,
@@ -95,10 +96,10 @@ internal int sn_scratch_(void **p, int *cap, int need, size_t sz) { void *q = sn
 #define SN_PUSH_LIGHT 2.5f       // THE LIGHT PUSH: in a stalemate (creep.c THE MODE) a push of the soldiers without a food price starts at this
 #define SN_BACK_LIGHT 1.2f       // ... and is over below this
 #define SN_GUARD_FREE 180000     // THE GUARD SET FREE: no enemy soldier seen this long
-internal uint32_t g_sn_foe_t[16];   // ... the last look that saw one
-internal uint8_t g_sn_alone[16];    // ... none seen so long now: pushes by the rules of before the mode too
+internal uint32_t g_sn_foe_t[PLAYER_SLOTS];   // ... the last look that saw one
+internal uint8_t g_sn_alone[PLAYER_SLOTS];    // ... none seen so long now: pushes by the rules of before the mode too
 internal int creep_mode(unsigned idx);   // creep.c
-internal int sn_stale(unsigned idx) { return creep_mode(idx) && !g_sn_alone[idx & 15]; }   // THE MODE's limits on pushes
+internal int sn_stale(unsigned idx) { return creep_mode(idx) && !g_sn_alone[pslot(idx)]; }   // THE MODE's limits on pushes
 #define SN_PUSH_WAIT 120000
 #define SN_CALL 240000           // THE CALL: how long the called gather before another call
 #define SN_PUSHES 6
@@ -106,14 +107,12 @@ internal int sn_stale(unsigned idx) { return creep_mode(idx) && !g_sn_alone[idx 
 #define SN_SCOUT_GIVE_UP 180000
 #define SN_SCOUT_REST 300000
 #define SN_RESCOUT 600000       // A LOOK AGAIN: a territory it doesn't hold, this long after a unit of its last stood in it
-#define SN_EB 512
 #define SN_FORM_IN 16            // A STANDING FORMATION: a soldier within this of its patch is the formation's (farther: the march there)
 #define SN_FORM_LOOK 60000       // ... looked for again after this
 #define SN_FORM_AGAIN 20000      // ... laid out again at most this often
-#define SN_FORM_MAX 512          // ... soldiers at rest a look
 #define SN_FC 256                // ... territories a player remembers a patch for
 enum { SNP_MAIN, SNP_SIEGE, SNP_AA, SNP_N };
-struct sn_unit { ee_unit *u; int id; short ter; uint8_t pool, scout, post; int8_t stance0; uint32_t order_t, since, wait_t, moved_t, stash_t, still_t; ivec2 to, still, look; };   // look: a patrol's patch (PATROLS; scout 3), since: taken then   // still: where it stood since still_t (A STUCK ORDER)   // stash_t: sent into a fortress then (THE RESERVE)   // wait_t: it waits for a group to march with since then (AS A GROUP)   // since: a scout's territory is its goal since then
+struct sn_unit { ee_unit *u; int id; short ter; uint8_t pool, scout, post; int8_t stance0; uint32_t order_t, since, wait_t, moved_t, stash_t, still_t, run_t; ivec2 to, still, look; };   // run_t: THE RIDE, at the Wonder since then   // look: a patrol's patch (PATROLS; scout 3), since: taken then   // still: where it stood since still_t (A STUCK ORDER)   // stash_t: sent into a fortress then (THE RESERVE)   // wait_t: it waits for a group to march with since then (AS A GROUP)   // since: a scout's territory is its goal since then
 #define SN_CITS 6                // THE BRIDGEHEAD: the citizens a push across takes along at most
 #define SN_BH 8                  // ... the buildings it lays by the beach (A BASE OVER THERE)
 #define SN_BH_JOIN 12            // ... a soldier new this near a production building of it joins the push
@@ -123,11 +122,12 @@ struct sn_unit { ee_unit *u; int id; short ter; uint8_t pool, scout, post; int8_
 #define SN_LAST_WEAK 20000       // ... judged less this long: called off
 #define SN_CALLED_OFF 600000     // ... then no push from that territory this long
 struct sn_bh { int kind, type, state, bid; ee_unit *b; ivec2 p; uint32_t t; };   // kind 0 a tower, 1 a Hospital, 2 a Temple, 3 a production building, 4 a Town Center (else a Settlement); state 0 to lay (t: since), 1 going up, 2 standing, 3 dropped or destroyed
-struct sn_push { short from, into; int on; uint32_t end_t; ivec2 at, mmid; int mn, mnear, start_n; uint32_t rg_t, rg_end, wc_t; ivec2 wc_at; int wc_n;   // REGROUP: gathering since rg_t (0: not), the last one ended at rg_end; HOLD AND CALL: held back at wc_at since wc_t (0: not), wc_n times so far;   // start_n: its soldiers when it set out (BEATEN); mn: its soldiers (no siege); mmid, mnear: the middle of their main body, how many there (THE SIEGE'S ESCORT, WITH THE MAIN BODY)
+struct sn_push { short from, into; int on; int aid; uint32_t aid_t;   // aid: A VASSAL'S AID - the vassal it goes to help (0: none), its enemies seen there last at aid_t
+                 uint32_t end_t; ivec2 at, mmid; int mn, mnear, start_n; uint32_t rg_t, rg_end, wc_t; ivec2 wc_at; int wc_n;   // REGROUP: gathering since rg_t (0: not), the last one ended at rg_end; HOLD AND CALL: held back at wc_at since wc_t (0: not), wc_n times so far;   // start_n: its soldiers when it set out (BEATEN); mn: its soldiers (no siege); mmid, mnear: the middle of their main body, how many there (THE SIEGE'S ESCORT, WITH THE MAIN BODY)
                  int esc, hands;   // A BREACH this look: its piece escorted (THE SIEGE'S ESCORT), its soldiers hitting it (HANDS AT THE WALL)
                  int aa_want, aa_go;   // WITH THE PUSH'S SKY: the anti-air it takes along, those sent with it this look
-                 int across, left, over, waves; unsigned from_land, to_land; ivec2 beach; uint32_t start_t, wave_t;   // waves: set out so far, wave_t: the next one waits for transports since then (ferry.c ONE WAVE AT A TIME); ACROSS: over the water - its lands, the beach; soldiers of it still on the land it left, and over on the other
-                 uint32_t way_t; int breach, round_, straight; ivec2 wall; uint32_t near_t, force_t, wait, hold_t; int near_d; ivec2 near_at;   // hold_t: THE CLEARED GROUND is held since then   // STUCK: near_d the nearest its middle came to near_at (squared), at near_t; force_t: a breach THE WAY did not find, since then; wait: before the next push from there (0: SN_PUSH_WAIT)   // THE WAY: looked at way_t; breach: a wall to bring down at `wall`; the walk round and through, in cells
+                 int across, left, over, waves, ships; unsigned from_land, to_land; ivec2 beach; uint32_t start_t, wave_t;   // ships: the transports of the wave setting out; waves: set out so far, wave_t: the next one waits for transports since then (ferry.c ONE WAVE AT A TIME); ACROSS: over the water - its lands, the beach; soldiers of it still on the land it left, and over on the other
+                 uint32_t way_t; int breach, round_, straight; ivec2 wall; uint32_t near_t, force_t, wait, hold_t; int near_d; uint32_t ride_t, ride_go; ivec2 ride_at, near_at, near_mm;   // THE RIDE: called at ride_t, off at ride_go (0: gathering at ride_at); near_mm: THE COUNTDOWN's STUCK: where its body was then; hold_t: THE CLEARED GROUND is held since then   // STUCK: near_d the nearest its middle came to near_at (squared), at near_t; force_t: a breach THE WAY did not find, since then; wait: before the next push from there (0: SN_PUSH_WAIT)   // THE WAY: looked at way_t; breach: a wall to bring down at `wall`; the walk round and through, in cells
                  struct ex_unit cit[SN_CITS]; int ncit, cits_want, nbh, sup_oc, recruits; struct sn_bh bh[SN_BH]; uint32_t bh_t, weak_t, judge_t; float judge_r; ivec2 sup_at; };   // THE BRIDGEHEAD: its citizens ashore, how many it takes along, its buildings, the last laid; THE LAST WORD: judged too weak since weak_t, last at judge_t (judge_r); THE SQUADRON AHEAD: the water off its beach, that sea
 // ACROSS (push_across, OFF): a push into a territory across the water - the ferry (ferry.c) carries its soldiers.
 // MEASURED 2026-11-18 (head-to-head, mirrored, 12 seeds, both sides expand_across without the outposts): soldiers -21.6
@@ -160,21 +160,40 @@ struct sn_push { short from, into; int on; uint32_t end_t; ivec2 at, mmid; int m
 // unit is on no tile and leaves the look's list; put off it is new to it - so the ferry hands its passengers back here
 // (sn_ferried) and a new one of them takes the push's territory as its station again
 #define SN_JOIN 128
-internal struct { int id; short ter; uint8_t scout; uint32_t t; } g_sn_join[16][SN_JOIN];
+internal struct { int id; short ter; uint8_t scout; uint32_t t; } g_sn_join[PLAYER_SLOTS][SN_JOIN];
 internal void sn_ferried(unsigned idx, ee_unit *u, int ter, int scout) {
     int k = 0;
     uint32_t now = game_time();
-    for (int j = 1; j < SN_JOIN; j++) if (g_sn_join[idx & 15][j].t < g_sn_join[idx & 15][k].t) k = j;
-    g_sn_join[idx & 15][k].id = unit_get_serial(u); g_sn_join[idx & 15][k].ter = (short)ter; g_sn_join[idx & 15][k].scout = (uint8_t)scout; g_sn_join[idx & 15][k].t = now ? now : 1;
+    for (int j = 1; j < SN_JOIN; j++) if (g_sn_join[pslot(idx)][j].t < g_sn_join[pslot(idx)][k].t) k = j;
+    g_sn_join[pslot(idx)][k].id = unit_get_serial(u); g_sn_join[pslot(idx)][k].ter = (short)ter; g_sn_join[pslot(idx)][k].scout = (uint8_t)scout; g_sn_join[pslot(idx)][k].t = now ? now : 1;
 }
 // SCOUTS ACROSS (expand_across): a scout whose next territory lies across the water asks the ferry (trip kind 4) - one
 // transport for it, a crossing that is no important one (ferry_safety: it waits for a safe sea)
 #define SN_SX 4
-internal struct { ee_unit *u; int id; unsigned from, to; ivec2 at; int ter; uint32_t t; } g_sn_sx[16][SN_SX];
+internal struct { ee_unit *u; int id; unsigned from, to; ivec2 at; int ter; uint32_t t; } g_sn_sx[PLAYER_SLOTS][SN_SX];
 struct sn_unit;
 internal void sn_rejoin(unsigned idx, struct sn_unit *m);
 internal int fy_push_transit(unsigned idx, int k);   // ferry.c: push k's soldiers the ferry has taken (to the shore, aboard)
 internal int fy_scouts_out(unsigned idx, short *ter, int max);   // ferry.c: the territories its scouts are under way to with a trip
+// A VASSAL'S AID (the player 2026-12-23, of taking a vassal others are fighting: "the ai taking on a vassal should be
+// aware that it has to devend its vassal"): the force knew its own land and the enemy's only - a vassal was drawn into its
+// lord's wars and stood in them alone (what helped allies before, ALLY AID, was the one force's and never measured). Every
+// look of a lord: the enemy soldiers in the territories its vassals have buildings in, as either of the two sees them
+// (a vassal tells its lord), against the vassal's own soldiers and defences there. More than the vassal can deal with
+// (under SN_AID to one): the territory of its own with the shortest way there - soldiers for a push, quiet, no push from
+// it, on the same land - sends them, as a push at the enemy soldiers there, judged together with the vassal's at SN_AID to
+// one (less than a push's own bar: the vassal's buildings are on its side, and waiting for more loses them), THE CALL with it.
+// What its own land needs stays: none is sent while a territory of its is being lost, and one with enemy soldiers in
+// it sends nobody (sn_calm). There they follow the enemy about the vassal's land. Over: no enemy there for
+// SN_AID_CLEAR, losing (SN_BACK), its own land being lost, no vassal of its any more. Over land only.
+// A lord that sends nobody is thought less of: diplo.c THE UNEQUAL BURDEN counts for a vassal's lord as for an ally.
+// "# stations: ... to the aid of" in the log.
+#define SN_AID 1.2f
+#define SN_AID_CLEAR 20000
+#define SN_AID_MOVED 8   // the enemy there this far from where they were: the push's place moves with it
+internal struct sn_aid { int foes, ter; ivec2 at; } g_sn_aid[PLAYER_SLOTS];   // this look's: by vassal
+internal int g_sn_aid_v;   // sn_judge: for a push to this vassal's aid (0: any other)
+internal unsigned g_sn_aids[PLAYER_SLOTS], g_sn_aided[PLAYER_SLOTS];   // pushes to a vassal's aid so far, over with the land clear
 internal struct sn_st {
     uint32_t t, log_t, scout_off, step_t;   // scout_off: no scouts before then; step_t: THE NEXT GOAL AT ONCE
     int n;
@@ -187,6 +206,7 @@ internal struct sn_st {
     unsigned regroups, guarded, nbjoins;   // REGROUP: so far; ON GUARD: set to guard so far; THE NEIGHBOURS JOIN: of the joins those
     float bu_own[SN_BU_N], bu_foe[SN_BU_N], bar, bu_room, bu_grow, bu_bal; uint32_t bu_t, bu_look, bu_wait; int bu_n; unsigned bu_holds;   // BUILD-UP: the samples (0 the newest), the last bar and what made it; sampled last at bu_t; PATIENCE: the last look, the time the bar held pushes back since the last one started; bu_holds: looks a territory was so held, so far
     unsigned wc_holds, wc_on, wc_vain, wc_called;   // HOLD AND CALL so far: pushes held back, gone on, over all the same; soldiers called
+    uint8_t agw[PR_T];   // THE ANTI-AIR'S GROUPS: the units each territory is to have, as of the last look
     unsigned aa_sent;   // WITH THE PUSH'S SKY so far: orders to anti-air units to go with a push
     unsigned pk_lost, pk_air, air_lost;   // ... its pushes' soldiers killed, by aircraft; all its soldiers killed by aircraft
     int aa_fr;   // ... this look: its anti-air given to the territories gathering for a push or pushing
@@ -194,21 +214,24 @@ internal struct sn_st {
     unsigned moved, orders, pushes, won, lost, scouted, looks, breaches, groups, grouped, demos, stale, formed, gates; int due;   // looks: scouts' goals inside their territory (THROUGH THE TERRITORY)   // gates: siege set at an enemy gate (SIEGE AT THE GATES)   // formed: formations laid out at rest (A STANDING FORMATION)   // due: territories a scout goes to (A LOOK AGAIN)   // stale: orders taken for dead (A STUCK ORDER)   // demos: soldiers set at an enemy wall (DEMOLITION)   // groups: orders to several at once, grouped: the soldiers in them
     int need_on; ivec2 need_at;   // where the force meets the enemy next (sn_need_at)
     ivec2 esc_at; uint32_t esc_t; int esc_n, esc_fight; unsigned escorts, quarantined, cured;   // quarantined, cured: QUARANTINE's so far   // AN ESCORT: whom it follows (where), asked last then, how many; soldiers given so far
+    uint32_t wg_t;    // THE COUNTDOWN: the force gathers since
+    int wout;         // ... ALL OUT: 1 + the Wonder's territory (0: not)
+    int wcount;       // ... the one whose countdown it has begun to gather for (1 + its territory)
     int call_there;   // TOGETHER, A CALL WHILE THEY COME: the most of the call's territory's soldiers there so far
     int call_r; uint32_t call_t; unsigned calls;   // THE CALL: the territory the others' soldiers gather in for a push, since then; calls so far
     uint8_t recall[PR_T]; unsigned recalls, opened;   // opened: ITS OWN WALL IN THE WAY's pieces taken down;   // THE CALL AFTER A LOST PUSH: that territory's push was lost, its next look calls first; calls so made
-} g_sn[16];
-internal struct sn_unit *g_sn_list[16]; internal int g_sn_lcap[16];   // THE LIST HAS NO LIMIT: each player's list, kept over a new game (its n 0)
+} g_sn[PLAYER_SLOTS];
+internal struct sn_unit *g_sn_list[PLAYER_SLOTS]; internal int g_sn_lcap[PLAYER_SLOTS];   // THE LIST HAS NO LIMIT: each player's list, kept over a new game (its n 0)
 // NO PUSH, AND WHY (the player 2026-12-02, at minute 210 of a stalemate: "yellow could clearly win if it actually
 // comitted, why is nobody making a move?" - 1,011 soldiers in its home territory, the last push 35 minutes before, and
 // the log said nothing): the last look's reason for each territory with SN_PUSH_MIN of the main force that did not
 // push, logged with the minute's "# stations:" line.
-internal struct { char s[768]; int o; } g_sn_np[16];
+internal struct { char s[768]; int o; } g_sn_np[PLAYER_SLOTS];
 #define SN_NOPUSH(fmt, ...) do { if (g_sn_np[idx].o < (int)sizeof g_sn_np[idx].s - 80) \
     g_sn_np[idx].o += snprintf(g_sn_np[idx].s + g_sn_np[idx].o, sizeof g_sn_np[idx].s - (size_t)g_sn_np[idx].o, " | %d (%d soldiers): " fmt, r, ac[r], __VA_ARGS__); } while (0)
-internal uint8_t g_sn_seen[16][PR_T];
-internal uint32_t g_sn_look[16][PR_T];   // A LOOK AGAIN: when a unit of its last stood in each territory (or a scout gave it up)
-internal uint32_t g_sn_dark_t[16][PR_T];   // A LOOK INSIDE: when a scout in it last found no ground there to explore
+internal uint8_t g_sn_seen[PLAYER_SLOTS][PR_T];
+internal uint32_t g_sn_look[PLAYER_SLOTS][PR_T];   // A LOOK AGAIN: when a unit of its last stood in each territory (or a scout gave it up)
+internal uint32_t g_sn_dark_t[PLAYER_SLOTS][PR_T];   // A LOOK INSIDE: when a scout in it last found no ground there to explore
 // a territory a scout goes to: never stood in, or with ground it hasn't explored (A LOOK INSIDE: explore.c - unless a
 // scout in it found none to reach in the last SN_RESCOUT) (2: those first), or one it doesn't hold not stood in for
 // SN_RESCOUT (1)
@@ -222,7 +245,7 @@ internal struct st_side g_sn_own;
 // TRAINING BY NEED's place with the game's computer player off (armies.c ar_need_pick: what to train is what adds most
 // against the enemy there): a push's building, else the middle of the enemy soldiers in the territory of its with the
 // most of them, else the enemy building it knows nearest the territory with the largest share. 0: none known.
-internal int sn_need_at(unsigned idx, ivec2 *at) { *at = g_sn[idx & 15].need_at; return g_sn[idx & 15].need_on; }
+internal int sn_need_at(unsigned idx, ivec2 *at) { *at = g_sn[pslot(idx)].need_at; return g_sn[pslot(idx)].need_on; }
 // AN ESCORT (the player 2026-11-16, agreeing to it: a prophet's strike, holy.c, with soldiers beside it): asked again
 // every look while it is wanted - n soldiers of the main force follow at (the prophet where it stands now), the
 // nearest of territories not pushing and with no enemy soldiers in them, marked as scouts (scout 2: no share, no push
@@ -259,9 +282,9 @@ internal ivec2 sn_hosp_tile(ivec2 h, int n) {
 #define SN_SICK_MIN 3
 #define SN_SICK_R 20
 #define SN_TEMPLE_R 9        // ... a Temple's reach from its middle (8 from its edge, without upgrades)
-internal void sn_escort(unsigned idx, ivec2 at, int n, int fight, uint32_t now) { struct sn_st *z = &g_sn[idx & 15]; z->esc_at = at; z->esc_n = n; z->esc_fight = fight; z->esc_t = now ? now : 1; }
+internal void sn_escort(unsigned idx, ivec2 at, int n, int fight, uint32_t now) { struct sn_st *z = &g_sn[pslot(idx)]; z->esc_at = at; z->esc_n = n; z->esc_fight = fight; z->esc_t = now ? now : 1; }
 internal int sn_escort_near(unsigned idx, ivec2 at, int r, int *given) {
-    struct sn_st *z = &g_sn[idx & 15];
+    struct sn_st *z = &g_sn[pslot(idx)];
     int nr = 0, n = 0;
     for (int i = 0; i < z->n; i++) {
         if (z->m[i].scout != 2 || !unit_same(z->m[i].u, z->m[i].id)) continue;   // by serial: holy.c asks between looks
@@ -275,7 +298,7 @@ internal int sn_prophet_escorted(unsigned idx) { int n = 0; sn_escort_near(idx, 
 // PROPHETS ACROSS (ferry.c): the escort on land (area_id's), up to max - aboard the prophet's transport with it; and the
 // escort kept while the prophet is aboard (holy.c asks nothing of it meanwhile)
 internal int sn_escort_units(unsigned idx, unsigned land, ee_unit **out, int max) {
-    struct sn_st *z = &g_sn[idx & 15];
+    struct sn_st *z = &g_sn[pslot(idx)];
     int n = 0;
     for (int i = 0; i < z->n && n < max; i++) {
         struct sn_unit *m = &z->m[i];   // by serial first: ferry.c asks between looks
@@ -284,12 +307,12 @@ internal int sn_escort_units(unsigned idx, unsigned land, ee_unit **out, int max
     }
     return n;
 }
-internal void sn_escort_keep(unsigned idx, uint32_t now) { struct sn_st *z = &g_sn[idx & 15]; if (z->esc_t) z->esc_t = now ? now : 1; }
+internal void sn_escort_keep(unsigned idx, uint32_t now) { struct sn_st *z = &g_sn[pslot(idx)]; if (z->esc_t) z->esc_t = now ? now : 1; }
 internal int sn_cmp(const void *a, const void *b);
 // what the stations have u for as of their last look (defence.c MUSTER): 0 a station or none, 1 a scout, 2 an escort,
 // 3 a patrol, 4 quarantined, 5 the creep's guard - z->m is sorted by serial at each look
 internal int sn_scout_of(unsigned idx, ee_unit *u) {
-    struct sn_st *z = &g_sn[idx & 15];
+    struct sn_st *z = &g_sn[pslot(idx)];
     struct sn_unit key = { .id = unit_get_serial(u) };
     struct sn_unit *o = z->n > 0 ? sim_bsearch(&key, z->m, (size_t)z->n, sizeof *z->m, sn_cmp) : NULL;
     return o && o->id == unit_get_serial(u) ? o->scout : 0;
@@ -452,13 +475,13 @@ internal int g_sn_bu = 1, g_v_sn_bu = -1;   // [autotest] v_push_buildup: 0 the 
 #define PUSH_BUILDUP(idx) PV(idx, g_v_sn_bu, g_sn_bu)
 internal float sn_lin(float x, float x0, float x1) { return x <= x0 ? 0.0f : x >= x1 ? 1.0f : (x - x0) / (x1 - x0); }
 internal float sn_bar(ee_player *pl, unsigned idx, struct sn_st *z, int nn, uint32_t now) {
-    float own = 0, foe[16] = { 0 }, top = 0;
+    float own = 0, foe[PLAYER_SLOTS] = { 0 }, top = 0;
     for (int i = 0; i < nn; i++) if (z->m[i].pool != SNP_AA) own += unit_power(z->m[i].u);
-    struct intel *in = &g_intel[idx & 15];
+    struct intel *in = &g_intel[pslot(idx)];
     for (int k = 0; k < in->n; k++)
-        if (in->r[k].kind == 1 && in->now - in->r[k].t <= 600000 && in->r[k].owner > 0 && in->r[k].owner < 16)
+        if (in->r[k].kind == 1 && in->now - in->r[k].t <= 600000 && in->r[k].owner > 0 && in->r[k].owner < PLAYER_SLOTS)
             foe[in->r[k].owner] += (float)in->r[k].hp * in->r[k].att;
-    for (int j = 1; j < 16; j++) {
+    for (int j = 1; j < PLAYER_SLOTS; j++) {
         void *pj = game_player(j);
         if (pj && is_enemy(pl, pj) && foe[j] > top) top = foe[j];
     }
@@ -705,8 +728,11 @@ internal int sn_ram_at(ee_player *pl, ee_unit *u) {
     return class_is_building(f);
 }
 // the rams of territory r at the building nearest their middle: how many sent; done[] marks those it orders and those
-// at a building already (RAMS WITH THE SOLDIERS: the stations leave them there). pushing: r's push is on.
-internal int sn_rams(ee_player *pl, unsigned idx, struct sn_st *z, int nn, int r, int pushing, uint8_t *done, uint32_t now) {
+// at a building already (RAMS WITH THE SOLDIERS: the stations leave them there). pushing: r's push is on. wu: the Wonder
+// that push goes for (NULL none) - with its soldiers at it the rams' before any tower, those at another building too
+internal int sn_way_piece(ee_player *pl, ivec2 from, ivec2 to, ee_unit **first_, ivec2 *at);   // ITS OWN WALL IN THE WAY
+internal int sn_attack_piece(ee_player *pl, ee_unit *u, ee_unit *target);   // below
+internal int sn_rams(ee_player *pl, unsigned idx, struct sn_st *z, int nn, int r, int pushing, ee_unit *wu, uint8_t *done, uint32_t now) {
     static int *ri, ri_cap;
     static ivec2 *sp; static int sp_cap;   // RAMS WITH THE SOLDIERS: the soldiers' tiles
     static ee_unit **on; static int on_cap;
@@ -741,9 +767,11 @@ internal int sn_rams(ee_player *pl, unsigned idx, struct sn_st *z, int nn, int r
         float rg, at;
         int dfc = defence_stats(it.u, &rg, &at), d = ivec2_dist2(q, c) - (dfc ? 1 << 22 : 0), esc = 0;   // a defence first
         for (int k = 0; k < non; k++) if (on[k] == it.u) { d -= 1 << 20; break; }   // ... then the one rams are on
+        if (it.u == wu) d -= 1 << 24;   // the Wonder
         if (d >= bd) continue;
         if (with) for (int k = 0; k < ns && esc < SN_SIEGE_ESCORT; k++) esc += ivec2_dist2(sp[k], q) <= SN_RAM_ESC * SN_RAM_ESC;
         if (esc < SN_SIEGE_ESCORT) {   // alone: as RAMS AT THE TOWERS
+            if (it.u == wu) continue;
             if (pushing || nl < SN_RAM_MIN) continue;
             if (with ? sn_ram_foes(pl, q, SN_RAM_SAFE) : raiders_known(pl, q, SN_RAM_SAFE)) continue;
         }
@@ -751,18 +779,34 @@ internal int sn_rams(ee_player *pl, unsigned idx, struct sn_st *z, int nn, int r
     }
     if (!best) return 0;
     unsigned land = area_id(unit_get_tile(best), 2);
+    // BEHIND A WALL (2026-12-17, the Wonder walled in): twelve rams sent every 6 s for a minute at a tower inside the ring,
+    // none of them ever there - they go at an enemy's wall in their way first
+    ee_unit *piece = NULL;
+    ivec2 pat = iv2(0, 0), lead = c;
+    for (int k = 0, ld = 0x7FFFFFFF; k < nr; k++) {
+        ivec2 q = unit_get_tile(z->m[ri[k]].u);
+        if (area_id(q, 2) == land && ivec2_dist2(q, unit_get_tile(best)) < ld) { ld = ivec2_dist2(q, unit_get_tile(best)); lead = q; }
+    }
+    if (sn_way_piece(pl, lead, unit_get_tile(best), &piece, &pat) != 1 || unit_get_owner(piece) == pl || !seen_by(piece, pl)) piece = NULL;
     int sent = 0;
     for (int k = 0; k < nr; k++) {
         struct sn_unit *m = &z->m[ri[k]];
         if (area_id(unit_get_tile(m->u), 2) != land) continue;
         done[ri[k]] = 1;
-        if (sn_ram_at(pl, m->u)) continue;   // at a building already
+        ee_goal *cg = unit_get_goal(m->u);
+        if (piece) {
+            ee_unit *tg = cg && goal_is_attack(cg) ? goal_get_target(cg) : NULL;
+            int at = tg && unit_alive(tg) && unit_get_type_data(tg) && is_wall(unit_type_id(tg)) && ivec2_dist2(unit_get_tile(tg), pat) <= 6 * 6;   // at a piece by it: till it is down
+            if (!at && sn_attack_piece(pl, m->u, piece)) { m->order_t = now ? now : 1; m->to = pat; m->wait_t = 0; z->orders++; sent++; }
+            continue;
+        }
+        if (best == wu ? cg && goal_is_attack(cg) && goal_get_target(cg) == wu : sn_ram_at(pl, m->u)) continue;   // at a building already
         ee_goal *g = goal_attack(m->u, best);
         if (g && unit_goal(m->u, g, 0, 0x1F40)) { m->order_t = now ? now : 1; m->to = unit_get_tile(best); m->wait_t = 0; z->orders++; sent++; }
     }
-    if (sent && g_log) log_locked("# stations: P%u at %.1f min: %d rams of territory %d at the enemy's %s (type %d) at %d,%d%s%s\n", idx, now / 60000.0, sent, r,
-                                  bd < -(1 << 21) ? "defence" : "building", unit_type_id(best), unit_get_x(best), unit_get_y(best),
-                                  besc ? ", with its soldiers" : "", pushing ? " (pushing)" : "");
+    if (sent && g_log) log_locked("# stations: P%u at %.1f min: %d rams of territory %d at the enemy's %s (type %d) at %d,%d%s%s%s\n", idx, now / 60000.0, sent, r,
+                                  best == wu ? "Wonder" : bd < -(1 << 21) ? "defence" : "building", unit_type_id(best), unit_get_x(best), unit_get_y(best),
+                                  besc ? ", with its soldiers" : "", pushing ? " (pushing)" : "", piece ? " - the wall in their way first" : "");
     return sent;
 }
 #define SN_RES_ODDS 3           // ... unless its soldiers stationed there are this many times as many
@@ -787,6 +831,68 @@ internal int sn_rams(ee_player *pl, unsigned idx, struct sn_st *z, int nn, int r
 #define SN_TARGETS 32
 #define SN_TARGET_AT 8
 #define SN_DEFEND 40
+// THE COUNTDOWN (wonders.c: an enemy side's Wonders win in so many seconds): every push goes straight into the territory of
+// the Wonder picked - over whatever lies between, across the water without a look first -, those elsewhere on its land are
+// called off, and what a push needs at its start and while it fights falls with the time left (wn_bar): wbar below 1 no
+// holding back for more (HOLD AND CALL), at 0 the territories with enemies beside them send theirs too. Within
+// SN_WONDER_AT of it the soldiers go at the Wonder itself, those fighting a unit aside.
+// TOGETHER: until wbar is 0 one push at a time, the whole force: all its quiet territories give theirs (THE CALL, no
+// half kept) to the one with the shortest way to the Wonder, and the push starts from there once half of them are there,
+// enemies beside it or not, and they are a third of its main force on that land - the first try, each from where it
+// stood, went strung out over 100 tiles of the enemy's towns and was worn down in pieces, 59 tiles short of it. They
+// gather for SN_WONDER_CALL at most (a territory 80 tiles away from most of them: 4 minutes let the shares take them back).
+// Its way can lead far round: STUCK is a push whose main body has not moved SN_WONDER_MOVE tiles, however far it is, and
+// it isn't called off for it (a body of 200 held by the enemy's army was, and that territory waited 10 minutes): every
+// order is given again. Regrouping SN_WONDER_GAP apart. ALL OUT: while it runs its soldiers are committed (stage.c
+// stage_committed: the wounded fight on, nothing holds them back).
+#define SN_WONDER_AT 14
+#define SN_WONDER_CALL 480000
+#define SN_WONDER_MOVE 8
+#define SN_WONDER_GAP 150000
+// THE RIDE (the player 2026-12-16, "yes, work on the answer to enemy wonders"): the push at the Wonder fights its way
+// there and wears out on the towns before it - it never touched one. With the way open to its body (an enemy's wall in it:
+// a breach first) its fast soldiers (cavalry) leave it together while the others keep the enemy busy: they gather at
+// its body, ride past everything (a walk, over every other order: claims.c, else counter-fire took them off it 25-60
+// tiles short), and hit the Wonder alone - 30 heavy cavalry bring one of 3500 hit points down in 45 s. Another ride
+// with the fresh ones every SN_RIDE_EVERY.
+// MEASURED 2026-12-16 (zz_drip, the 30 minutes given: tests/scenarios/wonders.eeai, countdowns broken): without it 0 of 6;
+// with it 9 of 16 (5 of 6, then 4 of 10), between minute 10 and 20 of the countdown. The whole force walking past everything 0 of 6 (worse losses), rides of 30 that
+// set out as they were, no claim 0 of 6. The weaker side against the stronger one's Wonders (wonders_far.eeai): 0 of 6
+// all ways - the towers there kill the riders 20 tiles before it; foot soldiers along (90) and breaking the walls the
+// ride met helped neither (3 of 6 near, 0 of 6 far).
+#define SN_RIDE_SPEED 0.7f     // its soldiers at least this fast
+#define SN_RIDE_N 60           // ... this many of them
+#define SN_RIDE_LATE 30        // ... in the last SN_RIDE_HURRY s, or within SN_RIDE_NEAR of the Wonder; in the last SN_RIDE_LAST SN_RIDE_FEW
+#define SN_RIDE_FEW 5
+#define SN_RIDE_HURRY 300
+#define SN_RIDE_LAST 120
+#define SN_RIDE_NEAR 40
+#define SN_RIDE_FROM 90        // no farther than this from the Wonder
+#define SN_RIDE_BODY 30        // the riders within this of the push's body
+#define SN_RIDE_HP 50          // ... with this percent of their hit points
+#define SN_RIDE_FIGHT 14       // enemies this near the body: it is in its fight
+#define SN_RIDE_GATHER 10      // 7 of 10 riders this near the start, or SN_RIDE_MUSTER: off
+#define SN_RIDE_MUSTER 40000
+#define SN_RIDE_EVERY 90000
+#define SN_RIDE_END 360000     // a rider is the push's again after this
+// the way from territory to over the land's territories to each (their middles' distances added up; 1e9: none)
+internal void sn_ways(int to, int n, float *d) {
+    static uint8_t done[PR_T];
+    for (int i = 0; i < n; i++) { d[i] = 1e9f; done[i] = 0; }
+    if (to >= 0 && to < n) d[to] = 0;
+    for (;;) {
+        int b = -1;
+        for (int i = 0; i < n; i++) if (!done[i] && d[i] < 1e9f && (b < 0 || d[i] < d[b])) b = i;
+        if (b < 0) return;
+        done[b] = 1;
+        for (int k = 0; k < g_ter.t[b].nbn; k++) {
+            unsigned o = g_ter.nb[g_ter.t[b].nb0 + k].to;
+            if (o >= (unsigned)n || g_ter.t[o].water) continue;
+            float w = d[b] + sqrtf((float)ivec2_dist2(g_ter.t[b].c, g_ter.t[o].c));
+            if (w < d[o]) d[o] = w;
+        }
+    }
+}
 // the first attack target in territory r (-1 none)
 internal int sn_target_in(const struct scen_target *st, int nst, int r) {
     for (int i = 0; i < nst; i++) if (!st[i].defend && ter_near(st[i].at.x, st[i].at.y) == (unsigned)r) return i;
@@ -826,6 +932,8 @@ internal int sn_way(ee_player *pl, unsigned idx, ivec2 from, ivec2 to, ivec2 *wa
 // take one (as defence.c NOTHING SHUT IN frees a pocket), else the piece taken down, and its tile kept open for good
 // (territories.c's gaps: the border walls and spentwalls.c's mending leave it, kept over a load). An enemy's: the
 // breach as before. One piece a look.
+// AN ENEMY'S GATE (2026-12-17, the Wonders walled in): the reach map has every gate's tiles walkable, whoever it opens to,
+// and the search took that for an open way - a ring with a gate in it had no piece to breach from any side.
 #define SN_OPEN_COST 60
 #define SN_OPEN_PAD 48
 // the search: -1 no way found (the reach map not ready, the box too small), 0 a way with no piece on it, 1 one - the
@@ -853,9 +961,9 @@ internal int sn_way_piece(ee_player *pl, ivec2 from, ivec2 to, ee_unit **first_,
         if (o != pl && !is_enemy(pl, o)) continue;   // an ally's: as the ground counts it
         if (o == pl && unit_type_get_class_id(it.td) == CLS_GATE) continue;   // its own gate opens to its soldiers
         ivec2 q = unit_get_tile(it.u);
-        if (q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1 && g_reach.walk[q.y * size + q.x] != 1) piece[(q.y - y0) * w + q.x - x0] = it.u;
+        if (q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1 && (g_reach.walk[q.y * size + q.x] != 1 || unit_type_get_class_id(it.td) == CLS_GATE)) piece[(q.y - y0) * w + q.x - x0] = it.u;
     }
-#define SN_OK(x, y) ((x) >= x0 && (x) <= x1 && (y) >= y0 && (y) <= y1 && (g_reach.walk[(y) * size + (x)] == 1 || (g_reach.walk[(y) * size + (x)] == 2 && !piece[((y) - y0) * w + (x) - x0])))
+#define SN_OK(x, y) ((x) >= x0 && (x) <= x1 && (y) >= y0 && (y) <= y1 && g_reach.walk[(y) * size + (x)] && !piece[((y) - y0) * w + (x) - x0])
     for (int i = 0; i < nt; i++) dist[i] = 0x7FFFFFFF;
     int nh = 0, s0 = (from.y - y0) * w + from.x - x0, goal = -1;
     dist[s0] = 0; prev[s0] = -1; hkey[nh] = 0; heap[nh++] = s0;
@@ -964,6 +1072,107 @@ internal int sn_order(struct sn_st *z, struct sn_unit *m, int k, ivec2 d, int fi
     z->orders++;
     return 1;
 }
+// THE ANTI-AIR'S GROUPS (defence.c APART AND ON WHEELS, bit 2; the player 2026-12-19). What no push takes stood by ones
+// and twos in every territory it has buildings in, at the soldiers' rally, whatever was bombed. Now it stands in groups
+// of SN_AG_N, each where the most buildings within SN_AG_REACH of it have no group yet, round the town's middle, its
+// units apart as the guns are (a bomb's reach 1.5 tiles, an atomic one's 3.5). Aircraft over one of its places (its drop
+// sites: defence.c aa_raids, up to 45 s after the last was seen) call the nearest units within SN_AG_REACH on that land,
+// by how much flies there - SN_AG_N and one for each 2 fighters' worth -, round that place; then back to their stations.
+// Not into a territory being lost. A bomber is faster than they are: the raid's first run meets the guns and the group
+// that stands there, the next ones the groups called.
+#define SN_AG_N 4
+#define SN_AG_REACH 45
+#define SN_AG_MAX 256
+internal ivec2 sn_ag_spot(ivec2 c, int k) {   // the k-th place round c: a sunflower's, 4 tiles and more apart, the first 5 from it
+    float a = (float)k * 2.39996f, r = 5.0f + 2.4f * sqrtf((float)k);
+    return iv2(c.x + (int)lroundf(r * cosf(a)), c.y + (int)lroundf(r * sinf(a)));
+}
+internal int sn_ag_go(struct sn_st *z, struct sn_unit *m, ivec2 c, int k, int call, uint32_t now) {   // to its place there, if it isn't on its way or standing by it
+    ivec2 raw = sn_ag_spot(c, k), p = unit_get_tile(m->u);
+    if (m->order_t && ivec2_dist2(m->to, raw) <= 4 * 4) {
+        if (ivec2_dist2(p, m->to) <= 4 * 4) return 0;
+        if (now - m->order_t <= SN_REORDER || !sn_idle(z, m, now)) return 0;
+    } else if (call && m->order_t && now - m->order_t < 3000) return 0;
+    unsigned land = area_id(p, 2);
+    ivec2 to = c;
+    int ok = 0;
+    for (int r = 0; r <= 3 && !ok; r++)
+        for (int x = -r; x <= r && !ok; x++)
+            for (int y = -r; y <= r && !ok; y++) {
+                ivec2 q = iv2(raw.x + x, raw.y + y);
+                if ((abs(x) != r && abs(y) != r) || area_id(q, 2) != land || !ld_tile_free(q)) continue;
+                to = q; ok = 1;
+            }
+    if (!sn_order(z, m, AR_JIT / 2 * AR_JIT + AR_JIT / 2, to, 1, now)) return 0;
+    m->to = ok ? to : raw;   // (no free tile by it: not asked again for this place)
+    return 1;
+}
+internal unsigned g_sn_agc[PLAYER_SLOTS], g_sn_ago[PLAYER_SLOTS];   // so far: units called, orders
+// the groups' stations: tca for free units
+internal void sn_ag_share(const struct sn_st *z, const struct tv_st *s, int n, int nfree, const ivec2 *rally, int *tca) {
+    static short h[PR_T]; static float w[PR_T]; static unsigned land[PR_T]; static int have[PR_T];
+    int nh = 0, ng = (nfree + SN_AG_N / 2) / SN_AG_N;
+    if (ng < 1) ng = 1;
+    memset(tca, 0, (size_t)n * sizeof *tca);
+    memset(have, 0, (size_t)n * sizeof *have);
+    for (int i = 0; i < z->n; i++) if (z->m[i].pool == SNP_AA && !z->m[i].scout && z->m[i].ter >= 0 && z->m[i].ter < n) have[z->m[i].ter]++;
+    for (int r = 0; r < n; r++) {
+        if (g_ter.t[r].water || s->t[r].role == TVR_NONE || s->t[r].state == TV_UNSAFE || !s->t[r].bld) continue;
+        h[nh] = (short)r; land[nh] = area_id(rally[r], 2); w[nh++] = (float)(s->t[r].bld < SN_AA_BLD ? s->t[r].bld : SN_AA_BLD);
+    }
+    if (!nh) return;
+    for (int g = 0; g < ng; g++) {
+        int b = -1; float bs = 0;
+        for (int i = 0; i < nh; i++) {
+            float sc = 0;
+            for (int j = 0; j < nh; j++) {
+                if (land[i] != land[j]) continue;
+                float d = sqrtf((float)ivec2_dist2(rally[h[i]], rally[h[j]]));
+                if (d < SN_AG_REACH) sc += w[j] * (1.0f - d / SN_AG_REACH);
+            }
+            if (have[h[i]] >= SN_AG_N / 2) sc *= 1.8f;   // a group stands there: it stays but for a place much better
+            if (b < 0 || sc > bs) { b = i; bs = sc; }
+        }
+        int k = nfree / ng + (g < nfree % ng);
+        tca[h[b]] += k;
+        for (int j = 0; j < nh; j++) {
+            float d = sqrtf((float)ivec2_dist2(rally[h[b]], rally[h[j]]));
+            if (land[j] == land[b] && d < SN_AG_REACH) w[j] *= 0.3f + 0.7f * d / SN_AG_REACH;
+        }
+    }
+}
+// the calls: at[] the place round which the unit in[] (an index in z->m) goes, its number there; how many
+internal int sn_ag_calls(unsigned idx, struct sn_st *z, int n, short *in, ivec2 *at, short *no, uint32_t now) {
+    int nc = 0;
+    if (!AA_WHEELS(idx)) return 0;
+    static uint8_t took[SN_AG_MAX]; static int au[SN_AG_MAX];
+    int na = 0;
+    for (int i = 0; i < z->n && na < SN_AG_MAX; i++) {
+        const struct sn_unit *m = &z->m[i];
+        if (m->pool != SNP_AA || m->scout || m->ter < 0 || m->ter >= n) continue;
+        int pushing = 0;
+        for (int k = 0; k < SN_PUSHES; k++) pushing |= z->push[k].on && z->push[k].from == m->ter;
+        if (!pushing) { took[na] = 0; au[na++] = i; }
+    }
+    for (int q = 0; q < g_aa_rd[idx].n; q++) {
+        const struct aa_raid *r = &g_aa_rd[idx].rd[q];
+        if (now < r->t || now - r->t > AA_RAID_KEEP || tv_unsafe(idx, r->p.x, r->p.y)) continue;
+        int want = SN_AG_N + (int)(r->w / 2);
+        unsigned land = area_id(r->p, 2);
+        for (int k = 0; k < want && nc < SN_AG_MAX; k++) {
+            int b = -1, bd = SN_AG_REACH * SN_AG_REACH;
+            for (int j = 0; j < na; j++) {
+                if (took[j]) continue;
+                ivec2 p = unit_get_tile(z->m[au[j]].u);
+                int d = ivec2_dist2(p, r->p);
+                if (d < bd && area_id(p, 2) == land) { b = j; bd = d; }
+            }
+            if (b < 0) break;
+            took[b] = 1; in[nc] = (short)au[b]; at[nc] = r->p; no[nc++] = (short)k;
+        }
+    }
+    return nc;
+}
 // COAST BATTERIES ([ai_base] coast_siege until 2026-11-29, on since - a head-to-head on Small Islands level, the player's
 // call; the player 2026-11-20: "front
 // sea giving territoeries bordering it an coast modifer? (slightly incresed demand for siege, and siege gets placed on
@@ -996,9 +1205,10 @@ internal int sn_order(struct sn_st *z, struct sn_unit *m, int k, ivec2 d, int fi
 #define SN_COAST_EVERY 20000u
 #define SN_COAST_KEEP 1.5f   // STEADY: a battery's coast this much more worth while it still is one
 struct sn_battery { short ter, sea; uint8_t hot; ivec2 post; };
-internal struct { int n, n0; struct sn_battery b[SN_COAST_MAX], b0[SN_COAST_MAX]; uint32_t train_t, log_t, fnd_t, fnd_b_t; unsigned trained, posted, makers; ee_unit *fnd; int fnd_id; } g_snc[16];   // b0: the last look's; fnd: the Siege Factory it laid
+struct sn_maker { uint32_t train_t, fnd_t, fnd_b_t; unsigned trained, makers; ee_unit *fnd; int fnd_id; };   // siege ordered beside the army's: the last order, fnd: the Siege Factory it laid
+internal struct { int n, n0; struct sn_battery b[SN_COAST_MAX], b0[SN_COAST_MAX]; uint32_t log_t; unsigned posted; struct sn_maker mk; } g_snc[PLAYER_SLOTS];   // b0: the last look's
 internal int sn_coast_at(unsigned idx, int r, ivec2 *post) {   // territory r is a battery: its post
-    for (int k = 0; k < g_snc[idx & 15].n; k++) if (g_snc[idx & 15].b[k].ter == r) { *post = g_snc[idx & 15].b[k].post; return 1; }
+    for (int k = 0; k < g_snc[pslot(idx)].n; k++) if (g_snc[pslot(idx)].b[k].ter == r) { *post = g_snc[pslot(idx)].b[k].post; return 1; }
     return 0;
 }
 internal unsigned sn_land_of(int r, ivec2 rally);   // below
@@ -1054,17 +1264,52 @@ internal void sn_coast_plan(unsigned idx, const struct tv_st *s, int n, const in
         C->log_t = now ? now : 1;
         char b[200] = "";
         for (int k = 0; k < C->n; k++) { size_t l = strlen(b); snprintf(b + l, sizeof b - l, " | territory %d, post %d,%d (sea %d%s)", C->b[k].ter, C->b[k].post.x, C->b[k].post.y, C->b[k].sea, C->b[k].hot ? ", threatened" : ""); }
-        log_locked("# stations: P%u at %.1f min: coast batteries %d%s; so far siege ordered for them %u, posted %u, makers laid %u\n", idx, now / 60000.0, C->n, b, C->trained, C->posted, C->makers);
+        log_locked("# stations: P%u at %.1f min: coast batteries %d%s; so far siege ordered for them %u, posted %u, makers laid %u\n", idx, now / 60000.0, C->n, b, C->mk.trained, C->posted, C->mk.makers);
     }
+}
+// n siege of type best (0: no building makes it now) ordered by at; any: the one it could train with a building that
+// makes it - that building laid then. what: for the log, "have of want"
+internal void sn_siege_order(ee_player *pl, unsigned idx, struct sn_maker *K, int best, int any, int have, int want, ivec2 at, const char *what, uint32_t now) {
+    void *cm = player_get_civ_mgr(pl), *um = cm ? civ_mgr_get_unit_mgr(cm) : NULL;
+    ee_build_mgr *bm = cm ? civ_mgr_get_build_mgr(cm) : NULL;
+    // nothing makes it (the sea opponent's games: no Siege Factory in any, no siege all game): the building laid by
+    // itself, builders kept on it, as the strong anti-air's maker (defence.c)
+    ee_unit *f = unit_same(K->fnd, K->fnd_id) && unit_get_owner(K->fnd) == pl ? K->fnd : NULL;
+    if (f && (unit_is_built(f) || now - K->fnd_t > 300000)) f = NULL;
+    if (f && now - K->fnd_b_t >= 15000) { K->fnd_b_t = now ? now : 1; bk_builders(pl, f, 3); }
+    K->fnd = f;
+    if (!best && any && !f && bm && um) {
+        int prod = aa_producer(pl, any), have_b = 0, busy = 0;
+        if (prod) am_bld(um, prod, &have_b, &busy);
+        int pay = prod && !have_b && prio_buildable(pl, prod) && !prio_refuses(pl, prod);
+        for (int r = 2; pay && r < 7; r++) pay &= unit_cost(pl, prod, r) <= player_get_stock(pl, r);
+        ivec2 spot[1];
+        if (pay && aa_block_at(pl, prod, build_mgr_get_base(bm), 1, spot, 16)) {
+            ee_unit *nf = lay_foundation(pl, prod, spot[0].x, spot[0].y);
+            if (nf) {
+                K->fnd = nf; K->fnd_id = unit_get_serial(nf); K->fnd_t = K->fnd_b_t = now ? now : 1; K->makers++;
+                bk_builders(pl, nf, 3);
+                if (g_log) log_locked("# stations: P%u at %.1f min: %s - a type %d laid out at %d,%d to make type %d\n", idx, now / 60000.0, what, prod, spot[0].x, spot[0].y, any);
+            }
+        }
+    }
+    if (!best || !um) return;
+    int req[4] = { best, want - have < 5 ? want - have : 5, 0, 0 };
+    unsigned got = 0;
+    g_priority_mil = 1;
+    train_near(um, req, at, &got);   // TRAINED WHERE WANTED (econ.c)
+    g_priority_mil = 0;
+    K->trained += got;
+    if (g_log && got) log_locked("# stations: P%u at %.1f min: %s - %u of type %d ordered (%d of %d there and queued)\n", idx, now / 60000.0, what, got, best, have, want);
 }
 internal void sn_coast_train(ee_player *pl, unsigned idx, int have, uint32_t now) {
     typeof(&g_snc[0]) C = &g_snc[idx];
     int want = 0;
     for (int k = 0; k < C->n; k++) want += C->b[k].hot ? SN_COAST_N : 0;
-    if (!want || (C->train_t && now >= C->train_t && now - C->train_t < SN_COAST_EVERY)) return;
+    if (!want || (C->mk.train_t && now >= C->mk.train_t && now - C->mk.train_t < SN_COAST_EVERY)) return;
     have += ar_queued(pl, UTR_SIEGE);
     if (have >= want) return;
-    C->train_t = now ? now : 1;
+    C->mk.train_t = now ? now : 1;
     int best = 0, any = 0;   // any: the one it could train with a building that makes it
     float bs = 0, ba = 0;
     for (int t = 0; t < G_TYPES_N; t++) {
@@ -1076,39 +1321,93 @@ internal void sn_coast_train(ee_player *pl, unsigned idx, int have, uint32_t now
         if (v > ba) { ba = v; any = t; }
         if (ap_trains_now(pl, t) && v > bs) { bs = v; best = t; }
     }
-    void *cm = player_get_civ_mgr(pl), *um = cm ? civ_mgr_get_unit_mgr(cm) : NULL;
-    ee_build_mgr *bm = cm ? civ_mgr_get_build_mgr(cm) : NULL;
-    // nothing makes it (the sea opponent's games: no Siege Factory in any, no siege all game): the building laid by
-    // itself, builders kept on it, as the strong anti-air's maker (defence.c)
-    ee_unit *f = unit_same(C->fnd, C->fnd_id) && unit_get_owner(C->fnd) == pl ? C->fnd : NULL;
-    if (f && (unit_is_built(f) || now - C->fnd_t > 300000)) f = NULL;
-    if (f && now - C->fnd_b_t >= 15000) { C->fnd_b_t = now ? now : 1; bk_builders(pl, f, 3); }
-    C->fnd = f;
-    if (!best && any && !f && bm && um) {
-        int prod = aa_producer(pl, any), have_b = 0, busy = 0;
-        if (prod) am_bld(um, prod, &have_b, &busy);
-        int pay = prod && !have_b && prio_buildable(pl, prod) && !prio_refuses(pl, prod);
-        for (int r = 2; pay && r < 7; r++) pay &= unit_cost(pl, prod, r) <= player_get_stock(pl, r);
-        ivec2 spot[1];
-        if (pay && aa_block_at(pl, prod, build_mgr_get_base(bm), 1, spot, 16)) {
-            ee_unit *nf = lay_foundation(pl, prod, spot[0].x, spot[0].y);
-            if (nf) {
-                C->fnd = nf; C->fnd_id = unit_get_serial(nf); C->fnd_t = C->fnd_b_t = now ? now : 1; C->makers++;
-                bk_builders(pl, nf, 3);
-                if (g_log) log_locked("# stations: P%u at %.1f min: battery siege - a type %d laid out at %d,%d to make type %d\n", idx, now / 60000.0, prod, spot[0].x, spot[0].y, any);
-            }
+    ivec2 at = iv2(-1, -1);   // by the first threatened battery's post
+    for (int k = 0; k < C->n && at.x < 0; k++) if (C->b[k].hot) at = C->b[k].post;
+    sn_siege_order(pl, idx, &C->mk, best, any, have, want, at, "battery siege", now);
+}
+// THE RING ROUND A WONDER: the ground within SN_RING_BOX of it with an open way to it - no wall, no enemy's gate it has seen
+// between; out: that ground goes on past the box, wall: a wall bounds it. Walled in: not out and a wall
+#define SN_RING_BOX 60
+internal struct { ivec2 o; int out, wall; uint8_t in[(2 * SN_RING_BOX + 1) * (2 * SN_RING_BOX + 1)]; } g_wring;
+internal void sn_ring_fill(ee_player *pl, ivec2 wat) {
+    enum { W = 2 * SN_RING_BOX + 1 };
+    static int q[W * W];
+    int size = g_reach.size, n = 0, ox = wat.x - SN_RING_BOX, oy = wat.y - SN_RING_BOX;
+    memset(&g_wring, 0, sizeof g_wring);   // in: 1 open, 2 a wall or gate
+    g_wring.o = iv2(ox, oy);
+    if (!rm_ready() || size <= 0) { g_wring.out = 1; return; }
+    for (struct grid_it it = grid_it_box(wat.x, wat.y, SN_RING_BOX, 1); grid_it_next(&it); ) {
+        ee_player *o = unit_get_owner(it.u);
+        int gate = unit_type_get_class_id(it.td) == CLS_GATE;
+        if (!unit_alive(it.u) || !(gate || is_wall(unit_type_get_id(it.td))) || !o || player_get_index(o) <= 0 || (gate && !is_enemy(pl, o)) || !seen_by(it.u, pl)) continue;
+        ivec2 t = unit_get_tile(it.u);
+        int x = t.x - ox, y = t.y - oy;
+        if (x >= 0 && y >= 0 && x < W && y < W) g_wring.in[y * W + x] = 2;
+    }
+#define RING_FREE(c, r) ((c) >= 0 && (r) >= 0 && (c) < W && (r) < W && g_wring.in[(r) * W + (c)] != 2 && (c) + ox >= 0 && (r) + oy >= 0 && (c) + ox < size && (r) + oy < size && g_reach.walk[((r) + oy) * size + (c) + ox])
+    for (int y = SN_RING_BOX - 3; y <= SN_RING_BOX + 3; y++)
+        for (int x = SN_RING_BOX - 3; x <= SN_RING_BOX + 3; x++)
+            if ((x - SN_RING_BOX) * (x - SN_RING_BOX) + (y - SN_RING_BOX) * (y - SN_RING_BOX) <= 13 && RING_FREE(x, y)) { g_wring.in[y * W + x] = 1; q[n++] = y * W + x; }
+    for (int i = 0; i < n; i++) {
+        int cx = q[i] % W, cy = q[i] / W;
+        g_wring.out |= cx == 0 || cy == 0 || cx == W - 1 || cy == W - 1;
+        for (int d = 0; d < 8; d++) {
+            int x = cx + k_rm_dx[d], y = cy + k_rm_dy[d];
+            if (x >= 0 && y >= 0 && x < W && y < W && g_wring.in[y * W + x] == 2) g_wring.wall = 1;
+            if (!RING_FREE(x, y) || g_wring.in[y * W + x] || ((d & 1) && (!RING_FREE(x, cy) || !RING_FREE(cx, y)))) continue;
+            g_wring.in[y * W + x] = 1; q[n++] = y * W + x;
         }
     }
-    if (!best || !um) return;
-    int req[4] = { best, want - have < 5 ? want - have : 5, 0, 0 };
-    unsigned got = 0;
-    ivec2 at = iv2(-1, -1);   // TRAINED WHERE WANTED (econ.c): by the first threatened battery's post
-    for (int k = 0; k < C->n && at.x < 0; k++) if (C->b[k].hot) at = C->b[k].post;
-    g_priority_mil = 1;
-    train_near(um, req, at, &got);
-    g_priority_mil = 0;
-    C->trained += got;
-    if (g_log && got) log_locked("# stations: P%u at %.1f min: battery siege - %u of type %d ordered (%d of %d at the batteries' coasts and queued)\n", idx, now / 60000.0, got, best, have, want);
+#undef RING_FREE
+}
+// an open way from p to the Wonder, however long: from outside that ground where it goes on past its edge
+internal int sn_ring_open(ivec2 p) {
+    int x = p.x - g_wring.o.x, y = p.y - g_wring.o.y, w = 2 * SN_RING_BOX + 1;
+    return x >= 0 && y >= 0 && x < w && y < w ? g_wring.in[y * w + x] == 1 : g_wring.out;
+}
+// THE WONDER'S SIEGE (the player 2026-12-17, of the AI's answer to an enemy about to win by its Wonders: "it should
+// certanly bring siege, that includes rams ... they usualy aare heavaly walled in and protected"): the need's rams are
+// one for every AR_RAM_PER land soldiers and only where it finds them best (SIEGE WITH A PURPOSE) - none in the games on
+// zz_drip, while ten Heavy Rams bring a Wonder down in 12 s, 30 cavalry in 45 s, and a Medieval wall piece has three
+// times its hit points. From one Wonder short of winning on, with one of that side's picked (wonders.c wn_target), it
+// wants SN_WS_RAMS rams where it has seen that Wonder walled in (above), SN_WS_FEW at one that stands open, looked at
+// every SN_WS_EVERY; walled in and no rams to be had any more (after the Middle Ages), SN_WS_GUNS other siege beside the
+// batteries' (not played yet). The type whose shots at that Wonder do most a second, trained as near to it as it trains
+// any; they go with the push (THE COUNTDOWN's call takes them along) and at the Wonder before any tower. Not both: gold
+// is what its soldiers are short of, and a Trebuchet costs two rams.
+// MEASURED 2026-12-17 (zz_drip, countdowns stopped): a closed Medieval wall with gates and eight towers round the
+// Wonders and 200 more soldiers for the attacker (wonders_walled.eeai) 12 of 14, most after 10 minutes - before 17 of 24,
+// most after 12 to 14; without the 200 its army is outnumbered at the wall and 1 of 6 was stopped before, 1 of 8 now, 10 of 112 with the
+// rams and all that was tried here. Wonders that stand open (wonders.eeai) 13 of 20, before 10 of 20 the same hour
+// and 43 of 70 in all. Twelve rams at open ones too: 9 of 20. Tried and left out: the wall found from its soldiers
+// nearest the Wonder instead of the push's middle, all of them at one piece of it, those inside sent on by themselves -
+// 44 of 64 walled in, 44 of 92 open.
+#define SN_WS_RAMS 12
+#define SN_WS_FEW 4
+#define SN_WS_GUNS 12
+#define SN_WS_EVERY 15000u
+internal struct { uint32_t t; struct sn_maker rams, guns; } g_snw[PLAYER_SLOTS];
+internal void sn_wonder_train(ee_player *pl, unsigned idx, struct sn_st *z, ee_unit *wu, ivec2 wat, uint32_t now) {
+    typeof(&g_snw[0]) W = &g_snw[idx];
+    if (W->t && now >= W->t && now - W->t < SN_WS_EVERY) return;
+    W->t = now ? now : 1;
+    int ring = !g_wring.out && g_wring.wall;   // walled in
+    int best[2] = { 0, 0 }, any[2] = { 0, 0 }, have[2] = { ar_queued(pl, UTR_SIEGE), ar_queued(pl, UTR_RAM) }, want[2] = { ring ? SN_WS_GUNS : 0, ring ? SN_WS_RAMS : SN_WS_FEW };   // 0 the guns, 1 the rams
+    float bs[2] = { 0, 0 }, ba[2] = { 0, 0 };
+    for (int i = 0; i < z->n; i++) if (z->m[i].pool == SNP_SIEGE) have[sn_is_ram(z->m[i].u) != 0]++;
+    for (int k = 0; ring && k < g_snc[idx].n; k++) want[0] += SN_COAST_N;
+    for (int t = 0; t < G_TYPES_N; t++) {
+        ee_unit_type *td = type_data(t);
+        if (!td || unit_type_get_id(td) != t || unit_type_get_class_id(td) != CLS_LAND || !ut_role(t, UTR_SIEGE | UTR_RAM) || !can_build(pl, t)) continue;
+        int ram = ut_role(t, UTR_RAM) != 0;
+        ee_unit_stats *st = st_rec(pl, t);
+        float v = (float)st_shot_t(td, st, (int)idx, unit_get_type_data(wu), unit_get_stats(wu), st_pidx(wu)) / (st_reload_t(td, st) + ST_SHOT_OVERHEAD);
+        if (v > ba[ram]) { ba[ram] = v; any[ram] = t; }
+        if (v > bs[ram] && ap_trains_now(pl, t)) { bs[ram] = v; best[ram] = t; }
+    }
+    want[any[1] ? 0 : 1] = 0;
+    if (have[1] < want[1]) sn_siege_order(pl, idx, &W->rams, best[1], any[1], have[1], want[1], wat, "the Wonder's rams", now);
+    if (have[0] < want[0] && any[0]) sn_siege_order(pl, idx, &W->guns, best[0], any[0], have[0], want[0], wat, "the Wonder's siege", now);
 }
 // AS A GROUP (the player 2026-11-15: "also armies should properly form/muster in territories and move in a group in
 // formation attack move"): the soldiers that are to go from one territory to the same place get one order - the game's
@@ -1145,9 +1444,9 @@ internal int sn_group_move(ee_player *pl, uint32_t *ids, int n, ivec2 from, ivec
 // ranged behind -, facing where the force meets the enemy next (THE NEED'S PLACE). Not more often than SN_FORM_AGAIN.
 // Before: one point for all, each soldier sent alone within 5 x 5 tiles of it - a clump on the claim's foundation.
 struct sn_fc { short r; ivec2 spot, at; uint32_t spot_t, form_t; int form_n, box, want; };   // box: the patch's size each way; want: the size looked for (THE OPEN GROUND: a smaller patch than wanted is kept SN_FORM_LOOK too)
-internal struct sn_fc g_snfc[16][SN_FC];
+internal struct sn_fc g_snfc[PLAYER_SLOTS][SN_FC];
 internal struct sn_fc *sn_fc_at(unsigned idx, int r) {   // territory r's entry (a new one takes the oldest place)
-    struct sn_fc *c = g_snfc[idx & 15], *old = &c[0];
+    struct sn_fc *c = g_snfc[pslot(idx)], *old = &c[0];
     for (int k = 0; k < SN_FC; k++) {
         if (c[k].spot_t && c[k].r == r) return &c[k];
         if (!c[k].spot_t || (old->spot_t && c[k].spot_t < old->spot_t)) old = &c[k];
@@ -1201,7 +1500,7 @@ internal int sn_box_free(ivec2 q, int rr, unsigned land) {   // a box of rr each
 // point itself, one crowd.)
 #define SN_FORM_FAR_OPEN 40
 #define SN_FORM_BOX_MIN 3
-internal unsigned g_sn_rest[16][3];
+internal unsigned g_sn_rest[PLAYER_SLOTS][3];
 internal void sn_fc_spot(unsigned idx, struct sn_fc *c, ivec2 at, int open, int n, uint32_t now) {
     int rr = 2 + (int)sqrtf((float)(n > 0 ? n : 1));
     if (rr > 12) rr = 12;
@@ -1223,18 +1522,18 @@ internal void sn_fc_spot(unsigned idx, struct sn_fc *c, ivec2 at, int open, int 
                         wk_danger(idx, iv2(q.x - b, q.y + b)) || wk_danger(idx, iv2(q.x + b, q.y + b))) continue;   // ITS OWN GROUND: out of the enemy towers' reach
                     if (!sn_box_free(q, b, land)) continue;
                     c->spot = q; c->box = b;
-                    g_sn_rest[idx & 15][k ? 1 : 0]++;
+                    g_sn_rest[pslot(idx)][k ? 1 : 0]++;
                     return;
                 }
     }
-    g_sn_rest[idx & 15][2]++;
+    g_sn_rest[pslot(idx)][2]++;
 }
 internal void sn_rejoin(unsigned idx, struct sn_unit *m) {
     uint32_t now = game_time();
     for (int j = 0; j < SN_JOIN; j++)
-        if (g_sn_join[idx & 15][j].t && g_sn_join[idx & 15][j].id == m->id && now - g_sn_join[idx & 15][j].t < 120000) {
-            m->ter = g_sn_join[idx & 15][j].ter; g_sn_join[idx & 15][j].t = 0;
-            if (g_sn_join[idx & 15][j].scout) { m->scout = 1; m->since = now ? now : 1; }   // SCOUTS ACROSS: on with its look
+        if (g_sn_join[pslot(idx)][j].t && g_sn_join[pslot(idx)][j].id == m->id && now - g_sn_join[pslot(idx)][j].t < 120000) {
+            m->ter = g_sn_join[pslot(idx)][j].ter; g_sn_join[pslot(idx)][j].t = 0;
+            if (g_sn_join[pslot(idx)][j].scout) { m->scout = 1; m->since = now ? now : 1; }   // SCOUTS ACROSS: on with its look
             return;
         }
 }
@@ -1300,7 +1599,7 @@ internal void sn_terr_foe(ee_player *pl, int into, ivec2 aim) {
         }
         if (st_side_add(&g_sgs_foe, u)) nr += coming;
     }
-    struct intel *in = &g_intel[(unsigned)player_get_index(pl) & 15];
+    struct intel *in = &g_intel[pslot(player_get_index(pl))];
     for (int k = 0; g_honest_vision && k < in->n; k++) {   // remembered soldiers, as cv_foe_mem: not those seen at its last look (above)
         struct intel_rec *e = &in->r[k];
         if (e->kind != 1 || e->x < 0 || e->t == in->last || in->now - e->t > CV_MEMORY || e->owner <= 0) continue;
@@ -1320,7 +1619,92 @@ internal void sn_terr_foe(ee_player *pl, int into, ivec2 aim) {
 }
 // the soldiers u (n) against the enemy at aim - over the water (across) their losses planned for, and the beach too;
 // into >= 0: against what it knows of that territory (THE WHOLE TERRITORY)
+internal void sn_aid_sides(ee_player *pl, int v, ivec2 at) {   // A VASSAL'S AID: g_sgs_foe the enemies by at, v's soldiers and defences there added to g_sn_own
+    ee_player *pv = player_at(v);
+    st_side_clear(&g_sgs_foe);
+    if (!pv) return;
+    for (struct grid_it it = grid_it_box(at.x, at.y, SG_FOE, 1); grid_it_next(&it); ) {
+        ee_unit *u = it.u;
+        ee_player *o = unit_get_owner(u);
+        if (!o || player_get_index(o) <= 0 || !cv_alive(u)) continue;
+        int foe = is_enemy(pl, o), d2 = ivec2_dist2(unit_get_tile(u), at);
+        float rg, dmg;
+        if (!foe && o != pv) continue;
+        if (class_is_building(unit_type_get_class_id(it.td))) {
+            if (!defence_stats(u, &rg, &dmg) || dmg <= 0 || !unit_is_built(u) || (float)d2 > (rg + 1.0f) * (rg + 1.0f)) continue;
+        } else if (!cv_mil(it.td) || d2 > SG_FOE * SG_FOE) continue;
+        if (foe && !seen_by(u, pl) && !seen_by(u, pv)) continue;
+        st_side_add(foe ? &g_sgs_foe : &g_sn_own, u);
+    }
+}
+// A VASSAL'S AID: g_sn_aid, and the vassal to help next (0 none) with the territory *from that sends its soldiers
+internal int sn_aid_look(ee_player *pl, unsigned idx, const struct tv_st *s, int n, const int *ac, const ivec2 *rally, uint32_t now, int *from) {
+    static short bld[PR_T], cnt[PR_T];
+    static int sx[PR_T], sy[PR_T];
+    static float d[PR_T];
+    struct sn_st *z = &g_sn[idx];
+    int who = 0, lost = 0;
+    float bd = 0;
+    *from = -1;
+    memset(g_sn_aid, 0, sizeof g_sn_aid);
+    for (int r = 0; r < n; r++) lost |= s->t[r].role != TVR_NONE && s->t[r].state == TV_UNSAFE;
+    for (int v = 1; v < nplayers() && v < PLAYER_SLOTS; v++) {
+        ee_player *pv = player_at(v);
+        if (!pv || !lord_above(v, (int)idx) || is_out(pv)) continue;   // (its vassal's vassal too: diplo.c A VASSAL'S VASSAL)
+        memset(bld, 0, (size_t)n * sizeof *bld); memset(cnt, 0, (size_t)n * sizeof *cnt);
+        memset(sx, 0, (size_t)n * sizeof *sx); memset(sy, 0, (size_t)n * sizeof *sy);
+        FOR_PLAYER_UNITS(u, pv) {
+            ee_unit_type *td = unit_get_type_data(u);
+            if (!td || !cv_alive(u) || !class_is_building(unit_type_get_class_id(td)) || is_wall(unit_type_get_id(td))) continue;
+            ivec2 p = unit_get_tile(u);
+            unsigned r = ter_near(p.x, p.y);
+            if (r < (unsigned)n) bld[r]++;
+        }
+        for (struct grid_it it = grid_it_all(1); grid_it_next(&it); ) {
+            ee_player *o = unit_get_owner(it.u);
+            if (!o || player_get_index(o) <= 0 || !is_enemy(pl, o) || !cv_alive(it.u) || !ms_land_soldier(it.u, it.td)) continue;
+            ivec2 p = unit_get_tile(it.u);
+            unsigned r = ter_near(p.x, p.y);
+            if (r >= (unsigned)n || !bld[r] || (!seen_by(it.u, pl) && !seen_by(it.u, pv))) continue;
+            cnt[r]++; sx[r] += p.x; sy[r] += p.y;
+        }
+        struct sn_aid *a = &g_sn_aid[v];
+        for (int r = 0; r < n; r++) if (cnt[r] > a->foes) { a->foes = cnt[r]; a->ter = r; }
+        if (!a->foes) continue;
+        ivec2 mid = iv2(sx[a->ter] / cnt[a->ter], sy[a->ter] / cnt[a->ter]);
+        int best = 0x7FFFFFFF;
+        for (struct grid_it it = grid_it_all(1); grid_it_next(&it); ) {   // the place: the one of them nearest their middle
+            ee_player *o = unit_get_owner(it.u);
+            if (!o || player_get_index(o) <= 0 || !is_enemy(pl, o) || !cv_alive(it.u) || !ms_land_soldier(it.u, it.td)) continue;
+            ivec2 p = unit_get_tile(it.u);
+            if (ter_near(p.x, p.y) != (unsigned)a->ter || (!seen_by(it.u, pl) && !seen_by(it.u, pv)) || ivec2_dist2(p, mid) >= best) continue;
+            best = ivec2_dist2(p, mid); a->at = p;
+        }
+        int on = lost;
+        for (int k = 0; k < SN_PUSHES; k++) on |= z->push[k].on && z->push[k].aid == v;
+        if (on) continue;
+        st_side_clear(&g_sn_own);
+        sn_aid_sides(pl, v, a->at);
+        if (st_ratio(&g_sn_own, &g_sgs_foe) >= SN_AID) continue;   // it deals with them alone
+        sn_ways(a->ter, n, d);
+        for (int r = 0; r < n; r++) {
+            if (g_ter.t[r].water || s->t[r].role == TVR_NONE || ac[r] < SN_PUSH_MIN || !sn_calm(&s->t[r]) || d[r] >= 1e9f || now < z->calm_t[r]) continue;
+            if (area_id(rally[r], 2) != area_id(a->at, 2)) continue;
+            int busy = 0;
+            for (int k = 0; k < SN_PUSHES; k++) busy |= z->push[k].on && z->push[k].from == r;
+            if (!busy && (!who || d[r] < bd)) { who = v; bd = d[r]; *from = r; }
+        }
+    }
+    return who;
+}
 internal float sn_judge(ee_player *pl, ee_unit *const *u, int n, int across, ivec2 aim, ivec2 beach, int into) {
+    if (g_sn_aid_v) {
+        st_side_clear(&g_sn_own);
+        for (int k = 0; k < n; k++) st_side_add(&g_sn_own, u[k]);
+        sn_aid_sides(pl, g_sn_aid_v, aim);
+        g_sn_reach_n = g_sn_def_n = 0;
+        return st_ratio(&g_sn_own, &g_sgs_foe);
+    }
     int skip = across ? sn_loss(pl, n) : 0;
     if (across && skip >= n) return 0.0f;
     st_side_clear(&g_sn_own);
@@ -1352,7 +1736,7 @@ internal float sn_judge(ee_player *pl, ee_unit *const *u, int n, int across, ive
 // hasn't got. A soldier new within SN_BH_JOIN of a standing one (the game trains at the building it picks) is the push's
 // (sn_bh_recruit): over there already, no crossing.
 internal int sn_bh_has(ee_player *pl, ee_unit *u) {   // a citizen of a push's bridgehead (expand_has: work.c leaves it alone)
-    struct sn_st *z = &g_sn[(unsigned)player_get_index(pl) & 15];
+    struct sn_st *z = &g_sn[pslot(player_get_index(pl))];
     for (int k = 0; k < SN_PUSHES; k++)
         for (int j = 0; z->push[k].on && j < z->push[k].ncit; j++)   // the serial too: a dead one's address reused
             if (z->push[k].cit[j].u == u && z->push[k].cit[j].id == unit_get_serial(u)) return 1;
@@ -1360,12 +1744,12 @@ internal int sn_bh_has(ee_player *pl, ee_unit *u) {   // a citizen of a push's b
 }
 internal int sn_push_cits(unsigned idx, int k) {   // ferry.c: the citizens push k still wants taken along (its first wave)
     if (k < 0 || k >= SN_PUSHES) return 0;
-    struct sn_push *p = &g_sn[idx & 15].push[k];
+    struct sn_push *p = &g_sn[pslot(idx)].push[k];
     return p->on && p->across && !p->waves ? p->cits_want - p->ncit : 0;
 }
 internal void sn_bh_land(unsigned idx, int k, ee_unit *u) {   // ferry.c: a citizen of push k put off by its beach
     if (k < 0 || k >= SN_PUSHES) return;
-    struct sn_push *p = &g_sn[idx & 15].push[k];
+    struct sn_push *p = &g_sn[pslot(idx)].push[k];
     if (!p->on || p->ncit >= SN_CITS) return;
     p->cit[p->ncit].u = u; p->cit[p->ncit++].id = unit_get_serial(u);
 }
@@ -1386,7 +1770,7 @@ internal int sn_bh_type(ee_player *pl, const struct sn_push *p, int kind) {
 internal void sn_bh_recruit(unsigned idx, struct sn_unit *m, uint32_t now) {
     ivec2 q = unit_get_tile(m->u);
     for (int k = 0; k < SN_PUSHES; k++) {
-        struct sn_push *p = &g_sn[idx & 15].push[k];
+        struct sn_push *p = &g_sn[pslot(idx)].push[k];
         if (!p->on || !p->across || area_id(q, 2) != p->to_land) continue;
         for (int j = 0; j < p->nbh; j++) {
             if (p->bh[j].state != 2 || p->bh[j].kind != 3 || ivec2_dist2(q, p->bh[j].p) > SN_BH_JOIN * SN_BH_JOIN) continue;
@@ -1502,7 +1886,7 @@ internal int sn_fp_short(ee_unit *b) {
 internal unsigned sn_train_region(ee_player *pl, unsigned idx, int type, int pass, int *kind) {
     int pt = ap_producer(pl, type);
     if (!pt || pass > 1) return 0;
-    struct sn_st *z = &g_sn[idx & 15];
+    struct sn_st *z = &g_sn[pslot(idx)];
     for (int k = 0; !pass && k < SN_PUSHES; k++) {
         struct sn_push *p = &z->push[k];
         if (!p->on || !p->across || !p->over) continue;
@@ -1514,7 +1898,7 @@ internal unsigned sn_train_region(ee_player *pl, unsigned idx, int type, int pas
             if (a) { *kind = 0; return a; }
         }
     }
-    struct tv_st *s = &g_tv[idx & 15];
+    struct tv_st *s = &g_tv[pslot(idx)];
     int n = s->n < PR_T ? s->n : PR_T, best = 0;
     unsigned area = 0;
     if (!n || s->version != g_ter.version) return 0;
@@ -1522,8 +1906,8 @@ internal unsigned sn_train_region(ee_player *pl, unsigned idx, int type, int pas
         ee_unit_type *td = unit_get_type_data(u);
         if (!td || unit_type_get_id(td) != pt || !unit_alive(u) || !unit_on_map(u) || !unit_is_built(u) || !sn_fp_short(u)) continue;   // A SHORT QUEUE
         unsigned r = ter_near(unit_get_x(u), unit_get_y(u));
-        if (r >= (unsigned)n || s->t[r].state == TV_UNSAFE || !g_pr_foe[idx & 15][r]) continue;
-        int miss = (int)g_pr_share[idx & 15][r] - (int)g_pr_has[idx & 15][r];
+        if (r >= (unsigned)n || s->t[r].state == TV_UNSAFE || !g_pr_foe[pslot(idx)][r]) continue;
+        int miss = (int)g_pr_share[pslot(idx)][r] - (int)g_pr_has[pslot(idx)][r];
         unsigned a = miss > best ? unit_region(u) : 0;
         if (a) { best = miss; area = a; }
     }
@@ -1544,7 +1928,7 @@ internal unsigned sn_train_region(ee_player *pl, unsigned idx, int type, int pas
 internal unsigned sn_train_ter(ee_player *pl, unsigned idx, int type, int pass, int *kind) {
     int pt = ap_producer(pl, type);
     if (!pt || pass > 1) return TER_NONE;
-    struct sn_st *z = &g_sn[idx & 15];
+    struct sn_st *z = &g_sn[pslot(idx)];
     for (int k = 0; !pass && k < SN_PUSHES; k++) {
         struct sn_push *p = &z->push[k];
         if (!p->on || !p->across || !p->over) continue;
@@ -1556,7 +1940,7 @@ internal unsigned sn_train_ter(ee_player *pl, unsigned idx, int type, int pass, 
             if (r != TER_NONE) { *kind = 0; return r; }
         }
     }
-    struct tv_st *s = &g_tv[idx & 15];
+    struct tv_st *s = &g_tv[pslot(idx)];
     int n = s->n < PR_T ? s->n : PR_T, best[2] = { 0, 0 }, npf = 0;
     unsigned at[2] = { TER_NONE, TER_NONE }, pf[SN_PUSHES];
     if (!n || s->version != g_ter.version) return TER_NONE;
@@ -1568,21 +1952,36 @@ internal unsigned sn_train_ter(ee_player *pl, unsigned idx, int type, int pass, 
         unsigned r = ter_near(unit_get_x(u), unit_get_y(u));
         for (int j = 0; j < npf; j++) if (r == pf[j]) { *kind = 0; return r; }
         if (r >= (unsigned)n || s->t[r].state == TV_UNSAFE) continue;
-        int miss = (int)g_pr_share[idx & 15][r] - (int)g_pr_has[idx & 15][r], c = g_pr_foe[idx & 15][r] ? 0 : 1;
+        int miss = (int)g_pr_share[pslot(idx)][r] - (int)g_pr_has[pslot(idx)][r], c = g_pr_foe[pslot(idx)][r] ? 0 : 1;
         if (miss > best[c]) { best[c] = miss; at[c] = r; }
     }
     *kind = at[0] != TER_NONE ? 1 : 2;
     return at[0] != TER_NONE ? at[0] : at[1];
+}
+// THE COUNTDOWN, across the water (the player's game 2026-12-16: 500 soldiers, none over in 30 minutes - two transports
+// just under the crossing's limit sailed, the rest were held, and loaded waves of 15 unloaded at home again by THE LAST
+// WORD): what push k is still held to of its usual measures (1: all, 0: none) - wn_bar's with the time it takes to get
+// there, SN_RUSH_SEA, off what is left; 1 for any push not at the Wonder
+// MEASURED 2026-12-16 (his save at minute 323, his side idle, 65 warships; the ferry's FY_TRIPS 48 with it): the countdown
+// broken in 6 of 14 games, before in 0 of 3 - all 442 soldiers set out at once on 37 transports; with 16 trips at most
+// 0 of 4, the 15 transports of a wave nearly all sunk
+#define SN_RUSH_SEA 600
+internal float sn_rush(unsigned idx, int k) {
+    const struct sn_st *z = &g_sn[pslot(idx)];
+    ivec2 at;
+    int left = -1;
+    if (k < 0 || k >= SN_PUSHES || !z->push[k].on || z->wout != z->push[k].into + 1 || !wn_target((int)pslot(idx), &at, &left) || left < 0) return 1.0f;
+    return wn_bar(left > SN_RUSH_SEA ? left - SN_RUSH_SEA : 0);
 }
 // THE LAST WORD (ferry.c, as landing.c's before it sails): push k's first wave aboard, soldiers u (n) - judged at once
 // against the beach and the target, its losses planned for; under SN_LAST for SN_LAST_WEAK it is called off (unloaded at
 // home): 1 go, 0 wait, -1 called off
 internal int sn_last_word(ee_player *pl, unsigned idx, int k, ee_unit *const *u, int n, uint32_t now) {
     if (k < 0 || k >= SN_PUSHES) return 1;
-    struct sn_push *p = &g_sn[idx & 15].push[k];
+    struct sn_push *p = &g_sn[pslot(idx)].push[k];
     if (!p->on || p->over || p->waves > 1) return 1;   // a later wave goes to those over
     if (!p->judge_t || now - p->judge_t >= 2000) { p->judge_r = sn_judge(pl, u, n, 1, p->at, p->beach, -1); p->judge_t = now ? now : 1; }
-    if (p->judge_r >= SN_LAST) { p->weak_t = 0; return 1; }
+    if (p->judge_r >= SN_LAST * sn_rush(idx, k)) { p->weak_t = 0; return 1; }   // (THE COUNTDOWN: less asked as it runs)
     if (!p->weak_t) {
         p->weak_t = now ? now : 1;
         if (g_log) log_locked("# stations: P%u at %.1f min: the push into %d - %d soldiers aboard judged %.2f at the beach and the target, their losses planned for (enemy there: %d)\n",
@@ -1592,7 +1991,7 @@ internal int sn_last_word(ee_player *pl, unsigned idx, int k, ee_unit *const *u,
     return -1;
 }
 internal void sn_push_off(unsigned idx, int k, const char *why, uint32_t now) {   // ferry.c: push k called off
-    struct sn_st *z = &g_sn[idx & 15];
+    struct sn_st *z = &g_sn[pslot(idx)];
     struct sn_push *p = &z->push[k];
     p->on = 0; p->end_t = now ? now : 1; p->wait = SN_CALLED_OFF; p->ncit = 0;
     for (int i = 0; i < z->n; i++) if (z->m[i].ter == p->from) z->m[i].order_t = 0;   // back to their station
@@ -1602,7 +2001,7 @@ internal void sn_push_off(unsigned idx, int k, const char *why, uint32_t now) { 
 // ACROSS: the soldiers of push k still on the land it left (siege too), nearest `toward` first, into out (max): how many
 internal int expand_has(ee_player *pl, ee_unit *u);
 internal int sn_push_pick(ee_player *pl, int k, ivec2 toward, ee_unit **out, int max) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct sn_st *z = &g_sn[idx];
     static int *d, d_cap;
     int got = 0;
@@ -1631,23 +2030,23 @@ internal int sn_push_pick(ee_player *pl, int k, ivec2 toward, ee_unit **out, int
 // beyond their shares (> 0 short, < 0 spare). Each look; sn_ferry_pick takes the spare ones of a land for the transport.
 #define SN_LANDS 16
 struct sn_land { unsigned land; int want, have, gap, hot; ivec2 at; };   // hot: a territory of its under attack (the crossing: an important delivery)
-internal short g_sn_ptc[16][SNP_N][PR_T];   // each pool's shares by territory, the last look (sn_ferry_pick)
-internal struct sn_lands { uint32_t t; int n; struct sn_land l[SN_LANDS]; } g_snl[16][SNP_N];   // by pool (main force, siege, anti-air)
+internal short g_sn_ptc[PLAYER_SLOTS][SNP_N][PR_T];   // each pool's shares by territory, the last look (sn_ferry_pick)
+internal struct sn_lands { uint32_t t; int n; struct sn_land l[SN_LANDS]; } g_snl[PLAYER_SLOTS][SNP_N];   // by pool (main force, siege, anti-air)
 // EVERY POOL BY THE FERRY (the player 2026-11-20, of the anti-air - "anti air never gets redistributed via ferrys right?,
 // there a 100 or so mobile aa in one place" - then "why do we need to add this as a special case for evrething? there is
 // no reason why anething should be disalowed from using ferries when it would distribute over land", and "siege also
 // seems stuck on one island"): the lands table and the ferry's pick were the main force's alone; now every pool's
 // shares are counted by land the same way (sn_lands) and the ferry serves each (ferry.c, trip kind 1 with its pool).
 internal void sn_lands(unsigned idx, int pool, int n, const int *tc, const struct tv_st *s, const ivec2 *rally, uint32_t now) {
-    struct sn_lands *L = &g_snl[idx & 15][pool];
-    struct sn_st *z = &g_sn[idx & 15];
+    struct sn_lands *L = &g_snl[pslot(idx)][pool];
+    struct sn_st *z = &g_sn[pslot(idx)];
     static int ac[PR_T];
     int worst[SN_LANDS];
     memset(ac, 0, (size_t)n * sizeof *ac);
     for (int i = 0; i < z->n; i++) if (z->m[i].pool == pool && !z->m[i].scout && z->m[i].ter >= 0 && z->m[i].ter < n) ac[z->m[i].ter]++;
     L->n = 0; L->t = now ? now : 1;
     for (int r = 0; r < n; r++) {
-        g_sn_ptc[idx & 15][pool][r] = (short)tc[r];
+        g_sn_ptc[pslot(idx)][pool][r] = (short)tc[r];
         if (g_ter.t[r].water || (!tc[r] && !ac[r])) continue;
         unsigned a = sn_land_of(r, rally[r]);
         if (!a) continue;
@@ -1673,7 +2072,7 @@ internal unsigned sn_land_of(int r, ivec2 rally) {
 // nearest to `toward` first, into out (at most max): how many
 internal int expand_has(ee_player *pl, ee_unit *u);   // expand.c: a passenger of one of its ferries
 internal int sn_ferry_pick(ee_player *pl, int pool, unsigned land, ivec2 toward, ee_unit **out, int max) {   // EVERY POOL BY THE FERRY: pool's
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct sn_st *z = &g_sn[idx];
     struct tv_st *s = &g_tv[idx];
     static short cnt[PR_T];
@@ -1745,6 +2144,39 @@ internal ee_unit *sn_breach_pick(ee_player *pl, ee_unit *piece) {
     ee_unit *g = sn_gate_near(pl, unit_get_tile(piece), SN_GATE_PREFER);
     return g ? g : piece;
 }
+internal int raiders_near(ee_player *pl, ivec2 p, int r);   // attack.c
+// THE RIDE: a soldier of push p that may go along
+internal int sn_rides(struct sn_unit *m, struct sn_push *p) {
+    return m->ter == p->from && m->pool == SNP_MAIN && !m->scout && !m->run_t && unit_speed(m->u) >= SN_RIDE_SPEED &&
+           unit_get_hp(m->u) * 100 >= unit_hp_max(m->u) * SN_RIDE_HP && ivec2_dist2(unit_get_tile(m->u), p->mmid) <= SN_RIDE_BODY * SN_RIDE_BODY;
+}
+// push p's ride on the Wonder at wat, left s before its side wins: the one gathering sent off, a new one
+internal void sn_ride(ee_player *pl, unsigned idx, struct sn_st *z, struct sn_push *p, int nn, ivec2 lead, ivec2 wat, int left, uint32_t now) {
+    if (p->ride_t && !p->ride_go) {
+        int on = 0, at = 0;
+        for (int i = 0; i < nn; i++) if (z->m[i].run_t && z->m[i].ter == p->from) { on++; at += ivec2_dist2(unit_get_tile(z->m[i].u), p->ride_at) <= SN_RIDE_GATHER * SN_RIDE_GATHER; }
+        if (at * 10 >= on * 7 || now - p->ride_t >= SN_RIDE_MUSTER) {
+            p->ride_go = now ? now : 1;
+            for (int i = 0; i < nn; i++) if (z->m[i].run_t && z->m[i].ter == p->from) z->m[i].order_t = 0;
+        }
+    }
+    int d2 = ivec2_dist2(p->mmid, wat), near_ = d2 < SN_RIDE_NEAR * SN_RIDE_NEAR, c = 0;
+    int need = left < SN_RIDE_LAST ? SN_RIDE_FEW : left < SN_RIDE_HURRY || near_ ? SN_RIDE_LATE : SN_RIDE_N;
+    if (p->breach || p->across || d2 > SN_RIDE_FROM * SN_RIDE_FROM || (p->ride_t && now - p->ride_t < SN_RIDE_EVERY)) return;
+    for (int i = 0; i < nn; i++) c += sn_rides(&z->m[i], p);
+    if (c < need || (!near_ && left >= SN_RIDE_LAST && !raiders_near(pl, p->mmid, SN_RIDE_FIGHT))) return;
+    ee_unit *piece = NULL;
+    ivec2 pat = iv2(0, 0);
+    if (!sn_ring_open(lead) && sn_way_piece(pl, lead, wat, &piece, &pat) == 1 && unit_get_owner(piece) != pl && seen_by(piece, pl) && (piece = sn_breach_pick(pl, piece)) != NULL) {   // not open: the push at that piece first
+        p->breach = 1; p->wall = unit_get_tile(piece); p->force_t = p->way_t = now ? now : 1; z->breaches++;
+        for (int i = 0; i < nn; i++) if (z->m[i].ter == p->from && !z->m[i].run_t) z->m[i].order_t = 0;
+        if (g_log) log_locked("# stations: P%u at %.1f min: the ride for the Wonder waits - a wall in its way at %d,%d: a breach\n", idx, now / 60000.0, p->wall.x, p->wall.y);
+        return;
+    }
+    p->ride_t = now ? now : 1; p->ride_go = 0; p->ride_at = p->mmid;
+    for (int i = 0; i < nn; i++) if (sn_rides(&z->m[i], p)) { z->m[i].run_t = p->ride_t; z->m[i].order_t = 0; }
+    if (g_log) log_locked("# stations: P%u at %.1f min: THE RIDE - %d of the push's %d soldiers at %d,%d ride for the Wonder at %d,%d (%d tiles, %d s left)\n", idx, now / 60000.0, c, p->mn, p->mmid.x, p->mmid.y, wat.x, wat.y, (int)sqrtf((float)d2), left);
+}
 // THE SIEGE'S ESCORT at p: SN_SIEGE_ESCORT of pl's soldiers within SN_SIEGE_NEAR (until 2026-12-06 the push's middle
 // there - a push of 290 spread over 40 tiles had it far behind its front, and its siege stood beside the gate unused)
 internal int sn_escorted(ee_player *pl, ivec2 p) {
@@ -1779,7 +2211,9 @@ internal int sn_give(struct sn_st *z, int pool, int n, const int *tc, int *ac, c
         memset(vis, 0, (size_t)n);
         int qh = 0, qt = 0;
         q[qt++] = (short)r; vis[r] = 1; dep[r] = 0;
-        int hard_r = s->t[r].foe > 0 && s->t[r].role != TVR_NONE, far_ = hard_r ? SN_GIVE_STEPS_ATTACK : SN_GIVE_STEPS;
+        ivec2 border;
+        int secret = sch_stands((unsigned)(z - g_sn), r, &border);   // scheme.c: where its army gathers by a neighbour's border
+        int hard_r = s->t[r].foe > 0 && s->t[r].role != TVR_NONE, far_ = hard_r || secret ? SN_GIVE_STEPS_ATTACK : SN_GIVE_STEPS;
         while (qh < qt && tc[r] > ac[r] && *budget > 0) {
             int o = q[qh++];
             // BY STEPS (the player 2026-11-15: "units still get send over half the map, they should do a simple pathfind how
@@ -1794,9 +2228,14 @@ internal int sn_give(struct sn_st *z, int pool, int n, const int *tc, int *ac, c
                 if (m->pool != pool || m->scout || m->ter != o) continue;
                 if (!hard_r && m->moved_t && tnow >= m->moved_t && tnow - m->moved_t < SN_STAY) continue;   // it has just been sent somewhere: it stays (the shares shift with every look - 400 to 680 changes of station a player in 75 minutes)
                 int pushing = 0;
-                for (int p = 0; p < SN_PUSHES; p++) pushing |= z->push[p].on && z->push[p].from == o;
+                for (int p = 0; p < SN_PUSHES; p++) {
+                    if (!z->push[p].on || z->push[p].from != o) continue;
+                    if (secret && !z->push[p].across && z->push[p].judge_r >= SN_PUSH && ivec2_dist2(unit_get_tile(m->u), border) < ivec2_dist2(unit_get_tile(m->u), z->push[p].mmid)) continue;   // strong enough without those nearer the border
+                    pushing = 1;
+                }
                 pushing |= z->call_t && z->call_r == o && tnow >= z->call_t && tnow - z->call_t < SN_CALL;   // THE CALL: gathering for one
-                if (pushing) break;   // a territory that is pushing gives none
+                if (pushing && !secret) break;   // a territory that is pushing gives none
+                if (pushing) continue;
                 m->ter = (short)r; m->order_t = 0; m->moved_t = tnow ? tnow : 1;
                 ac[o]--; ac[r]++; give--; (*budget)--; z->moved++; any = 1;
             }
@@ -1810,7 +2249,7 @@ internal int sn_give(struct sn_st *z, int pool, int n, const int *tc, int *ac, c
 }
 // build.c's claim: a push of its holds the territory it cleared
 internal int sn_holding(unsigned idx, int r, ivec2 *at) {   // *at: where its soldiers stand
-    for (int k = 0; k < SN_PUSHES; k++) if (g_sn[idx & 15].push[k].on && g_sn[idx & 15].push[k].hold_t && g_sn[idx & 15].push[k].into == r) { *at = g_sn[idx & 15].push[k].at; return 1; }
+    for (int k = 0; k < SN_PUSHES; k++) if (g_sn[pslot(idx)].push[k].on && g_sn[pslot(idx)].push[k].hold_t && g_sn[pslot(idx)].push[k].into == r) { *at = g_sn[pslot(idx)].push[k].at; return 1; }
     return 0;
 }
 // THE NEXT GOAL AT ONCE (explore.c; the player 2026-11-20: "exploring is very slow, with much idle time, scouts should
@@ -1839,12 +2278,12 @@ internal void sn_scouts_step(ee_player *pl, struct sn_st *z, unsigned idx, uint3
 #define SN_STASH 512
 struct sn_stash { ee_unit *u, *fo; int id, fo_id; short ter; uint32_t t; };   // fo_id: the Fortress's serial
 enum { SNL_ORDERED, SNL_IN, SNL_FAILED, SNL_N };
-internal struct { int n, walking, walking_long; unsigned ordered, in, died, dropped, walked, gone; struct sn_stash e[SN_STASH]; } g_sns[16];
-internal uint16_t g_sn_rt[16][SNL_N][PR_T];   // by territory: loads ordered, inside, failed
+internal struct { int n, walking, walking_long; unsigned ordered, in, died, dropped, walked, gone; struct sn_stash e[SN_STASH]; } g_sns[PLAYER_SLOTS];
+internal uint16_t g_sn_rt[PLAYER_SLOTS][SNL_N][PR_T];   // by territory: loads ordered, inside, failed
 internal void sn_stash_add(unsigned idx, ee_unit *u, ee_unit *fo, int ter, uint32_t now) {
-    typeof(&g_sns[0]) S = &g_sns[idx & 15];
-    g_sns[idx & 15].ordered++;
-    if (ter >= 0 && ter < PR_T && g_sn_rt[idx & 15][SNL_ORDERED][ter] < 65535) g_sn_rt[idx & 15][SNL_ORDERED][ter]++;
+    typeof(&g_sns[0]) S = &g_sns[pslot(idx)];
+    g_sns[pslot(idx)].ordered++;
+    if (ter >= 0 && ter < PR_T && g_sn_rt[pslot(idx)][SNL_ORDERED][ter] < 65535) g_sn_rt[pslot(idx)][SNL_ORDERED][ter]++;
     if (S->n >= SN_STASH) return;   // full: counted, not followed
     struct sn_stash *e = &S->e[S->n++];
     e->u = u; e->fo = fo; e->id = unit_get_serial(u); e->fo_id = unit_get_serial(fo); e->ter = (short)ter;
@@ -1852,7 +2291,7 @@ internal void sn_stash_add(unsigned idx, ee_unit *u, ee_unit *fo, int ter, uint3
 }
 internal int sn_holds(ee_unit *f, void *h) { return h && (h == (void *)f || h == (void *)unit_get_physics(f)); }
 internal void sn_stash_look(unsigned idx, uint32_t now) {
-    typeof(&g_sns[0]) S = &g_sns[idx & 15];
+    typeof(&g_sns[0]) S = &g_sns[pslot(idx)];
     int w = 0;
     S->walking = S->walking_long = 0;
     for (int i = 0; i < S->n; i++) {
@@ -1875,7 +2314,7 @@ internal void sn_stash_look(unsigned idx, uint32_t now) {
         if (!res) { S->walking++; S->walking_long += now - e->t >= 60000; S->e[w++] = *e; continue; }
         if (res == 1) S->in++; else if (res == 2) S->died++; else if (res == 3) S->dropped++; else if (res == 4) S->walked++; else S->gone++;
         int b = res == 1 ? SNL_IN : SNL_FAILED;
-        if (e->ter >= 0 && e->ter < PR_T && g_sn_rt[idx & 15][b][e->ter] < 65535) g_sn_rt[idx & 15][b][e->ter]++;
+        if (e->ter >= 0 && e->ter < PR_T && g_sn_rt[pslot(idx)][b][e->ter] < 65535) g_sn_rt[pslot(idx)][b][e->ter]++;
         if (res == 4 && g_log) log_locked("# reserve: P%u at %.1f min: a soldier at %d,%d sent into the fortress at %d,%d %d s ago is not inside - given up\n", idx, now / 60000.0,
                                           unit_get_x(e->u), unit_get_y(e->u), unit_get_x(e->fo), unit_get_y(e->fo), (int)((now - e->t) / 1000));
     }
@@ -2083,7 +2522,7 @@ internal void sn_res_rejoin(unsigned idx, struct sn_unit *m, ivec2 p, int n) {
 // "# reserve:" a minute: the loads, and by territory its capacity, what it holds, its Fortresses
 internal void sn_res_log(unsigned idx, const struct sn_st *z, int n, uint32_t now) {
     struct sn_rv *v = &g_snrv;
-    typeof(&g_sns[0]) S = &g_sns[idx & 15];
+    typeof(&g_sns[0]) S = &g_sns[pslot(idx)];
     int fail = (int)(S->died + S->dropped + S->walked + S->gone);
     log_locked("# reserve: P%u at %.1f min: %d held in %d fortresses (%d walking in) | loads so far %u ordered, %u inside, %d failed (%u died on the way, %u taken by another order, %u walked %d s without arriving, %u their fortress gone), %d on the way now (%d over a minute)\n",
                idx, now / 60000.0, v->held_all, g_bk[idx].nf, v->walk_all, S->ordered, S->in, fail, S->died, S->dropped, S->walked, SN_RES_WALK / 1000, S->gone, S->walking, S->walking_long);
@@ -2101,18 +2540,18 @@ internal int creep_guard(unsigned idx, ivec2 *at);     // ... and a creep on: it
 internal int creep_wood(unsigned idx);                 // ... and wood to train soldiers with
 internal void stations_step(ee_player *pl, uint32_t now) {
     if (!pl || is_vanilla(pl)) return;
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     struct sn_st *z = &g_sn[idx];
     if (!z->n || !z->t || now < z->t || now - z->t > 3 * SN_EVERY) return;
     sn_scouts_step(pl, z, idx, now);
 }
 internal void stations_tick(ee_player *pl, uint32_t now) {
     static struct sn_unit *old; static int old_cap;
-    static int tc[PR_T], ac[PR_T], tcs[PR_T], acs[PR_T], fx[PR_T], fy[PR_T], fn[PR_T];
+    static int tc[PR_T], ac[PR_T], tcs[PR_T], acs[PR_T], fx[PR_T], fy[PR_T], fn[PR_T], wx[PR_T], wy[PR_T], wn[PR_T];
     static ivec2 rally[PR_T];
     static uint8_t anc[PR_T];
-    static struct { ivec2 p; short ter; uint8_t temple, owner; } eb[SN_EB];   // temple: TEMPLE FIRST; owner: whose (the log's)
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    static struct { ivec2 p; short ter; uint8_t temple, owner; } *eb;   // temple: TEMPLE FIRST; owner: whose (the log's)
+    unsigned idx = pslot(player_get_index(pl));
     struct sn_st *z = &g_sn[idx];
     struct tv_st *s = &g_tv[idx];
     if (now < z->t) { memset(z, 0, sizeof *z); memset(g_sn_seen[idx], 0, sizeof g_sn_seen[idx]); memset(g_sn_look[idx], 0, sizeof g_sn_look[idx]); memset(g_sn_dark_t[idx], 0, sizeof g_sn_dark_t[idx]); }
@@ -2123,6 +2562,14 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
     if (!n || s->version != g_ter.version) return;
     static struct scen_target stg[SN_TARGETS];
     int nst = scen_targets(pl, stg, SN_TARGETS), nat = 0;
+    ivec2 wat = iv2(-1, -1);   // THE COUNTDOWN: the Wonder, its territory (-1: no countdown), its land
+    int wleft = -1, wter = -1;
+    unsigned wland = 0;
+    ee_unit *wu = wn_target((int)idx, &wat, &wleft);   // the Wonder to bring down (one short of winning too)
+    if (wu && wleft >= 0 && ter_near(wat.x, wat.y) < (unsigned)n && !g_ter.t[ter_near(wat.x, wat.y)].water) { wter = (int)ter_near(wat.x, wat.y); wland = area_id(wat, 2); }
+    float wbar = wn_bar(wter >= 0 ? wleft : -1);
+    z->wout = wter >= 0 ? wter + 1 : 0;
+    if (z->wcount != wter + 1) { z->wcount = wter + 1; z->call_t = z->wg_t = 0; }   // a call for another target is none for this (its 140 soldiers went alone, 150 more at home)
     for (int i = 0; i < nst; i++) nat += !stg[i].defend;
     // its units: the soldiers with their stations, a place to stand in each territory, the territories it has stood in
     int on = z->n, nn = 0, neb = 0;
@@ -2177,7 +2624,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         // (no wood needed, judged as any: freed, the guard of a side without wood never pushed); one seen, the guard again
         if (!g_sn_foe_t[idx] || now < g_sn_foe_t[idx]) g_sn_foe_t[idx] = now ? now : 1;   // a new game: from now
         int alone = now - g_sn_foe_t[idx] >= SN_GUARD_FREE;
-        static uint8_t was_alone[16];
+        static uint8_t was_alone[PLAYER_SLOTS];
         if (creep_mode(idx) && alone != was_alone[idx] && g_log)
             log_locked("# stations: P%u at %.1f min: a stalemate - %s\n", idx, now / 60000.0, alone ? "no enemy soldier seen for 3 minutes: its guard joins the force" : "an enemy soldier seen: the soldiers with a food price guard again");
         was_alone[idx] = (uint8_t)alone; g_sn_alone[idx] = (uint8_t)alone;
@@ -2197,23 +2644,31 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             ng++;
             if (at.x >= 0 && ivec2_dist2(q, at) > SN_NEAR * SN_NEAR && (!m->order_t || ivec2_dist2(m->to, at) > 3 * 3 || (now - m->order_t > SN_REORDER && sn_idle(z, m, now)))) sn_order(z, m, i, at, 1, now);
         }
-        static uint32_t said[16];
+        static uint32_t said[PLAYER_SLOTS];
         if (g_log && ng && (!said[idx] || now < said[idx] || now - said[idx] >= 300000)) {
             said[idx] = now ? now : 1;
             log_locked("# stations: P%u at %.1f min: a stalemate - %d soldiers with a food price guard %s at %d,%d\n", idx, now / 60000.0, ng, crew ? "the creep's crew" : "its base", at.x, at.y);
         }
     }
     for (int r = 0; r < n; r++) if (!anc[r]) rally[r] = g_ter.t[r].c;
+    for (int r = 0; r < n; r++) sch_stands(idx, r, &rally[r]);   // scheme.c THE SCHEME: by the border towards them
     // the enemy it knows: the soldiers it sees by territory (their middle), the buildings to push at
     memset(fn, 0, (size_t)n * sizeof *fn); memset(fx, 0, (size_t)n * sizeof *fx); memset(fy, 0, (size_t)n * sizeof *fy);
+    memset(wn, 0, (size_t)n * sizeof *wn); memset(wx, 0, (size_t)n * sizeof *wx); memset(wy, 0, (size_t)n * sizeof *wy);
     for (struct grid_it it = grid_it_all(1); grid_it_next(&it); ) {
         ee_unit *u = it.u;
         ee_player *o = unit_get_owner(u);
+        if (o && o != pl && player_get_index(o) > 0 && !is_enemy(pl, o) && !is_ally(pl, o) && cv_alive(u) && ms_land_soldier(u, it.td)) {   // THE WATCH's soldiers (territories.c)
+            ivec2 p = unit_get_tile(u);
+            unsigned r = ter_near(p.x, p.y);
+            if (r < (unsigned)n && s->t[r].watch > 0) { wx[r] += p.x; wy[r] += p.y; wn[r]++; }
+            continue;
+        }
         if (!o || player_get_index(o) <= 0 || !is_enemy(pl, o) || !cv_alive(u) || !seen_by(u, pl)) continue;
         ivec2 p = unit_get_tile(u);
         unsigned r = ter_near(p.x, p.y);
         if (r >= (unsigned)n) continue;
-        if (fr_building(it.td)) { if (fr_target(it.td) && neb < SN_EB) { eb[neb].p = p; eb[neb].temple = unit_type_get_id(it.td) == UT(B_TEMPLE); eb[neb].owner = (uint8_t)(player_get_index(o) & 15); eb[neb++].ter = (short)r; } }   // fronts.c fr_target: no wall piece, no gate
+        if (fr_building(it.td)) { if (fr_target(it.td) && list_room(eb, neb + 1)) { eb[neb].p = p; eb[neb].temple = unit_type_get_id(it.td) == UT(B_TEMPLE); eb[neb].owner = (uint8_t)(pslot(player_get_index(o))); eb[neb++].ter = (short)r; } }   // fronts.c fr_target: no wall piece, no gate
         else if (ms_land_soldier(u, it.td)) { fx[r] += p.x; fy[r] += p.y; fn[r]++; g_sn_foe_t[idx] = now ? now : 1; }   // THE GUARD SET FREE
     }
     // STATIONS: the shares in soldiers
@@ -2227,7 +2682,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
     short fsc[24];
     int nfsc = fy_scouts_out(idx, fsc, 16);
     for (int j = 0; j < SN_JOIN && nfsc < 24; j++)
-        if (g_sn_join[idx & 15][j].t && g_sn_join[idx & 15][j].scout && now >= g_sn_join[idx & 15][j].t && now - g_sn_join[idx & 15][j].t < 120000) fsc[nfsc++] = g_sn_join[idx & 15][j].ter;
+        if (g_sn_join[pslot(idx)][j].t && g_sn_join[pslot(idx)][j].scout && now >= g_sn_join[pslot(idx)][j].t && now - g_sn_join[pslot(idx)][j].t < 120000) fsc[nfsc++] = g_sn_join[pslot(idx)][j].ter;
     scouts += nfsc;
     // TEMPLE FIRST (the player 2026-11-16, agreeing to it: an enemy Temple's protection keeps its prophets' powers off
     // everything in its reach): with prophets of its own a push goes at the Temple in the territory first
@@ -2292,9 +2747,9 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             unsigned land = area_id(at, 2);
             for (int r = 0; r < n; r++) if ((unsigned)r != cr && tc[r] > 0 && !g_ter.t[r].water && area_id(g_ter.t[r].c, 2) == land) { tc[cr] += tc[r]; tc[r] = 0; }
             rally[cr] = at;
-            static uint32_t said[16];
-            if (g_log && tc[cr] > 0 && (now < said[idx & 15] || now - said[idx & 15] >= 300000)) {
-                said[idx & 15] = now ? now : 1;
+            static uint32_t said[PLAYER_SLOTS];
+            if (g_log && tc[cr] > 0 && (now < said[pslot(idx)] || now - said[pslot(idx)] >= 300000)) {
+                said[pslot(idx)] = now ? now : 1;
                 log_locked("# stations: P%u at %.1f min: the creep's guard - %d soldiers stationed at its crew's place %d,%d (territory %u)\n", idx, now / 60000.0, tc[cr], at.x, at.y, cr);
             }
         }
@@ -2344,6 +2799,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         for (int i = 0; i < z->n; i++) have += z->m[i].pool == SNP_SIEGE && !sn_is_ram(z->m[i].u);
         sn_coast_train(pl, idx, have, now);
     }
+    if (wu) { sn_ring_fill(pl, wat); sn_wonder_train(pl, idx, z, wu, wat, now); }   // THE WONDER'S SIEGE
     // ANTI-AIR (the player 2026-11-14: "3. anti air, pure devensive role, might also get a small share in the
     // backlands"): its anti-air units among the territories it holds by what stands there to protect - its buildings
     // there (SN_AA_BLD at most; a backland's count half) and SN_AA_SEEN more where enemy aircraft were last seen near its
@@ -2366,6 +2822,13 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                 tw_r[r] = (k + SN_AA_PER - 1) / SN_AA_PER;
                 if (tw_r[r] < SN_AA_MIN) tw_r[r] = SN_AA_MIN;
                 tw += tw_r[r];
+            }
+            while (AA_WHEELS(idx) && tw > left) {   // THE ANTI-AIR'S GROUPS: not one for each - the escorts whole, the largest first, while they last
+                int b = -1;
+                for (int r = 0; r < n; r++) if (tw_r[r] && (b < 0 || tw_r[r] > tw_r[b])) b = r;
+                if (b < 0 || left < SN_AA_MIN) { left = 0; break; }
+                aww[b] = tw_r[b] < left ? tw_r[b] : left;
+                left -= aww[b]; aw += aww[b]; tw_r[b] = 0;
             }
             for (int r = 0; r < n && left > 0; r++)
                 if (tw_r[r]) { aww[r] = tw <= left ? tw_r[r] : tw_r[r] * left / tw; aw += aww[r]; }
@@ -2391,12 +2854,17 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             tca[r] = w; asum += w;
         }
         if ((asum > 0 || aw > 0) && np[SNP_AA]) {
-            for (int r = 0; r < n; r++) tca[r] = asum > 0 ? (tca[r] * (np[SNP_AA] - aw) + asum / 2) / asum : 0;
+            if (AA_WHEELS(idx)) sn_ag_share(z, s, n, np[SNP_AA] - aw, rally, tca);   // THE ANTI-AIR'S GROUPS
+            else for (int r = 0; r < n; r++) tca[r] = asum > 0 ? (tca[r] * (np[SNP_AA] - aw) + asum / 2) / asum : 0;
             for (int r = 0; r < n; r++) tca[r] += aww[r];   // WITH THE PUSH'S SKY
+            for (int r = 0; r < n; r++) z->agw[r] = (uint8_t)(tca[r] > 255 ? 255 : tca[r]);
             sn_give(z, SNP_AA, n, tca, aca, s, &budget);
         } else memset(tca, 0, (size_t)n * sizeof *tca);
         sn_lands(idx, SNP_AA, n, tca, s, rally, now);   // THE FERRY SERVICE: its anti-air by land too
     }
+    int aid_from = -1, aid_v = 0;   // A VASSAL'S AID
+    memset(g_sn_aid, 0, sizeof g_sn_aid);
+    if (wter < 0 && !sn_stale(idx)) aid_v = sn_aid_look(pl, idx, s, n, ac, rally, now, &aid_from);
     // A PUSH: those on, then a new one
     for (int k = 0; k < SN_PUSHES; k++) {
         struct sn_push *p = &z->push[k];
@@ -2448,8 +2916,9 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         if (p->rg_t && (!PUSH_REGROUP(idx) || p->across || p->breach || p->hold_t || p->mnear >= p->mn * SN_RG_DONE || now < p->rg_t || now - p->rg_t >= SN_RG_MAX)) {   // REGROUP: done
             p->rg_t = 0; p->rg_end = now ? now : 1;
             for (int i = 0; i < nn; i++) if (z->m[i].ter == p->from) z->m[i].order_t = 0;
-        } else if (!p->rg_t && !p->wc_t && PUSH_REGROUP(idx) && !p->across && !p->breach && !p->hold_t && p->mn >= SN_SIEGE_ESCORT && p->mnear < p->mn * SN_RG_START &&
-                   (!p->rg_end || now < p->rg_end || now - p->rg_end >= SN_RG_GAP)) {   // REGROUP: spread out
+        } else if (!p->rg_t && !p->wc_t && PUSH_REGROUP(idx) && !p->across && !p->breach && !p->hold_t && p->mn >= SN_SIEGE_ESCORT &&
+                   (p->into == wter ? wbar > 0 && p->mnear * 3 < p->mn : p->mnear < p->mn * SN_RG_START) &&   // (THE COUNTDOWN: it waits for no more than a third - those that come after it are a march away)
+                   (!p->rg_end || now < p->rg_end || now - p->rg_end >= (p->into == wter ? SN_WONDER_GAP : SN_RG_GAP))) {   // REGROUP: spread out
             p->rg_t = now ? now : 1; z->regroups++;
             for (int i = 0; i < nn; i++) if (z->m[i].ter == p->from) z->m[i].order_t = 0;
             if (g_log) log_locked("# stations: P%u at %.1f min: the push from territory %d into %d regroups at %d,%d - %d of its %d soldiers there\n", idx, now / 60000.0, p->from, p->into, p->mmid.x, p->mmid.y, p->mnear, p->mn);
@@ -2466,22 +2935,41 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             int d = ivec2_dist2(eb[e].p, mid) - (eb[e].temple && pro ? 1 << 24 : 0);   // TEMPLE FIRST
             if (bi < 0 || d < bd) { bi = e; bd = d; }
         }
-        int ti = sn_target_in(stg, nst, p->into);   // A SCENARIO'S TARGET there: what it goes at first
+        int ti = p->aid ? -1 : sn_target_in(stg, nst, p->into);   // A SCENARIO'S TARGET there: what it goes at first
         if (ti >= 0 && !stg[ti].u && ivec2_dist2(mid, stg[ti].at) <= SN_TARGET_AT * SN_TARGET_AT) ti = -1;   // an area reached
         const char *end = NULL;
         float ratio = 0;
         if (p->across && p->left && (!p->over || p->left * 4 > p->left + p->over)) {   // ACROSS: the ferry still at it - the beach held meanwhile
-            if (now - p->start_t < SN_CROSS_T) continue;
+            if (now - p->start_t < SN_CROSS_T || (p->into == wter && fy_push_transit(idx, k))) continue;   // (THE COUNTDOWN: as long as a wave is on its way)
             if (!p->over) end = "not carried over in time";
         }
         if (end) { }
         else if (!cn && !p->left) end = "nobody left";
         else if (p->mn < SN_SIEGE_ESCORT) end = "too few soldiers left for its siege";   // siege alone is no push (the player 2026-11-16: "sometimes siege attacks completly alone")
+        else if (p->aid) {   // A VASSAL'S AID
+            const struct sn_aid *a = &g_sn_aid[pslot(p->aid)];
+            int lost = 0;
+            for (int r = 0; r < n; r++) lost |= s->t[r].role != TVR_NONE && s->t[r].state == TV_UNSAFE;
+            p->wc_t = 0;
+            if (!lord_above(p->aid, (int)idx)) { end = "no vassal of its any more"; p->wait = 1; }
+            else if (lost) { end = "its own land is being lost"; p->wait = 1; }
+            else if (a->foes && area_id(a->at, 2) == p->from_land) {
+                p->aid_t = now;
+                if (p->into != a->ter || ivec2_dist2(a->at, p->at) > SN_AID_MOVED * SN_AID_MOVED) { p->into = (short)a->ter; p->at = a->at; }
+                sn_aid_sides(pl, p->aid, p->at);
+                ratio = st_ratio(&g_sn_own, &g_sgs_foe);
+                if (ratio < SN_BACK) { end = "losing (beside its vassal)"; z->lost++; }
+            }
+            else if (now - p->aid_t >= SN_AID_CLEAR) { end = "its vassal's land is clear of enemies"; p->wait = 1; g_sn_aided[idx]++; }
+        }
         else if (ti >= 0) {
             stage_foe(pl, stg[ti].at);
             ratio = st_ratio(&g_sn_own, &g_sgs_foe);
-            if (sn_wc(idx, z, s, n, nn, ac, rally, p, cn, mid, stg[ti].at, ratio, now, &end)) { }   // HOLD AND CALL: holding back
-            else if (end || ratio < SN_BACK) { if (!end) end = "losing (at the scenario's target)"; z->lost++; if (p->from >= 0 && p->from < PR_T) z->recall[p->from] = 1; }
+            int wc = 0;   // HOLD AND CALL: holding back
+            if (p->into == wter && wbar < 1) p->wc_t = 0;   // THE COUNTDOWN: no time to wait for more
+            else wc = sn_wc(idx, z, s, n, nn, ac, rally, p, cn, mid, stg[ti].at, ratio, now, &end);
+            if (wc) { }
+            else if (end || ratio < SN_BACK * (p->into == wter ? wbar : 1.0f)) { if (!end) end = stg[ti].u == wu ? "losing (at the Wonder)" : "losing (at the scenario's target)"; z->lost++; if (p->from >= 0 && p->from < PR_T) z->recall[p->from] = 1; }
             else { p->at = stg[ti].at; p->hold_t = 0; }
         }
         else if (bi < 0) {
@@ -2530,12 +3018,17 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         if (!end && !p->hold_t && (p->rg_t || p->wc_t)) p->near_t = now ? now : 1;   // REGROUP, HOLD AND CALL: no nearer meanwhile, and not stuck
         else if (!end && !p->hold_t) {
             int d = cn ? front : 0;
+            if (p->into == wter && ivec2_dist2(p->near_mm, p->mmid) > SN_WONDER_MOVE * SN_WONDER_MOVE) { p->near_t = 0; p->near_mm = p->mmid; }   // THE COUNTDOWN: on its way
             if (!p->near_t || now < p->near_t || p->near_at.x != p->at.x || p->near_at.y != p->at.y || d * 10 < p->near_d * 8) { p->near_t = now ? now : 1; p->near_d = d; p->near_at = p->at; }
             else if (now - p->near_t >= SN_STUCK && d > SN_STUCK_AT * SN_STUCK_AT) {
                 p->near_t = now ? now : 1;
                 ee_unit *piece = NULL;
                 int res = -1;
-                if ((float)(cn + p->left) < SN_BEATEN * (float)p->start_n) {
+                if (p->into == wter && wbar < 1) {   // THE COUNTDOWN: on, all of them sent again
+                    p->way_t = 0;
+                    for (int i = 0; i < nn; i++) if (z->m[i].ter == p->from) z->m[i].order_t = 0;
+                }
+                else if ((float)(cn + p->left) < SN_BEATEN * (float)p->start_n) {
                     end = "losing (beaten: stuck with few of its soldiers left)"; z->lost++; if (p->from >= 0 && p->from < PR_T) z->recall[p->from] = 1;
                     if (g_log) log_locked("# stations: P%u at %.1f min: push %d beaten - %d of the %d it had, %d tiles from its building\n", idx, now / 60000.0, k, cn + p->left, p->start_n, (int)sqrtf((float)d));
                 }
@@ -2582,6 +3075,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             p->wall = wall;
         }
         p->esc = p->hands = 0;
+        if (!end && p->into == wter) sn_ride(pl, idx, z, p, nn, lead, wat, wleft, now);
         if (!end && p->breach) {   // THE SIEGE'S ESCORT, HANDS AT THE WALL: for the orders below
             ee_unit *piece = sn_wall_at(pl, p->wall);
             p->esc = piece && sn_escorted(pl, unit_get_tile(piece));
@@ -2592,11 +3086,13 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             }
         }
         if (!end && !player_ai_toggle(pl, SM_AIT_ATTACK)) end = "the scenario's AI toggle Attack is off";
+        if (!end && wter >= 0 && p->into != wter && !p->across && p->from_land == wland) { end = "an enemy's Wonders are about to win: the whole force for one of them"; p->wait = 1; }   // THE COUNTDOWN
         // THE LIGHT PUSH (creep.c ITS SOLDIERS; the player 2026-11-28: "as long as the ai has access to wood it should be
         // conservative with them still"): in the stalemate only its soldiers without a food price push (its guard is
         // in none), only while it has wood to train more, judged SN_PUSH_LIGHT to one at the start, over below SN_BACK_LIGHT
         if (!end && sn_stale(idx) && !creep_wood(idx)) end = "a stalemate and no wood: no soldier lost could be trained again (creep.c THE MODE)";
         if (!end && sn_stale(idx) && ratio > 0 && ratio < SN_BACK_LIGHT) { end = "a stalemate: losing by a light push's measure"; z->lost++; }
+        if (!p->across) p->judge_r = ratio > 0 ? ratio : 1e3f;   // (0: nobody there to judge it against)
         if (!end) continue;
         p->on = 0; p->end_t = now ? now : 1; p->ncit = 0;   // THE BRIDGEHEAD's citizens work.c's again
         if (p->from >= 0 && p->from < PR_T) z->calm_t[p->from] = p->end_t + (p->wait ? p->wait : SN_PUSH_WAIT);
@@ -2612,11 +3108,27 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
     z->bar = sn_bar(pl, idx, z, nn, now);   // BUILD-UP (looked at, logged, for the variant players too)
     float bar = PUSH_BUILDUP(idx) ? z->bar : SN_PUSH;
     int bar_held = 0;   // ... PATIENCE: a push held back by the bar alone this look
+    int wst = -1, won = 0, wmain = 0;   // THE COUNTDOWN, TOGETHER: the territory the force gathers in; a push at the Wonder on; its main force on that land
+    if (wter >= 0 && wbar > 0) {
+        static float wd[PR_T];
+        for (int k = 0; k < SN_PUSHES; k++) won |= z->push[k].on && z->push[k].into == wter;
+        int calling = z->call_t && now >= z->call_t && now - z->call_t < SN_CALL && z->call_r >= 0 && z->call_r < n;
+        if (calling) {
+            wst = z->call_r;
+            if (!z->wg_t || now < z->wg_t) z->wg_t = now ? now : 1;
+            if (!won && now - z->wg_t < SN_WONDER_CALL) z->call_t = now ? now : 1;
+        } else z->wg_t = 0;
+        sn_ways(wter, n, wd);
+        for (int i = 0; i < nn; i++) wmain += z->m[i].pool == SNP_MAIN && !z->m[i].scout && area_id(unit_get_tile(z->m[i].u), 2) == wland;
+        for (int r = 0; r < n && !calling; r++)
+            if (!g_ter.t[r].water && s->t[r].role != TVR_NONE && ac[r] >= SN_PUSH_MIN && sn_calm(&s->t[r]) && wd[r] < 1e9f && (wst < 0 || wd[r] < wd[wst])) wst = r;
+    }
     for (int r = 0; r < n; r++) {
         struct tv_terr *t = &s->t[r];
         if (g_ter.t[r].water || t->role == TVR_NONE || ac[r] < SN_PUSH_MIN) continue;
-        if (!sn_calm(t)) { SN_NOPUSH("%s", t->state == TV_UNSAFE ? "being lost" : "enemy soldiers in it"); continue; }
+        if (!sn_calm(t) && wbar > 0 && !(z->wg_t && r == z->call_r)) { SN_NOPUSH("%s", t->state == TV_UNSAFE ? "being lost" : "enemy soldiers in it"); continue; }
         if (!player_ai_toggle(pl, SM_AIT_ATTACK)) { SN_NOPUSH("%s", "the scenario's Attack toggle off"); continue; }
+        if (wbar <= 0 && r != aid_from && sch_gathering(idx)) { SN_NOPUSH("%s", "its army gathers by a neighbour's border in secret"); continue; }   // scheme.c
         if (sn_stale(idx) && !creep_wood(idx)) { SN_NOPUSH("%s", "a stalemate with no wood"); continue; }
         int slot = -1, busy = 0, into = -1, there = 0, cn = 0, bi = -1, bd = 0, spared = 0;
         for (int k = 0; k < SN_PUSHES; k++) {
@@ -2625,12 +3137,15 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             if (!p->on && (slot < 0 || p->end_t < z->push[slot].end_t)) slot = k;   // the one that ended longest ago
         }
         if (busy) continue;   // its push is on: the push's own lines
-        if (PUSH_TOGETHER(idx) && PUSH_NEIGHBOURS(idx)) {   // THE NEIGHBOURS JOIN
+        if (won) { SN_NOPUSH("%s", "a push at the Wonder on, the next one after it"); continue; }   // THE COUNTDOWN, TOGETHER
+        if (wst >= 0 && r != wst) { SN_NOPUSH("the force gathers in %d to go at the Wonder", wst); continue; }
+        int aid = r == aid_from ? aid_v : 0;   // A VASSAL'S AID
+        if (!aid && PUSH_TOGETHER(idx) && PUSH_NEIGHBOURS(idx)) {   // THE NEIGHBOURS JOIN
             int jp = -1;
             unsigned land = area_id(rally[r], 2);
             for (int k = 0; k < SN_PUSHES && jp < 0; k++) {
                 struct sn_push *q = &z->push[k];
-                if (!q->on || q->across || q->from < 0 || q->from >= n || q->from == r || q->into == r || q->from_land != land) continue;
+                if (!q->on || q->across || q->aid || q->from < 0 || q->from >= n || q->from == r || q->into == r || q->from_land != land) continue;
                 for (int b = 0; b < g_ter.t[r].nbn && jp < 0; b++) if ((int)g_ter.nb[g_ter.t[r].nb0 + b].to == q->into) jp = k;
             }
             if (jp >= 0) {
@@ -2658,6 +3173,9 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             if (s->t[o].etw <= 0) { spared++; continue; }   // THE TARGETS BY ROLE: the most as targets, none that count 0
             if (into < 0 || s->t[o].etw > s->t[into].etw) into = (int)o;
         }
+        int lt = lc_target((int)idx);   // THE WAR FOR IT (landclaim.c): the mine it claims of an enemy beside it - there first
+        for (int k = 0; k < g_ter.t[r].nbn && lt >= 0; k++)
+            if (g_ter.nb[g_ter.t[r].nb0 + k].to == (unsigned)lt && lt < n && !g_ter.t[lt].water && s->t[lt].tbld && s->t[lt].etw > 0) into = lt;
         int across = 0;
         if (into < 0) {   // ACROSS: no enemy beside it over land - one across the water
             wk_across_build();
@@ -2670,10 +3188,11 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                 if (!g_sn_seen[idx][o] || now < g_sn_look[idx][o] || now - g_sn_look[idx][o] >= SN_RESCOUT) continue;
                 if (o >= (unsigned)n || !s->t[o].tbld) continue;
                 if (s->t[o].etw <= 0) { spared++; continue; }
-                if (into < 0 || s->t[o].etw > s->t[into].etw) { into = (int)o; across = 1; }
+                if (into < 0 || (into != lt && ((int)o == lt || s->t[o].etw > s->t[into].etw))) { into = (int)o; across = 1; }
             }
         }
-        int ti = -1;   // A SCENARIO'S TARGETS: a neighbour with an attack target first, else the enemy's nearest one
+        if (wter >= 0) { into = wter; across = area_id(rally[r], 2) != wland; }   // THE COUNTDOWN
+        int ti = wter >= 0 ? sn_target_in(stg, nst, wter) : -1;   // A SCENARIO'S TARGETS: a neighbour with an attack target first, else the enemy's nearest one
         for (int k = 0; k < g_ter.t[r].nbn && nat && ti < 0; k++) {
             unsigned o = g_ter.nb[g_ter.t[r].nb0 + k].to;
             if (o < (unsigned)n && !g_ter.t[o].water && (ti = sn_target_in(stg, nst, (int)o)) >= 0) into = (int)o;
@@ -2689,13 +3208,14 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                 }
             }
         }
+        if (aid) { into = g_sn_aid[aid].ter; across = 0; ti = -1; }   // A VASSAL'S AID: before any enemy's land
         if (into < 0) { SN_NOPUSH("%s", spared ? "beside it only buildings of enemies it starts no push at (how it sees them: attitude.attack 0)" : "no enemy building known beside it, nor across the water lately looked at"); continue; }
-        if (PUSH_TOGETHER(idx) && !across) {   // ONE PUSH A TARGET
+        if (PUSH_TOGETHER(idx) && !across && !aid) {   // ONE PUSH A TARGET
             int jp = -1;
             unsigned land = area_id(rally[r], 2);
             for (int k = 0; k < SN_PUSHES; k++) {
                 struct sn_push *q = &z->push[k];
-                if (q->on && q->into == into && !q->across && q->from >= 0 && q->from < n && q->from_land == land) jp = k;
+                if (q->on && q->into == into && !q->across && !q->aid && q->from >= 0 && q->from < n && q->from_land == land) jp = k;
             }
             if (jp >= 0) {
                 struct sn_push *q = &z->push[jp];
@@ -2713,7 +3233,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                 continue;
             }
         }
-        for (int e = 0; e < neb; e++) {
+        for (int e = 0; e < neb && !aid; e++) {
             if (eb[e].ter != into) continue;
             int d = ivec2_dist2(eb[e].p, rally[r]) - (eb[e].temple && pro ? 1 << 24 : 0);   // TEMPLE FIRST
             if (bi < 0 || d < bd) { bi = e; bd = d; }
@@ -2723,7 +3243,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         // which the view counts (territories.c ebld) and a push does not know; no push started again in 20 minutes):
         // an enemy territory with no building it sees or remembers is pushed into all the same, at its middle - there
         // its soldiers see what stands, and the push goes on at that, or holds the ground as cleared.
-        ivec2 aim = ti >= 0 ? stg[ti].at : bi >= 0 ? eb[bi].p : g_ter.t[into].c, beach = aim;
+        ivec2 aim = aid ? g_sn_aid[aid].at : ti >= 0 ? stg[ti].at : bi >= 0 ? eb[bi].p : g_ter.t[into].c, beach = aim;
         if (across && !sn_beach(idx, area_id(g_ter.t[into].c, 2), aim, &beach)) { SN_NOPUSH("across into %d: no beach out of its towers' reach", into); continue; }
         static ee_unit **cand; static int cand_cap;   // its soldiers, then THE CALL's: judged together (PLANNED FOR LOSSES)
         if (!SN_SCRATCH(cand, nn)) break;
@@ -2732,12 +3252,14 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             ivec2 q = unit_get_tile(z->m[i].u);
             cand[cn++] = z->m[i].u;
             there += ter_near(q.x, q.y) == (unsigned)r || ivec2_dist2(q, rally[r]) <= 15 * 15
-                     || ivec2_dist2(q, aim) <= ivec2_dist2(rally[r], aim);   // AHEAD: nearer the target than home - at the front already
+                     || (wter < 0 && ivec2_dist2(q, aim) <= ivec2_dist2(rally[r], aim));   // AHEAD: nearer the target than home - at the front already (THE COUNTDOWN: its way can lead round a sea, nearer as the crow flies says nothing)
         }
         if (PUSH_TOGETHER(idx) && z->call_t && z->call_r == r && now >= z->call_t && now - z->call_t < SN_CALL && there > z->call_there) { z->call_there = there; z->call_t = now ? now : 1; }   // A CALL WHILE THEY COME
-        if (there * 4 < cn * 3 && !recall) { SN_NOPUSH("into %d: still gathering, %d of %d there", into, there, cn); continue; }   // THE CALL AFTER A LOST PUSH calls at once; its push waits for them below
+        if (there * 4 < cn * (wter >= 0 ? 2 : 3) && !recall) { SN_NOPUSH("into %d: still gathering, %d of %d there", into, there, cn); continue; }   // THE CALL AFTER A LOST PUSH calls at once; its push waits for them below
+        g_sn_aid_v = aid;
         float ratio = sn_judge(pl, cand, cn, across, aim, beach, !across && PUSH_WHOLE(idx) ? into : -1);
-        if (sn_stale(idx) && ratio < SN_PUSH_LIGHT) { SN_NOPUSH("into %d: a stalemate's light push judged %.2f", into, (double)ratio); continue; }   // THE LIGHT PUSH: far stronger or not at all, no call (THE GUARD SET FREE: as before the mode)
+        g_sn_aid_v = 0;
+        if (sn_stale(idx) && ratio < SN_PUSH_LIGHT && wbar >= 1) { SN_NOPUSH("into %d: a stalemate's light push judged %.2f", into, (double)ratio); continue; }   // THE LIGHT PUSH: far stronger or not at all, no call (THE GUARD SET FREE: as before the mode)
         // THE CALL (the player 2026-11-16: "yellow just sits there, it has enough soilders to finish red or atleast take
         // the food source it desperratly needs, instead it seems completly dead" - 53 soldiers over 4 territories, 9 to 16
         // each, its enemy beside one of them with 2 soldiers and its buildings; a push weighs only the territory's own,
@@ -2745,8 +3267,8 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         // there, none pushing, on the same land - is weighed with them, each keeping half its share. Enough together:
         // they are stationed in this territory (it gives none for SN_CALL meanwhile) and the push starts when three
         // quarters of them are there and it is still judged to win. One call at a time.
-        int calling = z->call_t && now >= z->call_t && now - z->call_t < SN_CALL, always = PUSH_TOGETHER(idx) && !(calling && z->call_r == r);   // THE CALL ALWAYS (not again for its own call)
-        float need = across ? SN_PUSH : bar;   // BUILD-UP
+        int calling = z->call_t && now >= z->call_t && now - z->call_t < SN_CALL, always = PUSH_TOGETHER(idx) && !aid && !(calling && z->call_r == r);   // THE CALL ALWAYS (not again for its own call)
+        float need = aid ? SN_AID : wter >= 0 ? SN_PUSH * wbar : across ? SN_PUSH : bar;   // BUILD-UP
         if (ratio < need || recall || always) {
             if (calling && (ratio < need || recall || !always)) { SN_NOPUSH("into %d: %d judged %.2f, a call is gathering (territory %d)", into, cn, (double)ratio, z->call_r); continue; }
             if (calling) goto alone;   // another's call gathering: strong enough alone, it goes as before
@@ -2757,18 +3279,20 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             for (int o = 0; o < n; o++) {
                 int po = 0;
                 for (int k = 0; k < SN_PUSHES; k++) po |= z->push[k].on && z->push[k].from == o;
-                left[o] = (short)(o == r || po || g_ter.t[o].water || !sn_calm(&s->t[o]) ? 0 : ac[o] - (z->tc[o] + 1) / 2);
+                left[o] = (short)(o == r || po || g_ter.t[o].water || !sn_calm(&s->t[o]) ? 0 : ac[o] - (wter >= 0 ? 0 : (z->tc[o] + 1) / 2));   // THE COUNTDOWN: all of them
             }
             int nj = 0;
             for (int i = 0; i < nn; i++) {
                 struct sn_unit *m = &z->m[i];
-                if (m->pool != SNP_MAIN || m->scout || m->ter < 0 || m->ter >= n || left[m->ter] <= 0) continue;
+                if ((m->pool != SNP_MAIN && !(wter >= 0 && m->pool == SNP_SIEGE)) || m->scout || m->ter < 0 || m->ter >= n || left[m->ter] <= 0) continue;
                 if (land && area_id(unit_get_tile(m->u), 2) != land) continue;
                 left[m->ter]--; joiner[nj] = i; cand[cn + nj++] = m->u;
             }
+            g_sn_aid_v = aid;
             float all = nj ? sn_judge(pl, cand, cn + nj, across, aim, beach, !across && PUSH_WHOLE(idx) ? into : -1) : ratio;
+            g_sn_aid_v = 0;
             if (recall) z->recall[r] = 0;   // one call for a lost push
-            if (all < need) { bar_held |= all >= SN_PUSH; z->bu_holds += all >= SN_PUSH; SN_NOPUSH("into %d at %d,%d: %d judged %.2f, with %d called %.2f - under %.2f", into, aim.x, aim.y, cn, (double)ratio, nj, (double)all, (double)need); continue; }
+            if (all < need) { bar_held |= !aid && all >= SN_PUSH; z->bu_holds += !aid && all >= SN_PUSH; SN_NOPUSH("into %d at %d,%d: %d judged %.2f, with %d called %.2f - under %.2f", into, aim.x, aim.y, cn, (double)ratio, nj, (double)all, (double)need); continue; }
             if (nj) {
                 for (int j = 0; j < nj; j++) { struct sn_unit *m = &z->m[joiner[j]]; ac[m->ter]--; m->ter = (short)r; m->order_t = 0; m->moved_t = now ? now : 1; ac[r]++; z->moved++; }
                 z->call_r = r; z->call_t = now ? now : 1; z->call_there = 0; z->calls++; z->recalls += (unsigned)recall;
@@ -2780,20 +3304,26 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         }
         alone:
         if (calm) { SN_NOPUSH("the wait after its last push, %u s left", (z->calm_t[r] - now) / 1000); continue; }
-        if (there * 4 < cn * 3) { SN_NOPUSH("into %d: still gathering, %d of %d there", into, there, cn); continue; }   // (after a lost push's call)
+        if (wter >= 0 && wbar > 0 && cn * 3 < wmain && !across) { SN_NOPUSH("at the Wonder: %d of the %d on its land, under a third", cn, wmain); continue; }   // TOGETHER
+        if (there * 4 < cn * (wter >= 0 ? 2 : 3)) { SN_NOPUSH("into %d: still gathering, %d of %d there", into, there, cn); continue; }   // (after a lost push's call)
         struct sn_push *p = &z->push[slot];
         if (PUSH_TOGETHER(idx) && z->call_t && z->call_r == r) z->call_t = 0;   // A CALL WHILE THEY COME: over as its push starts
-        p->on = 1; p->from = (short)r; p->into = (short)into; p->at = aim; p->end_t = 0; p->way_t = 0; p->breach = 0; p->near_t = p->force_t = p->wait = p->hold_t = 0; p->rg_t = p->rg_end = 0; p->wc_t = 0; p->wc_n = 0;
-        p->across = across; p->from_land = area_id(rally[r], 2); p->to_land = area_id(g_ter.t[into].c, 2); p->beach = beach; p->left = cn; p->start_n = cn; p->over = 0; p->start_t = now ? now : 1; p->waves = 0; p->wave_t = 0;
+        p->aid = aid; p->aid_t = now;
+        p->on = 1; p->from = (short)r; p->into = (short)into; p->at = aim; p->end_t = 0; p->way_t = 0; p->breach = 0; p->near_t = p->force_t = p->wait = p->hold_t = 0; p->rg_t = p->rg_end = 0; p->wc_t = 0; p->wc_n = 0; p->ride_t = p->ride_go = 0;
+        p->across = across; p->from_land = area_id(rally[r], 2); p->to_land = area_id(g_ter.t[into].c, 2); p->beach = beach; p->left = cn; p->start_n = cn; p->over = 0; p->start_t = now ? now : 1; p->waves = p->ships = 0; p->wave_t = 0;
         p->ncit = p->cits_want = p->nbh = p->sup_oc = p->recruits = 0; p->bh_t = p->weak_t = p->judge_t = 0; p->judge_r = ratio;
         z->pushes++; z->bu_wait = 0;   // BUILD-UP's PATIENCE
         if (g_log) log_locked("# stations: P%u at %.1f min: territory %d pushes into %d%s - %d soldiers and siege at the %s at %d,%d, judged %.2f (enemy there: %d - %d defences, %d coming in time; its building looked at %.1f min ago)%s\n",
-                              idx, now / 60000.0, r, into, across ? " across the water" : "", cn, ti >= 0 ? "scenario's target" : "building", p->at.x, p->at.y, (double)ratio, g_sgs_foe.n, g_sn_def_n, g_sn_reach_n,
+                              idx, now / 60000.0, r, into, across ? " across the water" : "", cn, ti >= 0 && stg[ti].u && stg[ti].u == wu ? "Wonder" : ti >= 0 ? "scenario's target" : aid ? "enemy" : "building", p->at.x, p->at.y, (double)ratio, g_sgs_foe.n, g_sn_def_n, g_sn_reach_n,
                               intel_looked_ago(pl, aim.x, aim.y) == 0xFFFFFFFFu ? -1.0 : intel_looked_ago(pl, aim.x, aim.y) / 60000.0,
                               across ? " - the ferry carries them to the beach" : "");
+        if (aid) {
+            g_sn_aids[idx]++;
+            if (g_log) log_locked("# stations: P%u at %.1f min: the push into %d goes to the aid of P%d, its vassal - %d enemy soldiers there, judged %.2f together\n", idx, now / 60000.0, into, aid, g_sn_aid[aid].foes, (double)ratio);
+        }
         if (g_log && bi >= 0)   // THE TARGETS BY ROLE (territories.c): whose land it is
-            log_locked("# stations: P%u at %.1f min: the push into %d goes at P%d's building, its %s - the %d enemy buildings there count %d%% as targets\n", idx, now / 60000.0, into, eb[bi].owner,
-                       regard_role_key((int)idx, eb[bi].owner), s->t[into].tbld, tv_target_pct(&s->t[into]));
+            log_locked("# stations: P%u at %.1f min: the push into %d goes at P%d's building, its %s - the %d enemy buildings there count %d%% as targets%s\n", idx, now / 60000.0, into, eb[bi].owner,
+                       regard_role_key((int)idx, eb[bi].owner), s->t[into].tbld, tv_target_pct(&s->t[into]), into == lt ? " - for the mine it claims there" : "");
     }
     if (bar_held && z->bu_look && now > z->bu_look) z->bu_wait += now - z->bu_look;   // BUILD-UP's PATIENCE
     z->bu_look = now;
@@ -2837,25 +3367,25 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
     {
         int nq = 0;
         for (int i = 0; i < nn; i++) nq += z->m[i].scout == 4 || unit_plagued(z->m[i].u);
-        static ivec2 hosp[64], tmpl[64], cure[64];
-        static int cure_rank[64];
+        static ivec2 *hosp, *tmpl, *cure;
+        static int *cure_rank;
         int nh = 0, nt = 0, ncure = 0;
         FOR_PLAYER_UNITS(u, nq ? pl : NULL) {
             ee_unit_type *td = unit_get_type_data(u);
             int t = td ? unit_type_get_id(td) : -1;
             if ((t != UT(B_HOSPITAL) && t != UT(B_TEMPLE)) || !unit_alive(u) || !unit_on_map(u) || !unit_is_built(u)) continue;
-            if (t == UT(B_HOSPITAL) && nh < 64) hosp[nh++] = unit_get_tile(u);
-            else if (t == UT(B_TEMPLE) && nt < 64) tmpl[nt++] = unit_get_tile(u);
+            if (t == UT(B_HOSPITAL)) list_add(hosp, nh, unit_get_tile(u));
+            else if (t == UT(B_TEMPLE)) list_add(tmpl, nt, unit_get_tile(u));
         }
         for (int k = 0; k < nh; k++) {   // beside each Hospital: toward its nearest Temple when that one reaches there (rank 2), else on its own (1)
             int bt = -1, btd = 0;
             for (int j = 0; j < nt; j++) { int d = ivec2_dist2(tmpl[j], hosp[k]); if (bt < 0 || d < btd) { bt = j; btd = d; } }
             ivec2 at = hosp[k];
             int rank = bt >= 0 && btd <= (SN_TEMPLE_R - 2) * (SN_TEMPLE_R - 2) ? 2 : 1;   // the whole square under the Temple's
-            cure[ncure] = at; cure_rank[ncure++] = rank;
+            if (list_room(cure, ncure + 1) && list_room(cure_rank, ncure + 1)) { cure[ncure] = at; cure_rank[ncure++] = rank; }   // (64 in all before, unchecked: past 64 Hospitals and Temples it wrote over what lay behind)
         }
-        for (int j = 0; j < nt && ncure < 64; j++) { cure[ncure] = tmpl[j]; cure_rank[ncure++] = 0; }
-        static ivec2 sickp[4096];
+        for (int j = 0; j < nt && list_room(cure, ncure + 1) && list_room(cure_rank, ncure + 1); j++) { cure[ncure] = tmpl[j]; cure_rank[ncure++] = 0; }
+        static ivec2 *sickp;
         int nsick = 0;
         ee_unit *qsite = bd_quar_site(idx);   // A HOSPITAL FOR THE SICK
         ivec2 qat = qsite ? unit_get_tile(qsite) : iv2(0, 0);
@@ -2887,7 +3417,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                 if (rk > br || (rk == br && d < bd)) { bd = d; br = rk; to = cure[k]; athosp = cure_rank[k] > 0; }
             }
             if (br < 4) {   // no finished Hospital in time
-                if (nsick < 4096) sickp[nsick++] = q;
+                list_add(sickp, nsick, q);
                 if (qsite) { to = qat; bd = ivec2_dist2(qat, q); athosp = 1; }
             }
             if (!cl_take(m->u, CLP_SURVIVE, CLW_QUAR, SN_QUAR_T)) continue;
@@ -3127,7 +3657,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                 if (g_log && !again) log_locked("# reserve: P%u at %.1f min: room %d%s - the fortress at %d,%d lets its %d soldiers out (%u in, %u out so far)\n", idx, now / 60000.0, room,
                                       hard_r >= 0 ? ", enemy soldiers in a territory of its" : "", unit_get_x(fo), unit_get_y(fo), held, z->res_in, z->res_out);
             }
-        } else if (hard_r < 0 && room <= SN_RES_ROOM && (nb > 0 || !shelf_first(pl, idx)) &&   /* FULL STEAM: beside the shelf - alone it kept up 20 a look (cap 500, 61 buildings, 32-42 in production) */ (!z->res_out_t || now < z->res_out_t || now - z->res_out_t >= SN_RES_AGAIN)) {
+        } else if (hard_r < 0 && room <= SN_RES_ROOM && (nb > 0 || !shelf_first(pl, idx)) && !shelf_for_army(pl, idx) &&   /* FULL STEAM: beside the shelf - alone it kept up 20 a look (cap 500, 61 buildings, 32-42 in production) */ (!z->res_out_t || now < z->res_out_t || now - z->res_out_t >= SN_RES_AGAIN)) {
             // a look loads SN_RES_BATCH and what the map holds beyond the claim, into as many Fortresses as that takes
             // (one load order a Fortress at a time: a new one replaces the one before)
             int want = SN_RES_BATCH + (room < 0 ? -room : 0);
@@ -3177,12 +3707,16 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
     for (int i = 0; RAM_TOWERS(idx) && i < nn; i++) if (z->m[i].pool == SNP_SIEGE && z->m[i].ter >= 0 && z->m[i].ter < n && sn_is_ram(z->m[i].u)) nram[z->m[i].ter]++;
     for (int r = 0; RAM_TOWERS(idx) && r < n && player_ai_toggle(pl, SM_AIT_ATTACK); r++) {
         if (nram[r] < 1 || g_ter.t[r].water) continue;
-        int pushing = 0;
-        for (int k = 0; k < SN_PUSHES; k++) pushing |= z->push[k].on && z->push[k].from == r;
-        sn_rams(pl, idx, z, nn, r, pushing, rammed, now);
+        struct sn_push *pu = NULL;
+        for (int k = 0; k < SN_PUSHES; k++) if (z->push[k].on && z->push[k].from == r) pu = &z->push[k];
+        if (pu && pu->breach) continue;   // A BREACH: its rams at the wall's piece with the other siege (below)
+        sn_rams(pl, idx, z, nn, r, pu != NULL, pu && pu->into == wter ? wu : NULL, rammed, now);
     }
     for (int k = 0; k < SN_PUSHES; k++) z->push[k].aa_go = 0;   // WITH THE PUSH'S SKY: none sent with it yet this look
-    static struct { short r; uint8_t hold; int i; } fm[SN_FORM_MAX];   // A STANDING FORMATION: the idle at rest on their patch (hold: THE HOLD IN FORMATION's, r the territory held)
+    static short ag_in[SN_AG_MAX], ag_no[SN_AG_MAX], ag_k[PR_T]; static ivec2 ag_at[SN_AG_MAX];   // THE ANTI-AIR'S GROUPS: the called; a territory's units numbered
+    int nag = sn_ag_calls(idx, z, n, ag_in, ag_at, ag_no, now);
+    memset(ag_k, 0, (size_t)n * sizeof *ag_k);
+    static struct { short r; uint8_t hold; int i; } *fm;   // A STANDING FORMATION: the idle at rest on their patch (hold: THE HOLD IN FORMATION's, r the territory held)
     int nf = 0;
     static struct { short r, cur; uint8_t fight, urgent, away; ivec2 d; int n; long sx, sy; uint32_t oldest; uint32_t ids[SN_GROUP_MAX]; int mi[SN_GROUP_MAX]; } grp[SN_GROUPS];
     int ngrp = 0;
@@ -3195,6 +3729,9 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         if ((m->stash_t && now >= m->stash_t && now - m->stash_t < SN_RES_AGAIN) || (m->stash_t && bk_walking_into(m->u))) continue;
         int r = m->ter, reach = SN_NEAR, fight = 1;
         ivec2 d = rally[r], p = unit_get_tile(m->u);
+        // THE WATCH (territories.c: a neighbour's soldiers at peace who stay on its ground): its station's soldiers stand
+        // between them and its own place, a third of the way back from their middle - in their way, ready, not on them
+        if (!fn[r] && wn[r] && s->t[r].watch > 0) { ivec2 w = iv2(wx[r] / wn[r], wy[r] / wn[r]); d = iv2(w.x + (d.x - w.x) / 3, w.y + (d.y - w.y) / 3); }
         struct sn_push *pu = NULL;
         for (int k = 0; k < SN_PUSHES; k++) if (z->push[k].on && z->push[k].from == r) pu = &z->push[k];
         if (m->pool == SNP_AA && pu && pu->aa_go < pu->aa_want) {   // WITH THE PUSH'S SKY: with its main body (its point while it holds back)
@@ -3203,6 +3740,12 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             if (ivec2_dist2(p, d) <= 4 * 4) { m->wait_t = 0; continue; }
             int moved = m->order_t && ivec2_dist2(m->to, d) > 6 * 6;
             if (!m->order_t || (moved && now - m->order_t >= 10000) || (now - m->order_t > SN_REORDER && sn_idle(z, m, now))) { sn_order(z, m, i, d, 1, now); z->aa_sent++; }
+            continue;
+        }
+        if (m->pool == SNP_AA && AA_WHEELS(idx)) {   // THE ANTI-AIR'S GROUPS
+            int c = 0, k = ag_k[r]++;
+            while (c < nag && ag_in[c] != i) c++;
+            if (sn_ag_go(z, m, c < nag ? ag_at[c] : d, c < nag ? ag_no[c] : k, c < nag, now)) { g_sn_ago[idx]++; g_sn_agc[idx] += c < nag; }
             continue;
         }
         if (m->pool == SNP_AA) {   // ANTI-AIR: at its station's place, whatever goes on
@@ -3238,7 +3781,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             d = fc->spot;
             if (ivec2_dist2(p, d) <= SN_FORM_IN * SN_FORM_IN) {   // there: the formation's (below)
                 m->wait_t = 0;
-                if (ar_idle(m->u) && nf < SN_FORM_MAX) { fm[nf].r = (short)r; fm[nf].hold = 0; fm[nf++].i = i; }
+                if (ar_idle(m->u) && list_room(fm, nf + 1)) { fm[nf].r = (short)r; fm[nf].hold = 0; fm[nf++].i = i; }
                 continue;
             }
         }
@@ -3260,7 +3803,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
             held = 1; d = pu->at; reach = SN_FORM_IN;
             if (ivec2_dist2(p, d) <= SN_FORM_IN * SN_FORM_IN) {
                 m->wait_t = 0;
-                if (ar_idle(m->u) && nf < SN_FORM_MAX) { fm[nf].r = pu->into; fm[nf].hold = 1; fm[nf++].i = i; }
+                if (ar_idle(m->u) && list_room(fm, nf + 1)) { fm[nf].r = pu->into; fm[nf].hold = 1; fm[nf++].i = i; }
                 continue;
             }
         }
@@ -3275,6 +3818,24 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                 m->order_t = now ? now : 1; m->to = unit_get_tile(gate); m->wait_t = 0; z->orders++; z->gates++;
                 continue;
             }
+        }
+        if (m->run_t && !(pu && wu && pu->into == wter && now - m->run_t < SN_RIDE_END)) { m->run_t = 0; cl_end(m->u, CLW_STATION); }
+        if (m->run_t) {   // THE RIDE
+            ee_goal *cg = unit_get_goal(m->u);
+            m->wait_t = 0;
+            cl_take(m->u, CLP_SURVIVE, CLW_STATION, 15000);
+            if (ivec2_dist2(p, wat) <= SN_WONDER_AT * SN_WONDER_AT) {
+                if (!(cg && goal_is_attack(cg) && goal_get_target(cg) == wu) && sn_attack_piece(pl, m->u, wu)) { m->order_t = now ? now : 1; m->to = wat; z->orders++; }
+            } else if (!pu->ride_go && m->run_t == pu->ride_t) {   // mustering
+                if (!m->order_t && ivec2_dist2(p, pu->ride_at) > 5 * 5) sn_quar_order(z, m, i, pu->ride_at, now);
+            } else if (!m->order_t || ar_idle(m->u) || (cg && goal_is_attack(cg))) sn_quar_order(z, m, i, wat, now);
+            continue;
+        }
+        if (pu && wu && !pu->breach && !pu->rg_t && !pu->wc_t && pu->into == (int)ter_near(wat.x, wat.y) && ivec2_dist2(p, wat) <= SN_WONDER_AT * SN_WONDER_AT && area_id(p, 2) == area_id(wat, 2)) {   // AT THE WONDER
+            ee_goal *cg = unit_get_goal(m->u);
+            ee_unit *tg = cg && goal_is_attack(cg) ? goal_get_target(cg) : NULL;
+            if (tg == wu || (tg && unit_alive(tg) && !class_is_building(unit_type_get_class_id(unit_get_type_data(tg))))) { m->wait_t = 0; continue; }
+            if ((!m->order_t || now - m->order_t >= 3000) && sn_attack_piece(pl, m->u, wu)) { m->order_t = now ? now : 1; m->to = wat; m->wait_t = 0; z->orders++; continue; }
         }
         if (pu && pu->across && area_id(p, 2) != pu->to_land) {   // ACROSS: not over yet - at its station till the ferry takes it
             if (ivec2_dist2(p, d) <= SN_NEAR * SN_NEAR || (m->order_t && ivec2_dist2(m->to, d) <= 36 && now - m->order_t < SN_REORDER)) { m->wait_t = 0; continue; }
@@ -3343,8 +3904,9 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
         if (fm[a].r < 0) continue;
         int r = fm[a].r, hold = fm[a].hold, cnt = 0, off = 0;
         struct sn_fc *fc = sn_fc_at(idx, r);
-        static uint32_t ids[SN_FORM_MAX];
-        static int mi[SN_FORM_MAX];
+        static uint32_t *ids;
+        static int *mi;
+        if (!list_room(ids, nf) || !list_room(mi, nf)) break;
         int tight = 3 + 2 * fc->box;   // off the block: farther than this from the patch
         for (int b = a; b < nf; b++) {
             if (fm[b].r != r || fm[b].hold != hold) continue;
@@ -3407,6 +3969,25 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
                    z->bu_wait / 60000.0, z->bu_holds);   // BUILD-UP
         log_locked("# stations: P%u at %.1f min: losing pushes held back for more so far %u (%u soldiers called), %u went on, %u over all the same%s\n",
                    idx, now / 60000.0, z->wc_holds, z->wc_called, z->wc_on, z->wc_vain, PUSH_WAIT_CALL(idx) ? "" : " (off: v_push_wait_call=0)");   // HOLD AND CALL
+        if (AA_WHEELS(idx) && np[SNP_AA]) {   // THE ANTI-AIR'S GROUPS
+            static ivec2 *ap;
+            int na = 0, places = 0, close = 0, moving = 0;
+            for (int i = 0; i < nn; i++) if (z->m[i].pool == SNP_AA && !z->m[i].scout) { list_add(ap, na, unit_get_tile(z->m[i].u)); moving += !ar_idle(z->m[i].u); }
+            for (int i = 0; i < na; i++) {
+                int one = 1, near_ = 0;
+                for (int j = 0; j < na; j++) if (j != i) { int dd = ivec2_dist2(ap[i], ap[j]); near_ |= dd < 3 * 3; one &= j > i || dd > 15 * 15; }
+                close += near_; places += one;
+            }
+            char st[240] = "";
+            int so = 0;
+            for (int r = 0; r < n && so < 200; r++) {
+                int h = 0;
+                for (int i = 0; i < nn; i++) h += z->m[i].pool == SNP_AA && !z->m[i].scout && z->m[i].ter == r;
+                if (h || z->agw[r]) so += snprintf(st + so, sizeof st - (size_t)so, " %d@%d,%d:%d/%d", r, rally[r].x, rally[r].y, h, z->agw[r]);
+            }
+            log_locked("# anti-air groups: P%u at %.1f min: %d units in %d places, %d under way, %d with another within 3 tiles; %d called now to %d places; so far %u orders, %u of them calls; stations (there / wanted)%s\n",
+                       idx, now / 60000.0, na, places, moving, close, nag, g_aa_rd[idx].n, g_sn_ago[idx], g_sn_agc[idx], st);
+        }
         {   // WITH THE PUSH'S SKY
             int want = 0, with = 0, by = 0;
             for (int k = 0; k < SN_PUSHES; k++) {
@@ -3431,7 +4012,7 @@ internal void stations_tick(ee_player *pl, uint32_t now) {
 internal void sn_death(ee_unit *dead) {
     ee_player *o = dead && g_log ? unit_get_owner(dead) : NULL;
     int v = o ? player_get_index(o) : 0;
-    if (v <= 0 || v > 15) return;
+    if (v <= 0 || v > PLAYERS_MAX) return;
     struct sn_st *z = &g_sn[v];
     for (int i = 0; i < z->n; i++) {
         if (z->m[i].u != dead) continue;
@@ -3444,11 +4025,35 @@ internal void sn_death(ee_unit *dead) {
         return;
     }
 }
+// holy.c THE WONDER: the push at the Wonder for its prophets - 0 none, 1 on, its body at *body, 2 they go now: its ride off
+// within SN_PRO_RIDE or the body within SN_PRO_NEAR of the Wonder
+#define SN_PRO_RIDE 120000
+#define SN_PRO_NEAR 30
+internal int sn_wonder_push(unsigned idx, uint32_t now, ivec2 *body) {
+    struct sn_st *z = &g_sn[pslot(idx)];
+    for (int k = 0; k < SN_PUSHES; k++) {
+        struct sn_push *p = &z->push[k];
+        if (!p->on || !z->wout || p->into != z->wout - 1) continue;
+        *body = p->mmid;
+        int near_ = ivec2_dist2(p->mmid, g_ter.t[p->into].c) <= SN_PRO_NEAR * SN_PRO_NEAR;
+        return (p->ride_go && now - p->ride_go < SN_PRO_RIDE) || near_ ? 2 : 1;
+    }
+    return 0;
+}
+// stage.c stage_committed: u goes all out at a Wonder (THE COUNTDOWN)
+internal int sn_all_out(ee_player *pl, ee_unit *u) {
+    struct sn_st *z = &g_sn[pslot(player_get_index(pl))];
+    if (!z->wout || !z->n) return 0;
+    struct sn_unit key = { .id = unit_get_serial(u) };
+    struct sn_unit *m = sim_bsearch(&key, z->m, (size_t)z->n, sizeof *z->m, sn_cmp);
+    for (int k = 0; m && !m->scout && k < SN_PUSHES; k++) if (z->push[k].on && z->push[k].into == z->wout - 1 && z->push[k].from == m->ter) return 1;
+    return 0;
+}
 // what u is doing for the stations (returns.c THE GOLD AND IRON): 0 none of theirs, 1 at a station, 2 in a push, 3 a scout
 internal int sn_situation(ee_unit *u) {
     ee_player *o = u ? unit_get_owner(u) : NULL;
     int v = o ? player_get_index(o) : 0;
-    if (v <= 0 || v > 15) return 0;
+    if (v <= 0 || v > PLAYERS_MAX) return 0;
     struct sn_st *z = &g_sn[v];
     for (int i = 0; i < z->n; i++) {
         if (z->m[i].u != u) continue;
@@ -3472,4 +4077,4 @@ internal void stations_install(const char *autotest_ini) {
     if (autotest_ini) g_v_cl = ini_int("autotest", "v_claims", -1, autotest_ini);   // claims.c ORDERS BY PRIORITY
     if (autotest_ini) g_v_fight_first = ini_int("autotest", "v_fight_first", -1, autotest_ini);   // claims.c A FIGHT FIRST
 }
-internal void stations_new_game(void) { memset(g_sns, 0, sizeof g_sns); memset(g_sn_rt, 0, sizeof g_sn_rt); memset(g_snc, 0, sizeof g_snc); memset(g_sn, 0, sizeof g_sn); memset(g_sn_seen, 0, sizeof g_sn_seen); memset(g_sn_look, 0, sizeof g_sn_look); memset(g_sn_dark_t, 0, sizeof g_sn_dark_t); memset(g_sn_sx, 0, sizeof g_sn_sx); memset(g_sn_rest, 0, sizeof g_sn_rest); }
+internal void stations_new_game(void) { memset(g_sn_aids, 0, sizeof g_sn_aids); memset(g_sn_aided, 0, sizeof g_sn_aided); memset(g_sns, 0, sizeof g_sns); memset(g_sn_rt, 0, sizeof g_sn_rt); memset(g_snc, 0, sizeof g_snc); memset(g_snw, 0, sizeof g_snw); memset(g_sn, 0, sizeof g_sn); memset(g_sn_seen, 0, sizeof g_sn_seen); memset(g_sn_look, 0, sizeof g_sn_look); memset(g_sn_dark_t, 0, sizeof g_sn_dark_t); memset(g_sn_sx, 0, sizeof g_sn_sx); memset(g_sn_rest, 0, sizeof g_sn_rest); }

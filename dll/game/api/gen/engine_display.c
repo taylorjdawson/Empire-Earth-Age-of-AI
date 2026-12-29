@@ -608,6 +608,42 @@ internal particle2d_draw_fn fn_eee2_d_particle_draw;
 internal inline uint32_t eee2_d_particle_draw(ee_particle2d *particle2d) { return fn_eee2_d_particle_draw(particle2d); }
 internal inline int patch_particle2d_draw(particle2d_draw_fn h) { return patch_vtable(vt_eee2_d_particle, (int)slot_particle2d_draw, (uintptr_t)fn_eee2_d_particle_draw, (void *)h); }
 
+// class EEE2DLightGlow (ee_light_glow)
+// a unit's blinking lights (an aircraft's, a ship's, a building's): a sprite turned to the camera at each of its
+// model's light tag points (tag kind 0xD; their names give colour, on time, period and start), an effect of the
+// fifth queue. Its step (vf19) places them while the unit is near the view (vf21: each lit spot's place from the
+// unit's matrix - its complex unit's location - and its animation's frame), so once a step; its Queue (vf9) copies
+// each spot's place and lit flag into what vf6 draws
+// whose lights they are (vf21 reads its hit points, model and location)
+internal inline ee_unit *light_glow_get_unit(const ee_light_glow *o) { return *(ee_unit **)((uint8_t *)o + of_light_glow_unit); }
+internal inline void light_glow_set_unit(ee_light_glow *o, ee_unit *v) { *(ee_unit **)((uint8_t *)o + of_light_glow_unit) = v; }
+internal inline ee_unit **light_glow_unit_at(const ee_light_glow *o) { return (ee_unit **)((uint8_t *)o + of_light_glow_unit); }
+// its spots (new[]: spot_count of them)
+internal inline ee_light_spot *light_glow_get_spots(const ee_light_glow *o) { return *(ee_light_spot **)((uint8_t *)o + of_light_glow_spots); }
+internal inline void light_glow_set_spots(ee_light_glow *o, ee_light_spot *v) { *(ee_light_spot **)((uint8_t *)o + of_light_glow_spots) = v; }
+internal inline ee_light_spot **light_glow_spots_at(const ee_light_glow *o) { return (ee_light_spot **)((uint8_t *)o + of_light_glow_spots); }
+internal inline uint32_t light_glow_get_spot_count(const ee_light_glow *o) { return *(uint32_t *)((uint8_t *)o + of_light_glow_spot_count); }
+internal inline void light_glow_set_spot_count(ee_light_glow *o, uint32_t v) { *(uint32_t *)((uint8_t *)o + of_light_glow_spot_count) = v; }
+internal inline uint32_t *light_glow_spot_count_at(const ee_light_glow *o) { return (uint32_t *)((uint8_t *)o + of_light_glow_spot_count); }
+// vf6: a sprite at each spot drawn lit, at its drawn place
+typedef uint32_t (__thiscall *light_glow_draw_fn)(ee_light_glow *);
+internal inline uint32_t light_glow_draw(ee_light_glow *light_glow) { return ((light_glow_draw_fn)(*(void ***)light_glow)[slot_light_glow_draw])(light_glow); }
+internal light_glow_draw_fn fn_eee2_d_light_glow_draw;
+internal inline uint32_t eee2_d_light_glow_draw(ee_light_glow *light_glow) { return fn_eee2_d_light_glow_draw(light_glow); }
+internal inline int patch_light_glow_draw(light_glow_draw_fn h) { return patch_vtable(vt_eee2_d_light_glow, (int)slot_light_glow_draw, (uintptr_t)fn_eee2_d_light_glow_draw, (void *)h); }
+
+// class EEE2DLightGlowSpot (ee_light_spot)
+// a light of EEE2DLightGlow: its place (+0, vf21's), its colour (+0x18), its blinking (+0x24 on time, +0x28 period,
+// +0x2C start: lit while (age - start) % period <= on time), lit (+0x30)
+// where vf6 draws it: x, then y and z after it (vf9's copy of its place)
+internal inline float light_spot_get_drawn(const ee_light_spot *o) { return *(float *)((uint8_t *)o + of_light_spot_drawn); }
+internal inline void light_spot_set_drawn(ee_light_spot *o, float v) { *(float *)((uint8_t *)o + of_light_spot_drawn) = v; }
+internal inline float *light_spot_drawn_at(const ee_light_spot *o) { return (float *)((uint8_t *)o + of_light_spot_drawn); }
+// drawn lit (vf9's copy of its lit flag): vf6 draws only these
+internal inline uint8_t light_spot_get_drawn_lit(const ee_light_spot *o) { return *(uint8_t *)((uint8_t *)o + of_light_spot_drawn_lit); }
+internal inline void light_spot_set_drawn_lit(ee_light_spot *o, uint8_t v) { *(uint8_t *)((uint8_t *)o + of_light_spot_drawn_lit) = v; }
+internal inline uint8_t *light_spot_drawn_lit_at(const ee_light_spot *o) { return (uint8_t *)((uint8_t *)o + of_light_spot_drawn_lit); }
+
 // class DX7Screen (ee_screen)
 internal inline uint8_t *screen_get_modes_begin(const ee_screen *o) { return *(uint8_t **)((uint8_t *)o + of_screen_modes_begin); }
 internal inline void screen_set_modes_begin(ee_screen *o, uint8_t *v) { *(uint8_t **)((uint8_t *)o + of_screen_modes_begin) = v; }
@@ -625,6 +661,12 @@ internal inline uint8_t *screen_desktop_at(const ee_screen *o) { return (uint8_t
 internal inline uint8_t screen_get_fullscreen(const ee_screen *o) { return *(uint8_t *)((uint8_t *)o + of_screen_fullscreen); }
 internal inline void screen_set_fullscreen(ee_screen *o, uint8_t v) { *(uint8_t *)((uint8_t *)o + of_screen_fullscreen) = v; }
 internal inline uint8_t *screen_fullscreen_at(const ee_screen *o) { return (uint8_t *)((uint8_t *)o + of_screen_fullscreen); }
+// CreateSurface(GESurfaceDescription &, GESurface **) (GEScreen's second virtual, both display DLLs of both builds):
+// a surface of the description's kind (its 9 dwords: kind - 5 a texture's -, the pixels' format - 0 ARGB of 32 bits,
+// 2 ARGB of 4 each -, 0, width, height, 0, 0, the bits a pixel, three bytes of flags - all 0 a texture DirectDraw
+// manages); 0: made, its one reference the caller's. GEFontBitmap::CreateNewFontTexture makes a font's so
+typedef int (__thiscall *screen_create_surface_fn)(ee_screen *, void *, ee_surface **);
+internal inline int screen_create_surface(ee_screen *screen, void *desc, ee_surface **surface) { return ((screen_create_surface_fn)(*(void ***)screen)[slot_screen_create_surface])(screen, desc, surface); }
 
 // class ee_screen_state (ee_screen_state)
 // A GUESS (the spec's [guess]): its name and type, from what the code does with it -
@@ -784,6 +826,11 @@ internal inline void bitmap_compute_stretched_coords_and_scale(ee_bitmap *bitmap
 typedef float (__thiscall *bitmap_get_x_scale_fn)(ee_bitmap *);
 internal bitmap_get_x_scale_fn fn_bitmap_get_x_scale;
 internal inline float bitmap_get_x_scale(ee_bitmap *bitmap) { return fn_bitmap_get_x_scale(bitmap); }
+// its corners in its texture, 0 .. 1 of its sides (u, v each): top left, top right, bottom left,
+// bottom right (compute_stretched_coords_and_scale 0x100267D5 sets them so)
+typedef void (__thiscall *bitmap_set_texture_coordinates_fn)(ee_bitmap *, void *, void *, void *, void *);
+internal bitmap_set_texture_coordinates_fn fn_bitmap_set_texture_coordinates;
+internal inline void bitmap_set_texture_coordinates(ee_bitmap *bitmap, void *a, void *b, void *c, void *d) { fn_bitmap_set_texture_coordinates(bitmap, a, b, c, d); }
 // its scale set (x, y): UISlider's SetLocation sets its ball's so to the bar's width
 typedef void (__thiscall *bitmap_set_xy_scale_fn)(ee_bitmap *, float, float);
 internal bitmap_set_xy_scale_fn fn_bitmap_set_xy_scale;
@@ -796,6 +843,14 @@ internal inline void bitmap_set_xy_scale(ee_bitmap *bitmap, float x, float y) { 
 typedef ee_texture *(__thiscall *texture_mgr_load_texture_fn)(ee_texture_mgr *, void *, void *);
 internal texture_mgr_load_texture_fn fn_texture_mgr_load_texture;
 internal inline ee_texture *texture_mgr_load_texture(ee_texture_mgr *texture_mgr, void *name, void *desc) { return fn_texture_mgr_load_texture(texture_mgr, name, desc); }
+// a texture of a surface (GEFontBitmap::CreateNewFontTexture's): it takes a reference to it
+typedef ee_texture *(__thiscall *texture_mgr_make_texture_fn)(ee_texture_mgr *, ee_surface *);
+internal texture_mgr_make_texture_fn fn_texture_mgr_make_texture;
+internal inline ee_texture *texture_mgr_make_texture(ee_texture_mgr *texture_mgr, ee_surface *surface) { return fn_texture_mgr_make_texture(texture_mgr, surface); }
+// its screen (what makes surfaces: create_surface)
+typedef ee_screen *(__thiscall *texture_mgr_get_screen_fn)(ee_texture_mgr *);
+internal texture_mgr_get_screen_fn fn_texture_mgr_get_screen;
+internal inline ee_screen *texture_mgr_get_screen(ee_texture_mgr *texture_mgr) { return fn_texture_mgr_get_screen(texture_mgr); }
 
 // class GEModel (ee_model)
 // a model as the engine loaded it from its .cem (GEModel, Low-Level Engine.dll: a unit's EEUnit.model), the same
@@ -975,6 +1030,27 @@ internal inline ee_texture **texture_card_texture_at(const ee_texture *o) { retu
 internal inline ee_surface *texture_get_surface(const ee_texture *o) { return *(ee_surface **)((uint8_t *)o + of_texture_surface); }
 internal inline void texture_set_surface(ee_texture *o, ee_surface *v) { *(ee_surface **)((uint8_t *)o + of_texture_surface) = v; }
 internal inline ee_surface **texture_surface_at(const ee_texture *o) { return (ee_surface **)((uint8_t *)o + of_texture_surface); }
+// its pixels for writing: the first one's address, a row's bytes; 0: locked (until unlock)
+typedef int (__thiscall *texture_lock_fn)(ee_texture *, void **, uint32_t *);
+internal texture_lock_fn fn_texture_lock;
+internal inline int texture_lock(ee_texture *texture, void **pixels, uint32_t *pitch) { return fn_texture_lock(texture, pixels, pitch); }
+typedef int (__thiscall *texture_unlock_fn)(ee_texture *);
+internal texture_unlock_fn fn_texture_unlock;
+internal inline int texture_unlock(ee_texture *texture) { return fn_texture_unlock(texture); }
+// how its stage (0xFFFFFFFF: every one) is filtered, mode 1 between pixels (linear), 0 the nearest: smaller, larger
+typedef void (__thiscall *texture_set_stage_min_filter_mode_fn)(ee_texture *, uint32_t, uint32_t);
+internal texture_set_stage_min_filter_mode_fn fn_texture_set_stage_min_filter_mode;
+internal inline void texture_set_stage_min_filter_mode(ee_texture *texture, uint32_t mode, uint32_t stage) { fn_texture_set_stage_min_filter_mode(texture, mode, stage); }
+typedef void (__thiscall *texture_set_stage_mag_filter_mode_fn)(ee_texture *, uint32_t, uint32_t);
+internal texture_set_stage_mag_filter_mode_fn fn_texture_set_stage_mag_filter_mode;
+internal inline void texture_set_stage_mag_filter_mode(ee_texture *texture, uint32_t mode, uint32_t stage) { fn_texture_set_stage_mag_filter_mode(texture, mode, stage); }
+// what its alpha and its colour do to what is drawn with it: 2, 2 the interface's pictures (UIManager::LoadTexture)
+typedef void (__thiscall *texture_set_stage_alpha_mode_fn)(ee_texture *, uint32_t, uint32_t);
+internal texture_set_stage_alpha_mode_fn fn_texture_set_stage_alpha_mode;
+internal inline void texture_set_stage_alpha_mode(ee_texture *texture, uint32_t mode, uint32_t stage) { fn_texture_set_stage_alpha_mode(texture, mode, stage); }
+typedef void (__thiscall *texture_set_stage_color_mode_fn)(ee_texture *, uint32_t, uint32_t);
+internal texture_set_stage_color_mode_fn fn_texture_set_stage_color_mode;
+internal inline void texture_set_stage_color_mode(ee_texture *texture, uint32_t mode, uint32_t stage) { fn_texture_set_stage_color_mode(texture, mode, stage); }
 
 // class DX7PolygonArray (ee_polygons)
 // the display DLLs' triangles (GEPolygonArray; DX7PolygonArray, the same in both and both builds:
@@ -1729,11 +1805,21 @@ internal int spec_engine_display_select(int build) {
         of_particle2d_moved_ms = 0x80;
         slot_particle2d_draw = 6;
         fn_eee2_d_particle_draw = (particle2d_draw_fn)0x004DE279;
+        vt_eee2_d_light_glow = 0x0082AF04;
+        of_light_glow_unit = 0x8;
+        of_light_glow_spots = 0x54;
+        of_light_glow_spot_count = 0x64;
+        slot_light_glow_draw = 6;
+        fn_eee2_d_light_glow_draw = (light_glow_draw_fn)0x004DB78A;
+        size_eee2_d_light_glow_spot = 0x34;
+        of_light_spot_drawn = 0xC;
+        of_light_spot_drawn_lit = 0x31;
         of_screen_modes_begin = 0x10;
         of_screen_ddraw = 0x30;
         of_screen_mode = 0x38;
         of_screen_desktop = 0x3C;
         of_screen_fullscreen = 0x3D;
+        slot_screen_create_surface = 1;
         of_screen_state_view_left = 0x14;
         of_screen_state_view_right = 0x18;
         of_screen_state_screen = 0x2A8;
@@ -2213,11 +2299,21 @@ internal int spec_engine_display_select(int build) {
         of_particle2d_moved_ms = 0x80;
         slot_particle2d_draw = 6;
         fn_eee2_d_particle_draw = (particle2d_draw_fn)0x004E5078;
+        vt_eee2_d_light_glow = 0x0083FCA8;
+        of_light_glow_unit = 0x8;
+        of_light_glow_spots = 0x54;
+        of_light_glow_spot_count = 0x64;
+        slot_light_glow_draw = 6;
+        fn_eee2_d_light_glow_draw = (light_glow_draw_fn)0x004E2512;
+        size_eee2_d_light_glow_spot = 0x34;
+        of_light_spot_drawn = 0xC;
+        of_light_spot_drawn_lit = 0x31;
         of_screen_modes_begin = 0x10;
         of_screen_ddraw = 0x30;
         of_screen_mode = 0x38;
         of_screen_desktop = 0x3C;
         of_screen_fullscreen = 0x3D;
+        slot_screen_create_surface = 1;
         of_screen_state_view_left = 0x14;
         of_screen_state_view_right = 0x18;
         of_screen_state_screen = 0x2A8;
@@ -2626,6 +2722,9 @@ internal int spec_engine_display_check(void) {
     bad += spec_vtable(vt_eee2_d_particle, ".?AVEEE2DParticle@@", "EEE2DParticle [vtable]");
     bad += spec_code((uintptr_t)fn_eee2_d_particle_draw, "EEE2DParticle.draw");
     bad += spec_slot(vt_eee2_d_particle, slot_particle2d_draw, (uintptr_t)fn_eee2_d_particle_draw, "EEE2DParticle.draw [slot]");
+    bad += spec_vtable(vt_eee2_d_light_glow, ".?AVEEE2DLightGlow@@", "EEE2DLightGlow [vtable]");
+    bad += spec_code((uintptr_t)fn_eee2_d_light_glow_draw, "EEE2DLightGlow.draw");
+    bad += spec_slot(vt_eee2_d_light_glow, slot_light_glow_draw, (uintptr_t)fn_eee2_d_light_glow_draw, "EEE2DLightGlow.draw [slot]");
     bad += spec_code((uintptr_t)fn_pick_list_reset, "EEPickList.reset");
     bad += spec_code((uintptr_t)fn_pick_list_pick_units, "EEPickList.pick_units");
     bad += spec_call(call_units_pick_rect, (uintptr_t)fn_pick_list_pick_units, "EEPickList.pick_units [call_site units_pick_rect]");

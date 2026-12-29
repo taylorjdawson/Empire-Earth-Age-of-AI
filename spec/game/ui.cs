@@ -58,6 +58,21 @@ unsafe struct EEUserInterface
     [address((ee)0x00661E03, (aoc)0x00679438)]
     extern void dialog_closed(UIForm* form, void* result);
 
+    /// thiscall(ui): posts 0x437 - its thread then sets the game setup screen's controls by the game's options
+    /// (0x5CE1EC: the lists' texts, which checkboxes show). The full options message (EEMFullGameOptions::vf10,
+    /// 0x4B642F) calls it once it has put its options into the game's: a single-player setup's came with the server's
+    /// first communications tick, 250 ms after the click, before the lobby's refresh (measured 2026-12-18)
+    [address((ee)0x00662004, (aoc)0x006795C1)]
+    [call_site("full_options_posted", (ee)0x004B64E7, (aoc)0x004BE86F)]
+    extern void post_setup_options();
+
+    /// thiscall(ui): posts 0x438 - its thread then brings the game setup screen up to date (setup_screen_refresh,
+    /// 0x661727). What the lobby's message 0x23 asks of every PC (EEServer's handler of a communications tick's
+    /// messages, 0x4C3F1A): a single-player setup's first one came with the server's second tick, 600 ms after the
+    /// click (the ticks 344 ms apart), the screen its labels only until then (measured 2026-12-18)
+    [address((ee)0x00662073, (aoc)0x00679630)]
+    extern void post_setup_refresh();
+
     /// its thread's message handler: 0x414 push, 0x419 pop (0) or pop_to (a form), 0x40D swap_form, 0x417 a dialog's
     /// end (dialog_closed) ... - the posts above (TSThread::Post through ui.thread) are how the game changes its forms
     [address((ee)0x00660C45, (aoc)0x0067828F)]
@@ -791,6 +806,11 @@ unsafe struct UIControl
     [offset(0x88), found(c)]
     uint32 border;
 
+    /// its bevel's way: 0 sunken (dark at the top and left - the constructor's, a label's, an edit box's), 1 raised (a
+    /// button's until it is held down); CopyData copies it to +0x78, which DrawBorder reads
+    [offset(0x74), found(c)]
+    uint32 border_type;
+
     /// its kind, the constructor's first argument (UIBitmap 10, UIListBox 5)
     [offset(0x70), found(c)]
     uint32 kind;
@@ -980,6 +1000,17 @@ unsafe struct UIButton
     extern void mouse_over();
 }
 
+/// a button a right click presses too (Low-Level Engine.dll's, nothing of its own but the two mouse functions: a right
+/// button released over it fires trigger_right_button_up - the diplomacy screen's tribute buttons, the setup screen's
+/// colours)
+[@base(typeof(UIButton)), size((ee)0x104, (aoc)0x104)]
+unsafe struct UIDualButton
+{
+    /// as UIButton's constructor (iat_button_ctor)
+    [export("Low-Level Engine.dll", "??0UIDualButton@@QAE@KPAVGEBitmap@@00ABVGERectangle@@PAVUIForm@@KK@Z")]
+    extern void* init(uint32 id, void* normal, void* focused, void* pressed, void* rect, UIForm* form, uint32 index, uint32 border);
+}
+
 /// the game's dialog made in code (EEUIFError, 0x1BC bytes: the error and OK / Cancel boxes) - the pattern of a form of
 /// the mod's own: UIForm.init (7 controls, 1 group, no row), its layout fractions, an EEUIBGenericBackground, its
 /// texts and buttons; shown by EEUserInterface.push, its OK (EEUIFEBOK) pops it, its close posts dialog_closed
@@ -1019,6 +1050,25 @@ unsafe struct EEUIFEBOK
 [c_type("ee_ui_background")]
 unsafe struct UIBackground
 {
+    /// its layout (a UILayoutUtility, 0x20 bytes, the form's layout's kinds - spec UIForm.layout), the constructor's
+    /// copy: open and relayout_background make its rectangle of it against the window
+    [offset(0x4), found(c)]
+    block layout;
+
+    /// its rectangle (a GERectangle: bottom, left, right, top - window pixels), made of the layout at open and
+    /// relayout_background (UILayoutUtility::CalculateRectangle); the form draws it where a dirty rectangle meets it
+    [offset(0x24), found(c)]
+    float32 bottom;
+
+    [offset(0x28), found(c)]
+    float32 left;
+
+    [offset(0x2C), found(c)]
+    float32 right;
+
+    [offset(0x30), found(c)]
+    float32 top;
+
     [slot(1)]
     extern void close();
 
@@ -1027,6 +1077,11 @@ unsafe struct UIBackground
 
     [slot(3)]
     extern void relayout_background();
+
+    /// draws its part in rect (a GERectangle, a dirty rectangle of the form's: UIForm::DrawBackground gives it to every
+    /// visible background it meets, not cut to the background's own)
+    [slot(5)]
+    extern int32 draw_background(void* rect);
 }
 
 /// what a control or a form does, Low-Level Engine.dll's UIEvent (a UReferenceCounter: vtable, refcount, 0): the
@@ -1097,10 +1152,29 @@ unsafe struct UIManager
     [offset(0xD8), found(c)]
     GEBitmap* drag_bar;
 
+    /// the check boxes' pictures, cells of the same texture with their own bevel (UICheckBox::SetChecked gives its button
+    /// the pair of its state; the pressed ones at +0xE0, +0xE8). The same in both builds' DLLs. The third pair, a red X
+    /// (+0xEC, pressed +0xF0), is UITriStateCheckBox's state 2 (SetCheckState, 0x1007DADA)
+    [offset(0xDC), found(c)]
+    GEBitmap* check_box_off;
+
+    [offset(0xE4), found(c)]
+    GEBitmap* check_box_on;
+
+    [offset(0xF0), found(c)]
+    GEBitmap* check_box_not_pressed;
+
     /// a new picture of bitmap's part of its texture, its scale bitmap's times rect's size / 20 (the UI's pictures are
     /// 20 x 20 cells): a control's picture at the control's size (rect a GERectangle: bottom, left, right, top)
     [export("Low-Level Engine.dll", "?CreateBitmapForScaledControl@UIManager@@QAEPAVGEBitmap@@PAV2@ABVGERectangle@@@Z")]
     extern GEBitmap* create_bitmap_for_scaled_control(GEBitmap* bitmap, void* rect);
+
+    /// each shown form's clip rectangles made anew (its vector at +0x7C): the rectangles (UIForm +0xC0) of the forms
+    /// shown above it, which UIForm::DrawClippedText leaves out of its texts - a text under a form above is not drawn,
+    /// its polygons are. Push, Pop, SwapForm and RelayoutAllForms call it; a form's rectangle changed meanwhile keeps
+    /// the old clipping until it is called. Private, exported (both builds' engines: 0x10078C07, AoC 0x1007B147)
+    [export("Low-Level Engine.dll", "?ResetClippedForms@UIManager@@AAEXXZ")]
+    extern void reset_clipped_forms();
 
     /// the frames a change is drawn in (a control's draw_frames: one per buffer the screen flips through)
     [offset(0x118), found(c)]
@@ -1387,6 +1461,10 @@ static unsafe class ui
     [value(0x3F0)]
     static uint32 trigger_button_up;
 
+    /// ... the right button released over a UIDualButton (its MouseRButtonUp; the setup screen's colour goes back by it)
+    [value(0x3F6)]
+    static uint32 trigger_right_button_up;
+
     /// the font of the scenario editor's check boxes and radio buttons
     [address((ee)0x009197B8, (aoc)0x00931934)]
     static void* font_label;
@@ -1394,6 +1472,15 @@ static unsafe class ui
     /// the font of the scenario editor's lists and edit boxes (the units list, the trigger screen's edit boxes)
     [address((ee)0x009197B4, (aoc)0x00931930)]
     static void* font_edit;
+
+    /// the font of the scenario editor's pages (Arial 14: the instructions' captions, lists and buttons; made at the
+    /// game's start with 8, 9, 10, 12, 16, 18 ..., 0x53792F)
+    [address((ee)0x009197BC, (aoc)0x00931938)]
+    static void* font_page;
+
+    /// ... and of their headings (Arial 18: the player page's two columns', 0x567346)
+    [address((ee)0x009197C4, (aoc)0x00931940)]
+    static void* font_page_heading;
 
     /// UIEditBox's vtable (the exe's): its slots, 0..35
     [value(36)]

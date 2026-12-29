@@ -25,16 +25,16 @@ internal inline ee_player **game_players(void) { return (ee_player **)data_game_
 internal inline unsigned game_player_count(void) { return *(unsigned *)data_game_players_n; }
 // the game's player i, any (the humans and nature too; the world's table the game's own lookup fn_world_player reads), NULL
 // past it - game/players.c player_at: the ones the AIs know
-internal inline ee_player *game_player(int i) { return i >= 0 && i < 16 && (unsigned)i < game_player_count() ? game_players()[i] : NULL; }
+internal inline ee_player *game_player(int i) { return i >= 0 && i < PLAYER_SLOTS && (unsigned)i < game_player_count() ? game_players()[i] : NULL; }
 internal inline unsigned local_player_index(void) { return *(unsigned *)data_game_local_player; }   // the player on this PC
 internal inline ee_player *local_player(void) { return game_players()[local_player_index()]; }   // ... its player object (dup_check.py: the one place)
 internal inline uintptr_t local_player_index_at(void) { return data_game_local_player; }       // its address (aim.c's thunk)
 internal inline ee_unit_type **type_table(void) { return (ee_unit_type **)data_game_types; }              // [type] its data (world.c type_data)
 internal inline int type_table_count(void) { return (int)value_game_types_count; }   // its slots: 0x300, AoC 0x367 (world.c G_TYPES_N)
 internal inline int epoch_lists(void) { return (int)value_game_epoch_lists; }   // a computer player's per-epoch lists: 14, AoC 15 (its Space Age)
-// the tech data's tables: an epoch's tech lists (0x10 each), the tech effects (0x44 each)
+// the tech data's tables: an epoch's tech lists (0x10 each), the tech effects (0x44 each, Art of Conquest's 0x58)
 internal inline ee_epoch_techs *epoch_tech_list(int e) { return (ee_epoch_techs *)((uint8_t *)data_game_epoch_techs + e * 0x10); }
-internal inline ee_effect *tech_effect(int id) { return (ee_effect *)((uint8_t *)data_game_effects + id * 0x44); }
+internal inline ee_effect *tech_effect(int id) { return (ee_effect *)((uint8_t *)data_game_effects + id * (int)value_game_effect_size); }
 // the combat tables: the hit table (by game mode: the table and its two variants), [attacker class + target class x 6]
 // the damage factors, the unit behaviours (stances)
 internal inline uint8_t *hit_table(void) { return *(uint8_t **)data_game_hit_table; }
@@ -53,13 +53,42 @@ internal inline ee_game_variant *game_variant_by(int i) {
     return b && i >= 0 && i < (int)(e - b) ? b[i] : NULL;
 }
 internal inline int game_variant_index(void) { return *(int *)data_game_game_variant; }
+#define GAME_VARIANT_TOURNAMENT 1
+#define GAME_VARIANT_STANDARD 2
+#define GAME_VARIANT_HP_SETS 10   // ee_game_variant.hp_sets, hp_factors
+// a game variant more at the list's end, a copy of variant `like`, its name the language's string name_string, listed on
+// the setup screen -> its index, -1 none (no such variant, no memory). The list is the game's own vector, deleted with
+// its records by its destructor: both from its memory
+internal void game_delete(void *p);   // engine_display.c
+internal int game_variant_add(int like, int name_string) {
+    ee_game_variant ***list = (ee_game_variant ***)data_game_game_variants, **b = list[0], *from = game_variant_by(like);
+    int n = b ? (int)(list[1] - b) : 0;
+    ee_game_variant **more = from ? game_new(((uintptr_t)n + 1) * sizeof *b) : NULL, *o = more ? game_new(size_ee_game_variant) : NULL;
+    if (!o) return -1;
+    memcpy(o, from, size_ee_game_variant);
+    game_variant_set_index(o, n);
+    game_variant_set_name_string(o, name_string);
+    game_variant_set_selectable(o, 1);
+    memcpy(more, b, (size_t)n * sizeof *b);
+    more[n] = o;
+    list[0] = more, list[1] = list[2] = more + n + 1;   // (begin, end, capacity)
+    game_delete(b);
+    return n;
+}
+// a unit type in one of the game's sets of them (enum unit_set_id)
+internal inline int game_type_in_set(int set, int type) {
+    ee_type_set *s = type_set_mgr_by_id(game_unit_sets_at(), set);
+    return s && type_set_holds(s, type);
+}
 // the Houses whose morale a Town Center (capitol 0) or a Capitol takes in a game of variant i: its area effect's own
 // levels (dbareaeffect.dat, both builds: 2 and 4) and the variant's more (ee_game_variant.morale_houses: Standard 2,
 // Tournament and Scenarios 0, read in a running game) - the player 2026-12-07: "its even 6 houses for a capitol,, the
 // town center supports 4 ... tournement mode ... reduces houses by 2"
+#define GAME_MORALE_TOWN 2
+#define GAME_MORALE_CAPITOL 4
 internal inline int morale_houses(int variant, int capitol) {
     ee_game_variant *v = game_variant_by(variant);
-    return (capitol ? 4 : 2) + (v ? game_variant_get_morale_houses(v) : 0);
+    return (capitol ? GAME_MORALE_CAPITOL : GAME_MORALE_TOWN) + (v ? game_variant_get_morale_houses(v) : 0);
 }
 internal inline int pop_limit_setting(void) { return *(int *)data_game_pop_limit; }             // the population limit setting
 internal inline int *game_type_var(void) { return (int *)data_game_game_type; }               // 0 random map, 1 scenario, 2 saved ...

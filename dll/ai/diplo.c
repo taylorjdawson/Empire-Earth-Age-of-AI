@@ -12,7 +12,7 @@
 // with the team bookkeeping (0x530F24 / 0x52D27F). Locked teams: [0x918E9F] (the diplomacy screen then sends none).
 //
 // ANSWER WAR ([ai_base] answer_war, default 1): whoever declares war on an AI gets its answer 3-6 s later: the
-// personality's line (war_declared, or betrayed after 2+ minutes of alliance), then the revenge reaction 0x46FFB7
+// personality's line (they_declare_war, or they_betray after 2+ minutes of alliance), then the revenge reaction 0x46FFB7
 // thiscall(combat manager player +0xB8C, declaring player): attack on his most attractive object (0x470FF5 ->
 // 0x472427) - in a scenario (one-way stances) its own stance turned enemy first, with the stance line. Only changes
 // during the game count (the first look takes the stances as they are).
@@ -33,37 +33,34 @@
 //   in mod/computer.eeai); the pride/20 minutes are the rule's.
 // Power = sum of soldier hit points + 30 per building (scan every 10 s).
 //
-// AI INITIATIVE ([ai_base] ai_diplomacy, default 1; not in scenarios/campaigns, not with locked teams), per AI every
-// 60 s from minute 10:
-//   alliance: at war with a leader (power > 1.5 x own; decide seek_ally) - offer an alliance to another enemy of
-//     the leader it is at war with, the one it likes best (opinion; decide ally_score; plus
-//     its attitude.ally_<role> for the one, as its peace score) if above -20: an AI decides like a peace offer (+15 common enemy); a human gets the offer as a
-//     line - the AI fights on and turns allied when the player does, whenever that is, as long as the leader is
-//     still their common enemy (STANDING OFFERS below).
-//   betrayal: allied for 10+ minutes with a player of under half its power, by how it sees the ally (ai/regard.c):
-//     its personality's attitude.betray_<role> times the chance per minute (100 - loyalty) x aggression / 100000,
-//     0 never - then war (betray line). Never the player it capitulated to.
-//   a peace ended (PEACE BROKEN below, peace_break): at peace - neutral, not allied - for 10+
-//     minutes with a player it sees in a role its attitude.war_<role> gives a share for: that share times the
-//     betrayal's chance per minute - then war (line break_peace).
-//     It may threaten first (ai/treaty.c AN AI THREATENS): a tribute - of one far weaker a share of its income - or
-//     else war, kept unless a bluff.
-//   before all of those, an ally that is allied with its enemy (ALLIES OF ENEMIES below): its opinion of the ally
-//     sinks each minute; peace with that enemy when both want it for the ally's sake; else, after its patience, the
-//     ultimatum - the ally leaves them, or the AI leaves the ally.
+// AI INITIATIVE ([ai_base] ai_diplomacy, default 1; not in scenarios/campaigns, not with locked teams): what an AI
+// starts itself is its personality's (mod/computer.eeai on_second, ai/deeds.c), carried out here and in treaty.c /
+// quiet.c - an alliance offered against its strongest enemy (offer_alliance below: an AI answers like a peace offer,
+// +15 for the common enemy; a human gets the offer as a line - the AI fights on and turns allied when the player does,
+// whenever that is, as long as the leader is still their common enemy: STANDING OFFERS below), vassalage demanded
+// (demand_vassalage), peace in a quiet war and protection at peace (ai/quiet.c), a weak ally betrayed, a peace ended
+// (or a tribute demanded for it), a pointless alliance left, a vassal's rebellion or its freedom asked for (betray_now,
+// peace_break, exit_now, rebel_now below; treaty.c). What stays the mod's, every 60 s (diplo_initiative): a threat
+// refused carried out, the Wonders' lines (ai/wonders.c), and before it an ally that is allied with its enemy (ALLIES
+// OF ENEMIES below): its opinion of the ally sinks each minute; peace with that enemy when both want it for the ally's
+// sake; else, after its patience, the ultimatum - the ally leaves them, or the AI leaves the ally.
 //   Threat: per AI and player, that player's soldiers within 20 tiles of the AI's base, summed over the 10-s scans
-//   (x0.8 each scan: ~5 x the soldiers there now). An alliance is never offered to a player whose army is in the
-//   AI's base (threat 10+) - the strongest player isn't always the one doing the damage.
+//   (x0.8 each scan: ~5 x the soldiers there now) - them.in_town(me) in a personality's rules: the shipped ones offer no
+//   alliance to a player whose army is in the AI's base (threat 10+) - the strongest player isn't always the one doing
+//   the damage.
 //
 // CAPITULATION (with ai_diplomacy, from minute 10, at most every 10 minutes per AI): when the writing is on the wall -
-// the attacker (highest threat) has 5+ soldiers in its base and threat 15+, the AI has lost over 10% of its peak
+// the attacker (highest threat) has 5+ soldiers in its base and threat 15+, or on its built-up land more than it has
+// itself (ITS LAND FULL OF THEM, below), the AI has lost over 10% of its peak
 // buildings, and the attacker's power is at least 1.5 + pride/20 - caution/50 times its own (Khan 5.0x, a cautious
-// AI 2-3x) - it offers the attacker peace and tribute: 20% + caution/4 % + (100 - greed)/4 % of each resource
+// AI 2-3x; its allies at war with the attacker count with it: BESIDE ITS ALLIES; less the more of its army is gone:
+// WHAT IS LEFT OF ITS ARMY) - it offers the attacker peace and
+// tribute: 20% + caution/4 % + (100 - greed)/4 % of each resource
 // (line capitulate, {tribute} = the total). A human accepts by turning allied: the AI turns allied too, pays (as
-// far as its stock still has it), says capitulate_accepted and never betrays the player. Until then it fights on -
+// far as its stock still has it), says they_accept_capitulation and never betrays the player. Until then it fights on -
 // a white flag while the player decided let their army walk in unopposed - and the offer stands as long as the AI
 // is still losing (the attacker's power at least 3/4 of the ratio that made it capitulate); once it holds its own
-// again it is off (capitulate_refused). An AI conqueror decides at once: peace score + the tribute's worth to it
+// again it is off (they_refuse_capitulation). An AI conqueror decides at once: peace score + the tribute's worth to it
 // (as tribute) > 0. The ratio is divided by its personality's attitude.yield_<role> for
 // the attacker (ai/regard.c: 150% - it gives in at two thirds of the superiority; 0 - never to one it sees so),
 // never under CAPIT_MIN times its own power - and an AI conqueror decides by what one it sees so is worth to it as a
@@ -74,8 +71,9 @@
 // enemy's buildings count by the role it sees them in (attitude.attack_<role>) where its force stands and where a
 // push goes.
 //
-// VASSALAGE DEMANDED (demand_vassalage): an AI asks it of an enemy itself - one it would have
-// as a vassal for nothing (attitude.vassal_<role> above 0) once it is attitude.demand_vassal times as strong. Of a
+// VASSALAGE DEMANDED (demand_vassalage): an AI asks it of an enemy itself (its personality's rules: the shipped ones
+// of one it would have as a vassal for nothing - attitude.vassal_<role> above 0 - once it is attitude.demand_vassal
+// times as strong, and fights). Of a
 // human it is a standing offer (below; kind 3): accepted, the human is its vassal - allied, "Your lord" on the
 // screen, free again by declaring war on it (a betrayal like any). With it the AI asks a share of what they gather
 // (attitude.demand_share; ai/treaty.c INCOME SHARES) - no vassal pays by itself.
@@ -86,17 +84,20 @@
 // diplomacy screen's Accept, or their stance set allied: offer_accept - an alliance and a capitulation allied, a
 // peace neutral), so waiting gains them nothing. It is off when its reason is gone (offer_off: the common enemy is no common enemy
 // any more, an ally of the AI vetoes it, the AI holds its own again, the two have no ally in common any more) - a
-// capitulation with capitulate_refused, an alliance with the line of its reason (the player 2026-12-15, who had allied
+// capitulation with they_refuse_capitulation, an alliance with the line of its reason (the player 2026-12-15, who had allied
 // with Livia and read Brann's "Bore, Grille! Fine, then not!" for Brann's offer against her, 23 minutes old: "is the
-// line ... meant that way?" - it was offer_withdrawn, the line of an offer left unanswered, for every reason): the
-// player allied with the enemy it was against offer_spurned, the AI at peace with that enemy itself offer_settled
+// line ... meant that way?" - it was they_ignore_offer, the line of an offer left unanswered, for every reason): the
+// player allied with the enemy it was against they_ally_with_enemy, the AI at peace with that enemy itself withdraw_offer
 // (Hedda's "Not interested, Grille?" a minute after her offer, when she had allied with Livia herself - and it
 // counted as an offer of hers he had ignored); the enemy out, the AI a vassal, an ally in the way: no line.
-// And an alliance offer a human leaves unanswered for OFFER_HUMAN_MS is withdrawn with offer_withdrawn, counted as
+// And an alliance offer a human leaves unanswered for OFFER_HUMAN_MS is withdrawn with they_ignore_offer, counted as
 // ignored (the player, told the above: "maybe the should say it to the human player too after a few minutes?
-// rejecting i s possiblke now after all, so ignoring them is a choiße" - the diplomacy screen's Reject): the system
-// line says how long it waits.
-// An offer to an AI is answered by its model within the talk; it runs out after OFFER_AI_MS (offer_withdrawn).
+// rejecting i s possiblke now after all, so ignoring them is a choiße" - the diplomacy screen's Reject). The system
+// line does not say how long it waits (the player, the same day: "that the ai (or other human players) might
+// withdraw their offers is an implicit detail the player should notice soon enough on their own").
+// An offer to an AI is answered by its model within the talk; it runs out after OFFER_AI_MS (they_ignore_offer).
+// A peace offered in a quiet war and protection offered at peace stand for a human in the same way (ai/quiet.c:
+// g_offer_kind 4 and 5 - the second while the two are at peace, not at war), both withdrawn after OFFER_HUMAN_MS.
 //
 // PEACE ENDS ATTACKS: an attack keeps its target player from the launch. Whenever an AI's own stance towards a
 // player turns allied (peace, alliance, capitulation) - or an attack group still marches on a non-enemy (attack.c
@@ -124,48 +125,79 @@
 internal int g_answer_war = 1, g_ai_diplomacy = 1;
 #define OFFER_AI_MS 120000u   // an offer to an AI (its model answers in the talk): off unanswered after 2 minutes
 #define OFFER_HUMAN_MS 300000u   // an alliance offer to a human: withdrawn unanswered after 5 minutes (STANDING OFFERS)
-internal int g_diplo_seen[16];
-internal int g_diplo_prev[16][16];        // [ai][j]: player j's stance towards the AI at the last look
-internal uint32_t g_diplo_due[16][16];    // [ai][j]: answer war at this time (0 = nothing pending)
-internal uint32_t g_war_since[16][16];    // [ai][j]: when j declared war on the AI
-internal uint32_t g_ally_since[16][16];   // [ai][j]: allied (both ways) since
-internal uint32_t g_peace_due[16][16];    // [ai][j]: decide j's peace offer at this time
-internal int g_peace_refused[16][16];
-internal uint32_t g_offer_t[16][16];      // [ai][j]: AI's offer to j stands since (0 none) - STANDING OFFERS
-internal uint32_t g_offer_last[16][16];
-internal int g_offer_ignored[16][16];   // [ai][j]: alliance offers j left unanswered until they were off, in a row (next offer 10/20/40 min later)
-internal uint8_t g_war_betrayal[16][16];  // [ai][j]: the pending answer is to a betrayal
-internal unsigned g_diplo_answers[16];
-internal float g_pressure[16][16];        // [ai][j]: j's soldiers near the AI's base, summed over scans (x0.8 per 10 s)
-internal uint8_t g_offer_kind[16][16];    // [ai][j]: the pending offer is 0 an alliance (or peace), 1 a capitulation, 2 block peace, 3 its demand that j become its vassal
-internal uint8_t g_offer_vs[16][16];      // [ai][j]: whom its pending alliance offer to j is against (0: no one - peace)
-internal int g_promise[16][7];            // [ai]: resources offered with a capitulation (food..iron = 2..6)
-internal uint8_t g_victory_told_by[16];   // [lord]: victory over vassals told (below the tribute hook)
+internal int g_diplo_seen[PLAYER_SLOTS];
+internal int g_diplo_prev[PLAYER_SLOTS][PLAYER_SLOTS];        // [ai][j]: player j's stance towards the AI at the last look
+internal uint32_t g_diplo_due[PLAYER_SLOTS][PLAYER_SLOTS];    // [ai][j]: answer war at this time (0 = nothing pending)
+internal uint32_t g_war_since[PLAYER_SLOTS][PLAYER_SLOTS];    // [ai][j]: when j declared war on the AI
+internal uint32_t g_ally_since[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][j]: allied (both ways) since
+internal uint32_t g_peace_due[PLAYER_SLOTS][PLAYER_SLOTS];    // [ai][j]: decide j's peace offer at this time
+internal int g_peace_refused[PLAYER_SLOTS][PLAYER_SLOTS];
+internal uint32_t g_offer_t[PLAYER_SLOTS][PLAYER_SLOTS];      // [ai][j]: AI's offer to j stands since (0 none) - STANDING OFFERS
+internal uint32_t g_offer_last[PLAYER_SLOTS][PLAYER_SLOTS];
+internal int g_offer_ignored[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][j]: alliance offers j left unanswered until they were off, in a row (next offer 10/20/40 min later)
+internal uint8_t g_war_betrayal[PLAYER_SLOTS][PLAYER_SLOTS];  // [ai][j]: the pending answer is to a betrayal
+internal unsigned g_diplo_answers[PLAYER_SLOTS];
+internal float g_pressure[PLAYER_SLOTS][PLAYER_SLOTS];        // [ai][j]: j's soldiers near the AI's base, summed over scans (x0.8 per 10 s)
+internal uint8_t g_offer_kind[PLAYER_SLOTS][PLAYER_SLOTS];    // [ai][j]: the pending offer is 0 an alliance (or peace), 1 a capitulation, 2 block peace, 3 its demand that j become its vassal, 4 its peace in a quiet war, 5 its protection at peace (ai/quiet.c), 6 peace with its vassal g_offer_vs, whom j fights - refused, war with it too (ai/vassals.c), 7 an alliance against g_offer_vs, with whom it is at peace (AGAINST ONE AT PEACE)
+internal uint32_t g_truce[PLAYER_SLOTS][PLAYER_SLOTS];   // [h][v]: human h has been asked since then for peace with v, a vassal now (0 not; ai/vassals.c) - saved
+internal uint8_t g_offer_vs[PLAYER_SLOTS][PLAYER_SLOTS];      // [ai][j]: whom its pending alliance offer to j is against (0: no one - peace)
+internal int g_promise[PLAYER_SLOTS][7];            // [ai]: resources offered with a capitulation (food..iron = 2..6)
+internal uint8_t g_victory_told_by[PLAYER_SLOTS];   // [lord]: victory over vassals told (below the tribute hook)
 internal int g_victory_off, g_victory_claimed;   // auto_victory=0: the mod cleared the end byte / the player ended the game
 internal void victory_hint(ee_player *pl, int ai);
-internal uint32_t g_capit_last[16];       // [ai]: last capitulation offer (one per 10 minutes)
-internal uint32_t g_demand_last[16][16];  // [ai][j]: AI ai's last demand that j become its vassal (one per DEMAND_MS)
-internal uint32_t g_peace_since[16][16];  // [ai][j]: AI ai at peace with j (neutral both ways) since, as its minute's look found it (0: not) - PEACE BROKEN
-internal int g_lord[16];                  // [ai]: the player it capitulated to (0 none) - never betrayed
-internal uint32_t g_lord_since[16];       // [ai]: its capitulation was accepted at (reputation)
-internal uint8_t g_justified[16][16];     // [x][y]: x's coming war on y is its side in a block split (reputation)
-internal int g_own_prev[16][16];          // [ai][j]: the AI's own stance towards j at the last look
+internal uint32_t g_capit_last[PLAYER_SLOTS];       // [ai]: last capitulation offer (one per 10 minutes)
+internal uint32_t g_demand_last[PLAYER_SLOTS][PLAYER_SLOTS];  // [ai][j]: AI ai's last demand that j become its vassal (one per DEMAND_MS)
+internal uint32_t g_peace_since[PLAYER_SLOTS][PLAYER_SLOTS];  // [ai][j]: AI ai at peace with j (neutral both ways) since, as its minute's look found it (0: not) - PEACE BROKEN
+internal int g_lord[PLAYER_SLOTS];                  // [ai]: the player it capitulated to (0 none) - never betrayed
+internal uint32_t g_lord_since[PLAYER_SLOTS];       // [ai]: its capitulation was accepted at (reputation)
+internal uint8_t g_justified[PLAYER_SLOTS][PLAYER_SLOTS];     // [x][y]: x's coming war on y is its side in a block split (reputation)
+internal int g_own_prev[PLAYER_SLOTS][PLAYER_SLOTS];          // [ai][j]: the AI's own stance towards j at the last look
 
 // world scan (every 10 s): power, soldiers, buildings per player; enemy soldiers near each AI base
 internal struct {
     uint32_t t;
-    float power[16];
-    int soldiers[16], buildings[16], peak[16], close[16], epoch[16], out[16], citizens[16], centers[16];
-    int towers[16], walls[16];   // standing towers, wall pieces (the AI voice: "your walls")
-    int close_by[16][16];   // [ai][j]: j's soldiers within 20 tiles of the AI's base
-    int bx[16], by[16];
+    float power[PLAYER_SLOTS];
+    int soldiers[PLAYER_SLOTS], buildings[PLAYER_SLOTS], peak[PLAYER_SLOTS], close[PLAYER_SLOTS], epoch[PLAYER_SLOTS], out[PLAYER_SLOTS], citizens[PLAYER_SLOTS], centers[PLAYER_SLOTS];
+    int towers[PLAYER_SLOTS], walls[PLAYER_SLOTS];   // standing towers, wall pieces (the AI voice: "your walls")
+    int close_by[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][j]: j's soldiers within 20 tiles of the AI's base
+    int bx[PLAYER_SLOTS], by[PLAYER_SLOTS];
 } g_ws;
+// ITS LAND FULL OF THEM (the player 2026-12-26, of Khan Temur: "the ia is dragging it on and lossing way more than it would
+// need too witout a chacne to prevent it"): the 20 tiles round the base point saw nothing of a war lost elsewhere - his
+// base in the north, his southern half taken from minute 150 on, the surrender offered at 183. The same scan counts j's
+// land soldiers in the territories AI ai holds and has buildings in (territories.c tv_built_land), summed as the threat is.
+internal int g_onland[PLAYER_SLOTS][PLAYER_SLOTS], g_land_soldiers[PLAYER_SLOTS];   // [ai][j] this scan; [j] its land soldiers in all
+internal float g_onland_p[PLAYER_SLOTS][PLAYER_SLOTS];
+internal int tv_built_land(unsigned idx, ivec2 p);   // territories.c
+// WHAT IS LEFT OF ITS ARMY against them: its soldiers to a's on its built-up land, 1 with no fewer - capit_need
+internal float army_left(int ai, int a) { return g_onland[ai][a] > g_land_soldiers[ai] ? (float)g_land_soldiers[ai] / (float)g_onland[ai][a] : 1.0f; }
 // the same scan's units and buildings by type (X.count): not saved with the game - g_ws_types_t != g_ws.t after a load,
 // so the first scan runs at once
-internal uint16_t g_ws_types[16][G_TYPES_N];
+internal uint16_t g_ws_types[PLAYER_SLOTS][G_TYPES_N];
+// TRESPASS (the player 2026-12-25, of two neighbours at peace whose towns had grown into each other: "an ai also should
+// see units and other buildings as agressive act while only at peace"; on the rules here: "yes"): the same scan counts,
+// for each AI and each player it is at peace with (neutral: not allied, not at war), that player's soldiers on land
+// (not aboard) and its buildings going up (a wall's piece 1, another 3) on the AI's own ground - a land territory it
+// holds where the players it is at peace with hold less and have no Town Center or Capitol (territories.c
+// tv_own_ground: ground both hold alike, or round a neighbour's own town, is nobody's to defend). Each minute that costs the player a tenth of a point of the AI's opinion each, three at most
+// (memory.c OP_TRESPASS, the personality's memory.trespass). Not between lord and vassal. The AIs keep off such ground
+// themselves (territories.c A NEIGHBOUR'S GROUND). Not saved: the first scan after a load counts it anew. What the AI
+// says of it, and its ultimatum: ai/trespass.c.
+internal int g_tresp[PLAYER_SLOTS][PLAYER_SLOTS];       // [ai][j]
+internal int g_tresp_s[PLAYER_SLOTS][PLAYER_SLOTS];     // [ai][j]: of them its soldiers (the rest buildings going up)
+internal uint8_t g_tresp_rel[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][j]: at peace, this scan
+internal int tv_own_ground(unsigned idx, unsigned r);   // territories.c
+internal void ws_trespass(ee_unit *u, int o, int w) {
+    unsigned r = TER_NONE;
+    for (int a = 1; a < PLAYER_SLOTS; a++) {
+        if (!g_tresp_rel[a][o]) continue;
+        if (r == TER_NONE) { ivec2 p = unit_get_tile(u); r = ter_near(p.x, p.y); if (r == TER_NONE) return; }
+        if (tv_own_ground((unsigned)a, r)) g_tresp[a][o] += w, g_tresp_s[a][o] += !class_is_building(unit_type_get_class_id(unit_get_type_data(u)));
+    }
+}
 internal uint32_t g_ws_types_t;
 
-internal int pidx(void *p) { return (int)((unsigned)player_get_index(p) & 15); }
+internal int pidx(void *p) { return (int)(pslot(player_get_index(p))); }
 internal int scenario_game(void) { return g_is_scenario != 0; }
 
 // the mod's own change of stance: both ways (TWO-SIDED RELATIONS - in a scenario too: the mod's AIs and scripts
@@ -178,13 +210,13 @@ internal void set_stance(int from, int to, int s) {
 // HISTORY for the texts' values (x_member below): the pairs' stances over time, betrayals, refusals, tributes - every
 // 10 s (world scan) and where they happen; saved with the game (persist.c)
 internal struct {
-    int8_t stance[16][16];       // [x][y]: x's stance towards y at the last look (-1: not seen yet)
-    uint32_t since[16][16];      // [x][y] = [y][x]: the pair's state - war, alliance or neither - since (game time)
-    uint32_t war[16][16];        // [x][y] = [y][x]: their war since (0: none) - from both enemies until both allied again
-    uint16_t betrayals[16][16];  // [x][y]: x turned on y while they were allied
-    uint16_t refused[16][16];    // [x][y]: x refused y's offers of peace or alliance
-    uint32_t tribute[16][16];    // [x][y]: resources x paid y
-    uint8_t neutral[16][16];     // [x][y] = [y][x]: the pair was neutral at the last look (peace: a war after it is no betrayal)
+    int8_t stance[PLAYER_SLOTS][PLAYER_SLOTS];       // [x][y]: x's stance towards y at the last look (-1: not seen yet)
+    uint32_t since[PLAYER_SLOTS][PLAYER_SLOTS];      // [x][y] = [y][x]: the pair's state - war, alliance or neither - since (game time)
+    uint32_t war[PLAYER_SLOTS][PLAYER_SLOTS];        // [x][y] = [y][x]: their war since (0: none) - from both enemies until both allied again
+    uint16_t betrayals[PLAYER_SLOTS][PLAYER_SLOTS];  // [x][y]: x turned on y while they were allied
+    uint16_t refused[PLAYER_SLOTS][PLAYER_SLOTS];    // [x][y]: x refused y's offers of peace or alliance
+    uint32_t tribute[PLAYER_SLOTS][PLAYER_SLOTS];    // [x][y]: resources x paid y
+    uint8_t neutral[PLAYER_SLOTS][PLAYER_SLOTS];     // [x][y] = [y][x]: the pair was neutral at the last look (peace: a war after it is no betrayal)
 } g_hist;
 // the same events with their time, for a window in the texts (them.tribute(me, 15): the last 15 minutes) - the last
 // HLOG_N of them (rare: tributes, refusals, betrayals), saved with the game
@@ -205,27 +237,27 @@ internal uint32_t hlog_sum(int kind, int a, int b, uint32_t since) {   // a's ev
         if (g_hlog.e[i].kind == kind && g_hlog.e[i].a == a && g_hlog.e[i].b == b && g_hlog.e[i].t >= since) r += g_hlog.e[i].n;
     return r;
 }
-// THE EVENT A LINE IS ABOUT is not counted in it: in betrayed them.betrayals(me) counts the betrayals before this one,
-// in tribute_thanks / tribute_small them.tribute(me) the tributes before this one - whenever the history counted it.
+// THE EVENT A LINE IS ABOUT is not counted in it: in they_betray them.betrayals(me) counts the betrayals before this one,
+// in they_send_tribute / they_send_small_tribute them.tribute(me) the tributes before this one - whenever the history counted it.
 // Set by the caller around persona_say: a's events of this kind towards b from game time t on are left out (x_relation)
 internal struct { int kind, a, b; uint32_t t; } g_tell;
 internal void tell_event(int kind, int a, int b, uint32_t t) { g_tell.kind = t ? kind : 0; g_tell.a = a; g_tell.b = b; g_tell.t = t; }
-internal uint32_t g_betrayal_t[16][16];   // [x][y]: game time of x's last betrayal of y the history counted (its hlog entry; not saved)
+internal uint32_t g_betrayal_t[PLAYER_SLOTS][PLAYER_SLOTS];   // [x][y]: game time of x's last betrayal of y the history counted (its hlog entry; not saved)
 // WHAT A HUMAN PRESUMABLY THINKS of an AI - a guess for the texts (them.opinion(me) when them is a human), from what
 // the AI did to them: war (-40, a betrayal -60), peace (+10), tribute, a refused offer, their losses, slow drift as an
 // AI of middling traits (allied up, at war down, a grudge fading). Never read by the AI's decisions (the blocks read
 // g_opinion of every member, a human's 0: neutral). Saved with the game.
 internal struct {
-    float op[16][16];       // [h][ai]: -100..100
-    uint32_t seen[16][16];  // [ai][h]: h's soldiers, citizens and buildings ai destroyed, counted so far
-    uint8_t set[16][16];    // [h][ai]: started (as an AI starts: enemy -10, ally 20)
+    float op[PLAYER_SLOTS][PLAYER_SLOTS];       // [h][ai]: -100..100
+    uint32_t seen[PLAYER_SLOTS][PLAYER_SLOTS];  // [ai][h]: h's soldiers, citizens and buildings ai destroyed, counted so far
+    uint8_t set[PLAYER_SLOTS][PLAYER_SLOTS];    // [h][ai]: started (as an AI starts: enemy -10, ally 20)
 } g_hum;
 // an AI the mod's diplomacy decides for: not a vanilla player (game/players.c is_vanilla - the game's own AI, which the
 // diplomacy treats as it treats a human: it never answers, the mod never acts for it, and no AI of the mod's offers it
 // an alliance or capitulates to it - the game's AI does no diplomacy)
-internal int mod_ai(int i) { return i > 0 && i < 16 && g_players[i] && !is_vanilla_idx(i); }
+internal int mod_ai(int i) { return i > 0 && i < PLAYER_SLOTS && g_players[i] && !is_vanilla_idx(i); }
 internal int hum_pair(int h, int ai) {   // h a human, ai an AI
-    return h > 0 && h < 16 && ai > 0 && ai < 16 && h != ai && !g_players[h] && g_players[ai] && player_at(h);
+    return h > 0 && h < PLAYER_SLOTS && ai > 0 && ai < PLAYER_SLOTS && h != ai && !g_players[h] && g_players[ai] && player_at(h);
 }
 internal void hum_op_add(int h, int ai, float d) {
     if (!hum_pair(h, ai)) return;
@@ -247,13 +279,13 @@ internal void hist_reset(void) {
     memset(&g_hum, 0, sizeof g_hum);
 }
 internal void hist_tribute(int from, int to, int total) {
-    if (from < 0 || from >= 16 || to < 0 || to >= 16 || from == to || total <= 0) return;
+    if (from < 0 || from >= PLAYER_SLOTS || to < 0 || to >= PLAYER_SLOTS || from == to || total <= 0) return;
     g_hist.tribute[from][to] += (uint32_t)total;
     hlog_add(HE_TRIBUTE, from, to, (uint32_t)total);
     hum_op_add(to, from, (float)total / 60.0f);   // an AI's tribute to a human: as to an AI of middling greed
 }
 internal void hist_refused(int x, int y) {
-    if (x < 0 || x >= 16 || y < 0 || y >= 16 || g_hist.refused[x][y] >= 60000) return;
+    if (x < 0 || x >= PLAYER_SLOTS || y < 0 || y >= PLAYER_SLOTS || g_hist.refused[x][y] >= 60000) return;
     g_hist.refused[x][y]++;
     hlog_add(HE_REFUSED, x, y, 1);
     hum_op_add(y, x, -5.0f);   // an AI refused a human's offer
@@ -272,7 +304,9 @@ internal void hist_scan(uint32_t now) {
             if (hum_pair(x, y) && (!g_hum.set[x][y] || now < 15000)) { g_hum.set[x][y] = 1; g_hum.op[x][y] = sx ? -10.0f : 20.0f; }
             if (hum_pair(y, x) && (!g_hum.set[y][x] || now < 15000)) { g_hum.set[y][x] = 1; g_hum.op[y][x] = sy ? -10.0f : 20.0f; }
             if (ox < 0 || oy < 0) g_hist.since[x][y] = g_hist.since[y][x] = now < 15000 ? 0 : now;   // first seen
-            else {
+            else if (is_out(px) || is_out(py)) {   // one of them out: the war with everyone is the game's end of it (ai/spoils.c THE RESIGN), no deed of either - no betrayal (the player 2026-12-23: a fallen vassal was called a traitor)
+                if ((ox && oy ? 2 : ont ? 3 : !ox && !oy ? 1 : 0) != state) g_hist.since[x][y] = g_hist.since[y][x] = now;
+            } else {
                 // a betrayal: an alliance that had held 2 minutes (as the AI judges one - a peace broken at once is war;
                 // a neutral pair's peace is no alliance)
                 int held = !ox && !oy && !ont && now - g_hist.since[x][y] >= 120000;
@@ -302,6 +336,8 @@ internal void ws_unit(ee_unit *u, void *ctx) {
     ee_unit_type *td = unit_get_type_data(u);
     int fam = unit_type_get_class_id(td), type = unit_type_get_id(td);
     if ((unsigned)type < G_TYPES_N) g_ws_types[o][type]++;
+    if (!is_citizen_type(type) && unit_on_map(u) && (class_is_building(fam) ? !unit_is_built(u) : is_soldier(td) && !is_ship_or_air(td) && !is_transport(type) && type != UT(X_DIPLOMAT)))
+        ws_trespass(u, o, !class_is_building(fam) || is_wall(type) ? 1 : 3);   // TRESPASS
     if (is_citizen_type(type)) { g_ws.citizens[o]++; return; }
     if (type == UT(B_TOWN_CENTER) || type == UT(B_CAPITOL)) g_ws.centers[o]++;   // where citizens are trained
     if (is_tower_type(type)) g_ws.towers[o]++;
@@ -310,10 +346,13 @@ internal void ws_unit(ee_unit *u, void *ctx) {
     if (!is_soldier(td)) return;
     g_ws.soldiers[o]++;
     g_ws.power[o] += (float)unit_get_hp(u);
-    int x = unit_get_x(u), y = unit_get_y(u);
-    for (int a = 1; a < 16; a++) {
+    int x = unit_get_x(u), y = unit_get_y(u), afoot = unit_on_map(u) && !is_ship_or_air(td);
+    g_land_soldiers[o] += afoot;
+    for (int a = 1; a < PLAYER_SLOTS; a++) {
         void *pa = g_players[a];
-        if (!pa || a == o || g_ws.bx[a] == -10000 || !stance_of(pa, o)) continue;
+        if (!pa || a == o || !stance_of(pa, o)) continue;
+        if (afoot && tv_built_land((unsigned)a, iv2(x, y))) g_onland[a][o]++;
+        if (g_ws.bx[a] == -10000) continue;
         if (ivec2_dist2(iv2(x, y), iv2(g_ws.bx[a], g_ws.by[a])) <= 400) { g_ws.close[a]++; g_ws.close_by[a][o]++; }
     }
 }
@@ -322,7 +361,7 @@ internal void world_scan(uint32_t now) {
     unit_types_load();   // the game's data is there: the identifiers and kinds (and the files' unit. names checked)
     g_ws.t = g_ws_types_t = now ? now : 1;
     memset(g_ws_types, 0, sizeof g_ws_types);
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
         g_ws.power[i] = 0; g_ws.soldiers[i] = g_ws.buildings[i] = g_ws.close[i] = g_ws.citizens[i] = g_ws.centers[i] = 0;
         g_ws.towers[i] = g_ws.walls[i] = 0;
         g_ws.bx[i] = -10000;
@@ -331,9 +370,18 @@ internal void world_scan(uint32_t now) {
         if (build_mgr_has_base(bm)) { g_ws.bx[i] = build_mgr_get_base_x(bm); g_ws.by[i] = build_mgr_get_base_y(bm); }
     }
     memset(g_ws.close_by, 0, sizeof g_ws.close_by);
+    memset(g_onland, 0, sizeof g_onland);
+    memset(g_land_soldiers, 0, sizeof g_land_soldiers);
+    memset(g_tresp, 0, sizeof g_tresp);
+    memset(g_tresp_s, 0, sizeof g_tresp_s);
+    for (int a = 0; a < PLAYER_SLOTS; a++)
+        for (int j = 0; j < PLAYER_SLOTS; j++) g_tresp_rel[a][j] = (uint8_t)(a > 0 && j > 0 && a != j && g_players[a] && game_player(j) && relation_of(a, j) == REL_NEUTRAL);   // a: a computer player, j: anyone - a human too
     grid_each(ws_unit, NULL);
-    for (int a = 0; a < 16; a++)
-        for (int j = 0; j < 16; j++) g_pressure[a][j] = g_pressure[a][j] * 0.8f + (float)g_ws.close_by[a][j];
+    for (int a = 0; a < PLAYER_SLOTS; a++)
+        for (int j = 0; j < PLAYER_SLOTS; j++) {
+            g_pressure[a][j] = g_pressure[a][j] * 0.8f + (float)g_ws.close_by[a][j];
+            g_onland_p[a][j] = g_onland_p[a][j] * 0.8f + (float)g_onland[a][j];
+        }
     for (int i = 1; i < nplayers(); i++) {
         void *p = player_at(i);
         if (!p) continue;
@@ -343,9 +391,9 @@ internal void world_scan(uint32_t now) {
     hist_scan(now);
 }
 internal int base_threatened(unsigned idx) {   // econ.c: enemy soldiers in its base (pressure as for capitulation)
-    ee_player *pl = player_at((int)idx & 15);
+    ee_player *pl = player_at((int)pslot(idx));
     for (int j = 1; pl && j < nplayers(); j++)
-        if (j != (int)idx && g_pressure[idx & 15][j] >= 10 && stance_of(pl, j)) return 1;
+        if (j != (int)idx && g_pressure[pslot(idx)][j] >= 10 && stance_of(pl, j)) return 1;
     return 0;
 }
 internal float power_of(int i) { return g_ws.power[i] > 1.0f ? g_ws.power[i] : 1.0f; }
@@ -371,11 +419,22 @@ internal int kill_kind(ee_unit_type *td) {
     if (c == 4 || c == 10 || c == 18 || c == 21) return K_NAVY;
     return K_ARMY;
 }
-internal uint32_t g_kills[16][16][K_N];
-internal uint16_t g_kills_min[KILLS_RING][16][16][K_N];
+internal uint32_t g_kills[PLAYER_SLOTS][PLAYER_SLOTS][K_N];
+internal uint16_t g_kills_min[KILLS_RING][PLAYER_SLOTS][PLAYER_SLOTS][K_N];
 internal uint32_t g_kills_min_t[KILLS_RING];   // game minute + 1 the bucket holds (0 empty)
-internal uint32_t g_nv_boat_kills[16][16];     // [killer][victim]: fishing boats (CLS_NAVAL_CITIZEN) - navy.c's log, reset there
-internal uint16_t g_nv_lost_type[16][G_TYPES_N], g_nv_sunk_type[16][G_TYPES_N];   // navy (K_NAVY) by type: [victim] / [killer] - navy.c's log
+internal int16_t g_razed_type[PLAYER_SLOTS][PLAYER_SLOTS];   // [killer][victim]: the type of the last building destroyed (the log)
+// [killer][victim], saved: of its buildings destroyed (g_kills K_BUILDINGS) the farm fields, wall pieces and gates - a
+// stray shell takes a field (100 hit points), and of the 24 buildings AIs destroyed of players they were not at war with
+// in 8 test games 11 were one of these alone
+internal uint32_t g_kills_light[PLAYER_SLOTS][PLAYER_SLOTS];
+// player j's kills of player v's over the game: soldiers (with aircraft and ships), citizens, buildings, light ones
+internal void kills_by_class(int j, int v, uint32_t *out) {
+    const uint32_t *k = g_kills[j][v];
+    out[KC_SOLDIERS] = K_MILITARY(k), out[KC_CITIZENS] = k[K_CIVIL];
+    out[KC_LIGHT] = g_kills_light[j][v], out[KC_BUILDINGS] = k[K_BUILDINGS] - g_kills_light[j][v];
+}
+internal uint32_t g_nv_boat_kills[PLAYER_SLOTS][PLAYER_SLOTS];     // [killer][victim]: fishing boats (CLS_NAVAL_CITIZEN) - navy.c's log, reset there
+internal uint16_t g_nv_lost_type[PLAYER_SLOTS][G_TYPES_N], g_nv_sunk_type[PLAYER_SLOTS][G_TYPES_N];   // navy (K_NAVY) by type: [victim] / [killer] - navy.c's log
 internal void kills_recent(int k, int v, uint32_t out[K_N]) {   // k's kills of v in the last KILLS_RECENT_MIN minutes (whole)
     uint32_t m = game_time() / 60000u + 1;
     for (int c = 0; c < K_N; c++) out[c] = 0;
@@ -391,9 +450,9 @@ internal void kills_recent(int k, int v, uint32_t out[K_N]) {   // k's kills of 
 // loaded data, as in the filters (unitnames.c).
 struct kl_entry { uint16_t min, type, n; };
 _Static_assert(sizeof(struct kl_entry) == 6, "the saved log's entries are 6 bytes");
-internal struct kl_pair { uint32_t *total; struct kl_entry *e; uint32_t n, cap; } g_kl[16][16];   // total[type]
+internal struct kl_pair { uint32_t *total; struct kl_entry *e; uint32_t n, cap; } g_kl[PLAYER_SLOTS][PLAYER_SLOTS];   // total[type]
 internal void kl_add(int k, int v, int type, int d) {
-    struct kl_pair *p = &g_kl[k & 15][v & 15];
+    struct kl_pair *p = &g_kl[pslot(k)][pslot(v)];
     if ((unsigned)type >= G_TYPES_N || d <= 0) return;
     if (!p->total && !(p->total = calloc(G_TYPES_N, sizeof *p->total))) return;
     p->total[type] += (uint32_t)d;
@@ -413,7 +472,7 @@ internal void kl_add(int k, int v, int type, int d) {
 // k's units and buildings of v destroyed, of the types in sel (NULL: all) - in the last win minutes (whole, the
 // current one counts), win 0: the whole game
 internal uint32_t kl_count(int k, int v, const unsigned char *sel, double win) {
-    const struct kl_pair *p = &g_kl[k & 15][v & 15];
+    const struct kl_pair *p = &g_kl[pslot(k)][pslot(v)];
     uint32_t r = 0;
     if (!p->total) return 0;
     if (!(win > 0)) {
@@ -426,7 +485,7 @@ internal uint32_t kl_count(int k, int v, const unsigned char *sel, double win) {
     return r;
 }
 internal void kl_reset(void) {
-    for (int i = 0; i < 16 * 16; i++) { struct kl_pair *p = &g_kl[i / 16][i % 16]; free(p->total); free(p->e); }
+    for (int i = 0; i < PLAYER_SLOTS * PLAYER_SLOTS; i++) { struct kl_pair *p = &g_kl[i / PLAYER_SLOTS][i % PLAYER_SLOTS]; free(p->total); free(p->e); }
     memset(g_kl, 0, sizeof g_kl);
 }
 // the saved game's block: {KL_FORMAT, G_TYPES_N}, then for each pair with kills {killer, victim (a byte each), the
@@ -435,16 +494,16 @@ internal void kl_reset(void) {
 #define KL_FORMAT 2   // 1 (016d0ea): {G_TYPES_N} first, the totals by building and type
 internal uint8_t *kill_log_save(uint32_t *size) {
     uint32_t cap = 8, o, head[2] = { KL_FORMAT, G_TYPES_N };
-    for (int i = 0; i < 16 * 16; i++) if (g_kl[i / 16][i % 16].total) cap += 8 + G_TYPES_N * 6 + g_kl[i / 16][i % 16].n * 6;
+    for (int i = 0; i < PLAYER_SLOTS * PLAYER_SLOTS; i++) if (g_kl[i / PLAYER_SLOTS][i % PLAYER_SLOTS].total) cap += 8 + G_TYPES_N * 6 + g_kl[i / PLAYER_SLOTS][i % PLAYER_SLOTS].n * 6;
     uint8_t *b = cap > 8 ? malloc(cap) : NULL;
     if (!b) { *size = 0; return NULL; }
     memcpy(b, head, 8);
     o = 8;
-    for (int i = 0; i < 16 * 16; i++) {
-        const struct kl_pair *p = &g_kl[i / 16][i % 16];
+    for (int i = 0; i < PLAYER_SLOTS * PLAYER_SLOTS; i++) {
+        const struct kl_pair *p = &g_kl[i / PLAYER_SLOTS][i % PLAYER_SLOTS];
         if (!p->total) continue;
-        b[o++] = (uint8_t)(i / 16);
-        b[o++] = (uint8_t)(i % 16);
+        b[o++] = (uint8_t)(i / PLAYER_SLOTS);
+        b[o++] = (uint8_t)(i % PLAYER_SLOTS);
         uint32_t at = o;
         uint16_t nt = 0;
         o += 2;
@@ -465,7 +524,7 @@ internal void kill_log_load(const uint8_t *b, uint32_t size) {   // (after kl_re
         return;
     }
     while (o + 4 <= size) {
-        struct kl_pair *p = &g_kl[b[o] & 15][b[o + 1] & 15];
+        struct kl_pair *p = &g_kl[pslot(b[o])][pslot(b[o + 1])];
         uint16_t nt;
         uint32_t n;
         memcpy(&nt, b + o + 2, 2);
@@ -508,9 +567,14 @@ __attribute__((used)) void __thiscall hook_kill_stat(ee_player_stats *stats, int
         ee_unit_type *td = unit_get_type_data(g_kill_unit);
         int c = n == 2 ? K_BUILDINGS : kill_kind(td);
         g_kills[k][v][c] += (uint32_t)d;
+        if (n == 2 && td) {
+            int t = unit_type_get_id(td);
+            g_razed_type[k][v] = (int16_t)t;
+            if (is_field_type(t) || is_wall(t) || unit_type_get_class_id(td) == CLS_GATE) g_kills_light[k][v] += (uint32_t)d;
+        }
         if (n == 3 && td && unit_type_get_class_id(td) == CLS_NAVAL_CITIZEN) g_nv_boat_kills[k][v] += (uint32_t)d;
         if (n == 3 && c == K_NAVY && td && (unsigned)unit_type_get_id(td) < G_TYPES_N) {
-            g_nv_lost_type[v & 15][unit_type_get_id(td)] += (uint16_t)d; g_nv_sunk_type[k & 15][unit_type_get_id(td)] += (uint16_t)d;
+            g_nv_lost_type[pslot(v)][unit_type_get_id(td)] += (uint16_t)d; g_nv_sunk_type[pslot(k)][unit_type_get_id(td)] += (uint16_t)d;
         }
         g_kills_min[b][k][v][c] += (uint16_t)d;
         if (td) kl_add(k, v, unit_type_get_id(td), d);
@@ -533,8 +597,13 @@ __attribute__((naked, used)) void kill_stat_thunk(void) {
             "jmp _hook_kill_stat");
 }
 // the strongest player the AI is at war with (or 0)
+internal int wn_lead(int ai);   // ai/wonders.c: the enemy about to win by its Wonders
+internal int wn_win(int ai, int j);
+internal int wn_holder(int ai, int j);
+internal void wn_diplo(ee_player *pl, int ai);
 internal int strongest_enemy(ee_player *pl, int ai) {
-    int best = 0;
+    int best = wn_lead(ai);
+    if (best) return best;
     for (int j = 1; j < nplayers(); j++) {
         void *pj = player_at(j);
         if (!pj || j == ai || is_out(pj) || !stance_of(pl, j) || !have_met(ai, j)) continue;   // (one it has met: ai/contact.c)
@@ -564,10 +633,63 @@ internal int threat_open(int ai, int j);         // ai/treaty.c AN AI THREATENS:
 internal int threat_may(int ai, int j, uint32_t now);
 internal int threat_due(int ai);
 internal int threat_make(int ai, int j, uint32_t now, int bluff, const char **why);
+internal uint32_t threat_gave_in(int by, int to);   // ... when `by` last gave in to a threat of `to`'s (0: never)
 internal void threat_dump(char *out, int a, int b);
 internal void trade_pass(ee_player *pl, int ai, uint32_t now);   // ai/trade.c TRADE: what it is short of, its offer of the minute
 internal void trade_tick(void);
+internal int haggle_like(ee_player *pl, int least, int dice);   // ai/haggle.c: what an AI asks where `least` would do
+internal void haggle_tick(void);
 internal void trade_dump(char *out, int a, int b);
+#define LC_ATTACK 2   // ... its territory's enemy buildings count this many times as targets (territories.c)
+internal void lc_pass(ee_player *pl, int ai, uint32_t now);      // ai/landclaim.c THE CLAIM ON ANOTHER'S MINE: its minute
+internal int lc_demand(ee_player *pl, int ai, uint32_t now);     // ... a demand made of it
+internal void tsp_minute(ee_player *pl, int ai, int j, uint32_t now);   // ai/trespass.c THE TRESPASSER TOLD: its warning, its ultimatum's end
+internal int tsp_demand(ee_player *pl, int ai, uint32_t now);     // ... its ultimatum made (its move of the minute)
+internal void tsp_new_game(void);
+internal int tsp_cmd(char *out, const char *args);
+internal void sch_new_game(void);          // THE SCHEME (ai/scheme.c)
+internal int sch_on(int ai, int j);
+internal uint32_t sch_since(int ai, int j);
+internal uint32_t sch_off_at(int ai, int j);
+internal void sch_begin(ee_player *pl, int ai, int j, uint32_t now);
+internal const char *sch_refused(int ai, int j, uint32_t now);
+internal const char *sch_warn_refused(int ai, int j, int q);   // ... A FRIEND'S WARNING of q's
+internal void sch_warn(ee_player *pl, int ai, int j, int q, uint32_t now);
+internal void sch_tick(ee_player *pl, int ai, uint32_t now);
+internal int sch_cmd(char *out, const char *args);
+internal void frf_new_game(void);          // (ai/friendly.c)
+internal void frf_loaded(void);
+internal void frf_look(ee_player *pl, int ai, uint32_t now);
+internal int frf_razed(int ai, uint32_t now);
+internal int frf_cmd(char *out, const char *args);
+internal int lc_res(int ai, int j);                              // ... the resource AI ai claims a mine of from j (0: none)
+internal int lc_minutes(int ai, int j, uint32_t now);             // ... how long it has claimed it, unsettled (-1)
+internal void deeds_tick(ee_player *pl, int ai, uint32_t now);   // ai/deeds.c: what it does of its own accord (its personality's on_second)
+enum { DEED_WAR = 1, DEED_THREAT, DEED_BLUFF, DEED_LEAVE, DEED_FREE, DEED_FREE_THREAT, DEED_FREE_BLUFF,   // ... its deeds (saved: new ones at the end)
+       DEED_ALLY, DEED_DEMAND, DEED_PEACE, DEED_PROTECT, DEED_ASK_PEACE, DEED_SELL_PEACE, DEED_SCHEME, DEED_WARN };
+internal int deed_ask(int ai, int what, int j, int vs);
+internal int freedom_due(int ai);   // ai/treaty.c A VASSAL'S FREEDOM
+internal int freedom_make(int ai, uint32_t now, int threat, int bluff, const char **why);
+internal const char *deed_refused(int ai, int what, int j, int vs, uint32_t now);   // ... why it can't be done now (NULL: it can)
+internal void deeds_new_game(void);
+internal void deed_again(ee_player *pl, const int *arg, uint32_t now);   // ... done anew as its words are here (voice/say.h A DEED WAITS FOR ITS WORDS): arg what, j, vs
+internal int lc_target(int ai);                                  // ... the territory its pushes go for first (-1)
+internal int lc_of(int ai, int *res);                            // ... its claim's holder and resource
+internal void lc_deal(int ai, int j, int res);                   // ... a deal that brings it that resource
+internal int lc_open(int ai, int j, uint32_t now);               // ... its trade offer to j may name the mine: once a claim
+internal void lc_offered(int ai, uint32_t now);                  // ... it does
+internal int lc_ask(int ai, int j);                              // ... the resource a threat may ask for it: once a claim (0)
+internal void lc_asked(int ai, uint32_t now);                    // ... it does
+internal void lc_new_game(void);
+internal int lc_hemmed(int ai, int j);   // ... HEMMED IN: the percent of the land round AI ai's that j holds
+internal int lc_cmd(char *out, const char *args);
+internal const char *war_quiet_why(int a, int b, uint32_t now);   // ai/quiet.c A QUIET WAR: why the war of a and b is none (NULL: it is)
+internal int war_fought(int a, int b);   // ... the two fight: units lost between them lately, soldiers at the other's base
+internal float peace_quiet(ee_player *pl, int ai, int j, uint32_t now);   // ... what a quiet war adds to its will for peace
+internal int quiet_cmd(char *out, const char *args);
+internal const char *mediate_refused(int m, int a, int b, int paid, uint32_t now);   // ai/mediate.c AN AI IN THE MIDDLE: why not (NULL: it can)
+internal void mediate_make(ee_player *pl, int m, int a, int b, int paid, uint32_t now);
+internal int mediate_cmd(char *out, const char *args);
 internal int ultimatum_make(int ai, int a, const int *who, int n, uint32_t now, int bluff, const char **why);   // ai/treaty.c THE ULTIMATUM
 internal int leave_due(int ai);
 internal void threat_drop(int ai, int j);
@@ -585,6 +707,7 @@ internal float regard_ally(ee_player *pl, int ai, int j) {
 // cooling-off after j's declaration is the rule's
 internal float peace_score(ee_player *pl, int ai, int j, uint32_t now) {
     if (g_war_since[ai][j] && now - g_war_since[ai][j] < (uint32_t)trait(pl, T_PRIDE) * 3000u) return -1000;
+    if (wn_win(ai, j)) return -1000;   // about to win by their Wonders (ai/wonders.c)
     int lead = strongest_enemy(pl, ai);
     return (float)persona_decide(pl, D_PEACE_SCORE, player_at(j), lead ? player_at(lead) : NULL) + regard_ally(pl, ai, j);
 }
@@ -594,12 +717,13 @@ internal float peace_score(ee_player *pl, int ai, int j, uint32_t now) {
 // changes towards you, naming the AI (on your PC); 2: the game's line for all, as before; 0: none (the
 // personality lines still speak).
 internal int g_stance_lines = 1;
+internal int g_stance_quiet;   // an alliance that makes a vassal is being set: vassal_make says what it is
 internal void block_line(int to, const char *text);   // below
 internal void stance_note(int ai, int j, int rel) {
     ee_player *pl = player_at(ai), *pj = player_at(j);
     if (!pl || !pj) return;
     if (g_stance_lines >= 2) { chat_stance_line(pl, rel == REL_ENEMY); return; }
-    if (g_stance_lines != 1 || g_players[j]) return;
+    if (g_stance_lines != 1 || g_players[j] || g_stance_quiet) return;
     const char *l = sysf(rel == REL_ENEMY ? "now_enemy" : rel == REL_NEUTRAL ? "now_neutral" : "now_ally", pl, pj, NULL, NULL);
     block_line(j, l);
     if (g_log) fprintf(g_log, "# diplomacy: line for P%d: %s\n", j, l);
@@ -617,6 +741,24 @@ internal void make_peace(int ai, int j, uint32_t now, int rel) {
     op_event(rel == REL_ALLIED ? OP_ALLIANCE : OP_PEACE, ai, j, 10, 0);
 }
 
+// v is lord's vassal from now on, the two allied (the caller's) - told to the one of them who plays here, in place of
+// "is now your ally" (the player 2026-12-22: a capitulation accepted never said that it made a vassal)
+internal void vassal_contested(int v, int lord, uint32_t now);   // ai/vassals.c: v is lord's vassal now - those that fight v choose: peace, or war with both
+internal const char *taking_refused(int lord, int v);   // ... why AI lord doesn't take v for those who fight v (NULL: it may)
+internal int contends(int o, int lord, int v);
+internal int contest_fights(int o, int lord, int v, float *odds, float *need);
+internal void truce_answer(int h, int lord, int v, int peace, uint32_t now);
+internal void vassal_make(int v, int lord, uint32_t now) {
+    g_lord[v] = lord;
+    g_lord_since[v] = now ? now : 1;
+    ee_player *pv = player_at(v), *pl = player_at(lord);
+    if (g_stance_lines == 1 && pv && pl) {
+        if (!g_players[lord]) block_line(lord, sysf("now_vassal", pv, pl, NULL, NULL));
+        if (!g_players[v]) block_line(v, sysf("now_lord", pl, pv, NULL, NULL));
+    }
+    vassal_contested(v, lord, now);   // (A VASSAL SOMEONE ELSE FIGHTS)
+}
+
 internal void declare_war(int ai, int j, uint32_t now) {
     ee_player *pl = player_at(ai);
     if (!pl || stance_of(pl, j)) return;
@@ -632,13 +774,35 @@ internal void declare_war(int ai, int j, uint32_t now) {
 }
 
 // VASSALS have no diplomacy of their own while their lord is in the game and they are allied with him: no offers,
-// no betrayal, no capitulation to anyone else; a peace offer gets "talk to my lord" (line ask_lord, {enemy} = the
-// lord, and a system line for a human). They still answer war and take their lord's side in a block split; a lord
-// who turns on his vassal sets it free.
+// no betrayal, no capitulation to anyone else; a peace offer gets "talk to my lord" (line refuse_peace_as_vassal, {enemy} = the
+// lord, and a system line for a human). Their wars and peaces are their lord's, a human vassal's too (ai/vassals.c); a
+// lord who turns on his vassal sets it free.
 internal int is_vassal(int ai) {
     int l = g_lord[ai];
     ee_player *pl = player_at(ai), *pk = l ? player_at(l) : NULL;
     return pk && pl && !is_out(pk) && !stance_of(pl, l);
+}
+// A VASSAL'S VASSAL (the player 2026-12-27: "vassals of an vassal arent handled yet right? they just become neutral" -
+// and to an alliance with the lord above: "i wouldnt call it allied, since its an indirect vassal, if the main vassal
+// breaks of they also would potentialy turn"): whether l is v's lord, its own or its lord's ..., each a vassal still. The
+// two are at peace, no more (ai/vassals.c: their wars and peaces the top lord's), shown as lord and vassal, and nothing
+// is between them that is for strangers: a claim on a mine, a trespasser warned, a deed or a war of their own. Its lord's
+// rebellion takes it along: vassal_top is the rebel then, and the rebel's wars are its wars
+internal int lord_above(int v, int l) {
+    for (int k = 0, t = v; k < PLAYER_SLOTS && l > 0 && is_vassal(t); k++)
+        if ((t = g_lord[t]) == l) return 1;
+    return 0;
+}
+internal int lord_and_vassal(int a, int b) { return lord_above(a, b) || lord_above(b, a); }
+// what b is to a, as it is shown (relation_rgb's colours): its lord or its vassal before their alliance, else their
+// relation - at war with its lord it is no vassal any more (is_vassal)
+internal int vassal_top(int p);              // ai/vassals.c VASSALS FOLLOW THEIR LORD: the lord of p's side
+internal void vassals_pass(uint32_t now);    // ... their wars and peaces set as their lord's
+internal void vassals_new_game(void);
+internal int relation_shown(int a, int b) {
+    if (lord_above(a, b)) return REL_LORD;   // (A VASSAL'S VASSAL too)
+    if (lord_above(b, a)) return REL_VASSAL;
+    return relation_of(a, b);
 }
 // THE DIPLOMACY SCREEN (form 27; spec EEUIEDSOpen): each other player's row - its name, its civilization's name, its
 // stance towards you ... A vassal's says whose in the civilization's column (wide, and empty for most AIs; the stance
@@ -655,7 +819,7 @@ internal int diplo_screen_vassals(ee_ui_form *form) {
     g_ds_said[0] = 0;
     for (unsigned r = 0; r < diplomacy_rows(); r++) {
         void *label = diplomacy_row_civ(form, r);
-        if (a < n && a < 16 && is_vassal(a) && label) {
+        if (a < n && a < PLAYER_SLOTS && is_vassal(a) && label) {
             ee_player *pl = player_at(a);
             const char *civ = wstring_text(player_civ_name_at(pl)), *st = sysf("diplo_vassal", pl, NULL, NULL, NULL);
             char text[256];
@@ -696,7 +860,7 @@ internal void peace_offer(ee_player *pl, int ai, int j, uint32_t now) {
 
         if (!g_peace_refused[ai][j]) {
             void *pk = player_at(g_lord[ai]);
-            persona_say(pl, L_ASK_LORD, pj, pk);
+            persona_say(pl, L_REFUSE_PEACE_AS_VASSAL, pj, pk);
             if (!g_players[j]) block_line(j, sysf("vassal_ask_lord", pl, pj, NULL, NULL));
             if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min: peace offer of P%d - a vassal, refers to its lord P%d\n",
                                ai, now / 60000.0, j, g_lord[ai]);
@@ -711,7 +875,7 @@ internal void peace_offer(ee_player *pl, int ai, int j, uint32_t now) {
     int own = 0, veto = s > 0 && !TEAMS_LOCKED ? block_veto(ai, j, now, &own) : 0;
     if (s > 0 && !TEAMS_LOCKED && !veto) {
         make_peace(ai, j, now, REL_ALLIED);
-        persona_say(pl, L_PEACE_ACCEPT, pj, NULL);
+        persona_say(pl, L_ACCEPT_PEACE, pj, NULL);
         return;
     }
     if (!g_peace_refused[ai][j]) hist_refused(ai, j);
@@ -721,7 +885,7 @@ internal void peace_offer(ee_player *pl, int ai, int j, uint32_t now) {
         g_peace_due[ai][j] = now + 120000;
         return;
     }
-    if (!g_peace_refused[ai][j]) persona_say(pl, L_PEACE_REFUSE, pj, NULL);
+    if (!g_peace_refused[ai][j]) persona_say(pl, L_REFUSE_PEACE, pj, NULL);
     g_peace_refused[ai][j] = 1;
     g_peace_due[ai][j] = now + 120000;
 }
@@ -731,8 +895,8 @@ internal void peace_offer(ee_player *pl, int ai, int j, uint32_t now) {
 // the game can make them stop. A block = the players linked by alliances (allied both ways, through any chain).
 // Every 2 s of game time:
 //  - a war inside a block splits it: when a member turns hostile towards another, every other AI of the block takes
-//    a side - the one it capitulated to; else its direct ally if it is allied with only one of the two; else the
-//    one it thinks better of (the attacked +10) - and declares war on the other;
+//    a side - its direct ally if it is allied with only one of the two; else the one it thinks better of (the
+//    attacked +10) - and declares war on the other; a vassal goes with its lord (ai/vassals.c);
 //  - a betrayal is war on the victim's whole block (only if that block has under half the traitor's power, never
 //    the block of the one it capitulated to).
 // NO PEACE IS FORCED INSIDE A BLOCK since 2026-12-14 (until then: two AIs of one block at war made peace at once,
@@ -743,8 +907,8 @@ internal void peace_offer(ee_player *pl, int ai, int j, uint32_t now) {
 internal int g_blocks = 1;
 internal int g_block_observer;            // autotest block_observer=1: the test observer counts (human cases)
 internal int g_block_seen;
-internal int g_block_of[16];              // block (its smallest member) at the last pass, 0 = none
-internal uint8_t g_mutual_prev[16][16];   // allied both ways at the last pass
+internal int g_block_of[PLAYER_SLOTS];              // block (its smallest member) at the last pass, 0 = none
+internal uint8_t g_mutual_prev[PLAYER_SLOTS][PLAYER_SLOTS];   // allied both ways at the last pass
 internal uint32_t g_block_last;
 
 internal int block_member(int i) {
@@ -759,7 +923,7 @@ internal int allied_with(int a, int b) {   // allied both ways (stance 0 each wa
 internal int mutual(int a, int b) { return block_member(a) && block_member(b) && allied_with(a, b); }
 internal void blocks_compute(int *blk) {
     int n = nplayers();
-    for (int i = 0; i < 16; i++) blk[i] = i < n && i > 0 && block_member(i) ? i : 0;
+    for (int i = 0; i < PLAYER_SLOTS; i++) blk[i] = i < n && i > 0 && block_member(i) ? i : 0;
     for (int changed = 1; changed; ) {   // the smallest index names the block
         changed = 0;
         for (int i = 1; i < n; i++)
@@ -771,12 +935,41 @@ internal void blocks_compute(int *blk) {
                 }
     }
 }
+internal int blocks_on(void);
+internal int same_side(int a, int b) {   // allied with each other, or through others (blocks off: each other)
+    int blk[PLAYER_SLOTS];
+    if (a == b) return 1;
+    if (!blocks_on()) return allied_with(a, b);
+    blocks_compute(blk);
+    return blk[a] && blk[a] == blk[b];
+}
+internal float side_power(int j, int but) {   // j's and everyone's on its side, `but` left out
+    int blk[PLAYER_SLOTS];
+    float sum = power_of(j);
+    if (!blocks_on()) return sum;
+    blocks_compute(blk);
+    for (int k = 1; blk[j] && k < nplayers() && k < PLAYER_SLOTS; k++)
+        if (k != j && k != but && blk[k] == blk[j]) sum += power_of(k);
+    return sum;
+}
 internal int blocks_on(void) { return g_blocks && g_ai_diplomacy && !TEAMS_LOCKED && !scenario_game(); }
 internal void block_line(int to, const char *text) {   // a system line, only on that player's PC
     if (to != (int)local_player_index()) return;
     ee_game_data *opt = game_data();
     system_line(text, opt ? game_data_get_line_ms(opt) * 2 : 20000);
-    if (g_log) fprintf(g_log, "# system line: %s\n", text);
+    char plain[700];
+    line_plain(plain, sizeof plain, text);   // (without its colour marks: voice/chat.c A SYSTEM LINE IN COLOURS)
+    if (g_log) fprintf(g_log, "# system line: %s\n", plain);
+}
+
+// an offer's system line for player `to`: short - what is offered; how to take it is the diplomacy screen's (the player
+// 2026-12-15: "trim down the system messages, the details can be read in the diplomacy screen"). With the game's own
+// screen ([general] diplomacy_screen = 0) there is no card to read: the line says how then (offer_by_stance)
+internal void offer_line(int to, ee_player *pl, const char *text) {
+    char l[700];
+    if (g_set.diplomacy_screen) { block_line(to, text); return; }
+    snprintf(l, sizeof l, "%s %s", text, sysf("offer_by_stance", pl, player_at(to), NULL, NULL));
+    block_line(to, l);
 }
 
 internal int surrender_instead(ee_player *pl, int ai, uint32_t now);   // below (surrender)
@@ -785,10 +978,9 @@ internal void block_split(int agg, int vic, const int *blk, uint32_t now) {
     int old = blk[vic];
     for (int m = 1; m < nplayers(); m++) {
         void *pm = player_at(m);
-        if (m == agg || m == vic || !mod_ai(m) || !block_member(m) || !old || blk[m] != old) continue;
+        if (m == agg || m == vic || !mod_ai(m) || !block_member(m) || !old || blk[m] != old || is_vassal(m)) continue;
         int side;
-        if (g_lord[m] == agg || g_lord[m] == vic) side = g_lord[m];
-        else if (mutual(m, vic) != mutual(m, agg)) side = mutual(m, vic) ? vic : agg;
+        if (mutual(m, vic) != mutual(m, agg)) side = mutual(m, vic) ? vic : agg;
         else side = g_opinion[m][vic] + 10 >= g_opinion[m][agg] ? vic : agg;
         int other = side == vic ? agg : vic;
         if (stance_of(pm, other)) continue;
@@ -800,7 +992,7 @@ internal void block_split(int agg, int vic, const int *blk, uint32_t now) {
         g_justified[m][other] = 1;
         declare_war(m, other, now);
         g_mutual_prev[m][other] = g_mutual_prev[other][m] = 0;
-        persona_say(pm, L_WAR_DECLARED, player_at(other), NULL);
+        persona_say(pm, L_THEY_DECLARE_WAR, player_at(other), NULL);
         if (g_log) fprintf(g_log, "# diplomacy: blocks: P%d turned on P%d - P%d sides with P%d, war on P%d\n",
                            agg, vic, m, side, other);
     }
@@ -811,6 +1003,7 @@ internal void blocks_pass(uint32_t now) {
     if (!blocks_on()) { g_block_seen = 0; return; }
     if (g_block_seen && now - g_block_last < 2000) return;
     g_block_last = now;
+    vassals_pass(now);   // (each vassal where its lord is, before anyone takes a side)
     int n = nplayers();
     if (g_block_seen)   // wars inside a block since the last pass
         for (int x = 1; x < n; x++)
@@ -824,8 +1017,8 @@ internal void blocks_pass(uint32_t now) {
                 block_split(agg, agg == x ? y : x, g_block_of, now);
             }
     blocks_compute(g_block_of);
-    for (int x = 0; x < 16; x++)
-        for (int y = 0; y < 16; y++) g_mutual_prev[x][y] = (uint8_t)(x < n && y < n && x != y && mutual(x, y));
+    for (int x = 0; x < PLAYER_SLOTS; x++)
+        for (int y = 0; y < PLAYER_SLOTS; y++) g_mutual_prev[x][y] = (uint8_t)(x < n && y < n && x != y && mutual(x, y));
     g_block_seen = 1;
 }
 
@@ -849,14 +1042,14 @@ internal int lord_in_deal(int k, int ai, int j, const int *blk) {
 // a vassal made to make peace with someone it holds a grudge against tells its lord so
 internal void vassal_grumble(int v, int other, uint32_t now) {
     if (!mod_ai(v) || !g_lord[v] || block_grudge(v, other, now) >= -30) return;
-    persona_say(player_at(v), L_VASSAL_GRUMBLE, player_at(g_lord[v]), player_at(other));
+    persona_say(player_at(v), L_GRUMBLE_AT_LORD, player_at(g_lord[v]), player_at(other));
     if (g_log) fprintf(g_log, "# diplomacy: blocks: P%d (vassal of P%d) grumbles about peace with P%d (grudge %.0f)\n", v, g_lord[v],
                        other, block_grudge(v, other, now));
 }
 internal int g_veto_quiet;   // peace_terms asks without a log line
 internal int block_veto(int ai, int j, uint32_t now, int *own) {
     if (!blocks_on()) return 0;
-    int blk[16], n = nplayers(), who = 0, mine = 0;
+    int blk[PLAYER_SLOTS], n = nplayers(), who = 0, mine = 0;
     blocks_compute(blk);
     float worst = -30;
     for (int p = 1; p < n; p++) {
@@ -878,7 +1071,7 @@ internal int block_veto(int ai, int j, uint32_t now, int *own) {
 }
 internal void block_refuse(ee_player *pl, int j, int who, int own) {   // the refusal: a line, and a system line for him
     void *pj = player_at(j), *pw = player_at(who);
-    persona_say(pl, own ? L_BLOCK_REFUSE_OWN : L_BLOCK_REFUSE, pj, pw);
+    persona_say(pl, own ? L_REFUSE_PEACE_MY_ALLY : L_REFUSE_PEACE_THEIR_ALLY, pj, pw);
     if (!g_players[j])
         block_line(j, sysf(own ? "veto_own" : "veto_block", pl, pj, NULL, "ally", player_name(pw), NULL));
 }
@@ -894,10 +1087,9 @@ internal void block_refuse(ee_player *pl, int j, int who, int own) {   // the re
 //    and by it sees a as one it dislikes, with all that role means), g_ally_strain[ai][a] counts the minutes;
 //  - peace with such an enemy e where both want it: each one's peace_score for the other and its personality's
 //    attitude.common_ally on top (worked out with the other; eeaimod's 10% + 20% x loyalty) above 0 - not within its
-//    pride's time of the other's declaration. A vassal has no say when its lord is allied with the other (it
-//    grumbles). To a human e the AI makes its standing offer (g_offer_kind 2, the system line block_unity: it
+//    pride's time of the other's declaration. Not with a vassal, nor by one: its peace is its lord's (ai/vassals.c).
+//    To a human e the AI makes its standing offer (g_offer_kind 2, the system line block_unity: it
 //    stands while the two have an ally in common; the next not within 10 minutes of the last);
-//  - else, a its vassal (an AI): the vassal leaves e - its lord's order (treaty.c tr_leave: neutral);
 //  - else, after its patience - ALLY_PATIENCE_MIN + loyalty / 10 minutes of strain, twice that while it is at war
 //    with someone no weaker than itself (it needs its allies) -, the ultimatum (treaty.c THE ULTIMATUM): a leaves
 //    its alliances with those enemies, or the AI leaves a. An AI answers at once (treaty_score: what leaving them
@@ -906,16 +1098,16 @@ internal void block_refuse(ee_player *pl, int j, int who, int own) {   // the re
 //    leaves a at its next minute (leave_due) - unless it bluffed (attitude.bluff: the share of its threats it
 //    doesn't mean), or a has left them by then. An ally that can't leave any of them (its lord, its vassals): the AI
 //    leaves it without asking. One to a player per THREAT_AGAIN_MS; a vassal sends none (it can't leave its lord).
-//    Lines ally_ultimatum, ally_left ({enemy}: whom it is about), threat_yield and threat_defy the answers.
+//    Lines give_ultimatum, leave_ally_over_enemy ({enemy}: whom it is about), give_in_to_threat and defy_threat the answers.
 // Tests: diplo allies A (its allies with its enemies, the minutes, what it would do), diplo ultimatum A B [bluff]
 // (now, without the patience).
 #define ALLY_PATIENCE_MIN 5
-internal uint16_t g_ally_strain[16][16];   // [ai][a]: the minutes AI ai's ally a has been allied with an enemy of its (0: it isn't) - saved
+internal uint16_t g_ally_strain[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][a]: the minutes AI ai's ally a has been allied with an enemy of its (0: it isn't) - saved
 internal int at_war(int a, int b) { return relation_of(a, b) == REL_ENEMY || relation_of(b, a) == REL_ENEMY; }
-// the players AI ai is at war with that its ally a is allied with, into out[16]: how many
+// the players AI ai is at war with that its ally a is allied with, into out[PLAYER_SLOTS]: how many
 internal int ally_enemies(int ai, int a, int *out) {
     int n = 0;
-    for (int e = 1; e < nplayers() && e < 16; e++)
+    for (int e = 1; e < nplayers() && e < PLAYER_SLOTS; e++)
         if (e != ai && e != a && mutual(a, e) && at_war(ai, e) && have_met(ai, e)) out[n++] = e;
     return n;
 }
@@ -923,38 +1115,39 @@ internal int ally_patience(ee_player *pl, int ai) {
     int lead = strongest_enemy(pl, ai), p = ALLY_PATIENCE_MIN + trait(pl, T_LOYALTY) / 10;
     return lead && power_of(lead) >= power_of(ai) ? 2 * p : p;
 }
-// would AI x make peace with y, its ally's ally? *s: its score (above 0 yes; a vassal 1000 when y is its lord's
-// ally, else -1000 - no say)
+// would AI x make peace with y, its ally's ally? *s: its score (above 0 yes; -1000 when one of them is a vassal: its
+// lord's to decide)
 internal int common_peace_wants(int x, int y, uint32_t now, float *s) {
     ee_player *px = player_at(x), *py = player_at(y);
     double v = 0;
     *s = -1000;
-    if (!px || !py || !mod_ai(x)) return 0;
-    if (is_vassal(x)) {
-        if (mutual(g_lord[x], y)) *s = 1000;
-        return *s > 0;
-    }
+    if (!px || !py || !mod_ai(x) || is_vassal(x) || is_vassal(y)) return 0;
     *s = peace_score(px, x, y, now);
     if (*s > -1000 && persona_value(px, py, "attitude.common_ally", &v, NULL, 0) == 1) *s += (float)(v * 100);
     return *s > 0;
 }
 // AI ai leaves its alliance with a, allied with its enemy e
+internal void ally_leave(ee_player *pl, int ai, int a, int e, uint32_t now, const char *why);
+internal void ally_leave_again(ee_player *pl, const int *arg, uint32_t now) {   // arg: the ally, the enemy
+    int ai = pslot(player_get_index(pl));
+    if (leave_due(ai) == arg[0] && allied_with(arg[0], arg[1]) && at_war(ai, arg[1])) ally_leave(pl, ai, arg[0], arg[1], now, "its ultimatum refused");
+}
 internal void ally_leave(ee_player *pl, int ai, int a, int e, uint32_t now, const char *why) {
+    if (say_first(pl, L_LEAVE_ALLY_OVER_ENEMY, player_at(a), player_at(e), ally_leave_again, a, e, 0)) return;
     if (g_log) fprintf(g_log, "# diplomacy: allies: P%d at %.1f min leaves its alliance with P%d, allied with its enemy P%d (%s; opinion "
                        "%.0f, its %s)\n", ai, now / 60000.0, a, e, why, g_opinion[ai][a], regard_role_key(ai, a));
-    persona_say(pl, L_ALLY_LEFT, player_at(a), player_at(e));
     tr_leave(ai, a);
 }
 // AI ai's minute: 1 when it made its move of the minute (an ultimatum, an alliance left)
 internal int allies_pass(ee_player *pl, int ai, uint32_t now) {
     if (!blocks_on()) return 0;
-    int en[16], acted = 0, due = leave_due(ai);
+    int en[PLAYER_SLOTS], acted = 0, due = leave_due(ai);
     if (due) {   // its ultimatum refused, no bluff: its word - while the reason stands
         if (ally_enemies(ai, due, en)) { ally_leave(pl, ai, due, en[0], now, "its ultimatum refused"); return 1; }
         threat_drop(ai, due);
         if (g_log) fprintf(g_log, "# diplomacy: allies: P%d's ultimatum to P%d is off - no enemy of its among P%d's allies any more\n", ai, due, due);
     }
-    for (int a = 1; a < nplayers() && a < 16; a++) {
+    for (int a = 1; a < nplayers() && a < PLAYER_SLOTS; a++) {
         int n = a != ai && mutual(ai, a) ? ally_enemies(ai, a, en) : 0;
         if (!n) { g_ally_strain[ai][a] = 0; continue; }
         int first = !g_ally_strain[ai][a], worst = en[0], left = 0;
@@ -970,11 +1163,9 @@ internal int allies_pass(ee_player *pl, int ai, uint32_t now) {
             if (!common_peace_wants(ai, e, now, &s1)) { en[left++] = e; continue; }
             if (mod_ai(e)) {
                 if (!common_peace_wants(e, ai, now, &s2)) { en[left++] = e; continue; }
-                vassal_grumble(ai, e, now);
-                vassal_grumble(e, ai, now);
                 make_peace(ai, e, now, REL_NEUTRAL);
                 make_peace(e, ai, now, REL_NEUTRAL);
-                persona_say(pl, L_PEACE_ACCEPT, pe, NULL);
+                persona_say(pl, L_ACCEPT_PEACE, pe, NULL);
                 if (g_log) fprintf(g_log, "# diplomacy: allies: P%d and P%d make peace at %.1f min (an ally in common: P%d; scores %.0f and "
                                    "%.0f)\n", ai, e, now / 60000.0, a, s1, s2);
                 for (int h = 1; h < nplayers(); h++)
@@ -985,24 +1176,14 @@ internal int allies_pass(ee_player *pl, int ai, uint32_t now) {
             en[left++] = e;
             if (g_players[e] || g_offer_t[ai][e] || !stance_of(pl, e)) continue;   // a human it is at war with, no offer standing:
             if (g_offer_last[ai][e] && now - g_offer_last[ai][e] < 600000) continue;
-            vassal_grumble(ai, e, now);
             g_offer_t[ai][e] = now ? now : 1;
             g_offer_kind[ai][e] = 2;
             g_offer_vs[ai][e] = 0;
-            block_line(e, sysf("block_unity", pl, pe, NULL, "ally", player_name(player_at(a)), NULL));
+            offer_line(e, pl, sysf("block_unity", pl, pe, NULL, "ally", player_name(player_at(a)), NULL));
             if (g_log) fprintf(g_log, "# diplomacy: allies: P%d offers P%d (human) peace at %.1f min (an ally in common: P%d; score %.0f)\n",
                                ai, e, now / 60000.0, a, s1);
         }
         if (!left || acted) continue;
-        if (g_lord[a] == ai && mod_ai(a)) {   // its vassal: ordered out of them
-            for (int i = 0; i < left; i++) {
-                if (g_lord[en[i]] == a) continue;   // (its own vassal: not its to leave)
-                if (g_log) fprintf(g_log, "# diplomacy: allies: P%d (vassal of P%d) leaves its alliance with P%d at %.1f min - its lord's "
-                                   "order\n", a, ai, en[i], now / 60000.0);
-                tr_leave(a, en[i]);
-            }
-            continue;
-        }
         if (is_vassal(ai) || g_lord[ai] == a || g_lord[a] == ai || g_ally_strain[ai][a] < ally_patience(pl, ai)) continue;
         if (threat_open(ai, a) || !threat_may(ai, a, now)) continue;
         double bl = 0;
@@ -1013,13 +1194,13 @@ internal int allies_pass(ee_player *pl, int ai, uint32_t now) {
 }
 // diplo allies A: AI A's allies that are allied with its enemies - nothing done
 internal void allies_dump(char *out, int ai) {
-    ee_player *pl = ai > 0 && ai < 16 ? player_at(ai) : NULL;
+    ee_player *pl = ai > 0 && ai < PLAYER_SLOTS ? player_at(ai) : NULL;
     uint32_t now = game_time();
-    int en[16], any = 0;
+    int en[PLAYER_SLOTS], any = 0;
     if (!pl || !mod_ai(ai)) { REPLY("error: diplo allies A - an AI of the mod\n"); return; }
     REPLY("P%d's allies with its enemies (blocks %s; patience %d min%s):\n", ai, blocks_on() ? "on" : "OFF", ally_patience(pl, ai),
           is_vassal(ai) ? "; a vassal: it sends no ultimatum" : "");
-    for (int a = 1; a < nplayers() && a < 16; a++) {
+    for (int a = 1; a < nplayers() && a < PLAYER_SLOTS; a++) {
         int n = a != ai && mutual(ai, a) ? ally_enemies(ai, a, en) : 0;
         if (!n) continue;
         any = 1;
@@ -1032,7 +1213,7 @@ internal void allies_dump(char *out, int ai) {
             if (mod_ai(en[i])) REPLY(", theirs %.0f%s)", s2, w2 ? " yes" : " no");
             else REPLY(", a human: %s)", g_offer_t[ai][en[i]] ? "its offer stands" : "no offer");
         }
-        REPLY("\n    %s\n", g_lord[a] == ai ? "its vassal: ordered out of them" : g_lord[ai] == a || is_vassal(ai) ? "a vassal: no ultimatum" :
+        REPLY("\n    %s\n", g_lord[a] == ai || g_lord[ai] == a || is_vassal(ai) ? "a vassal: no ultimatum" :
               threat_open(ai, a) ? "its ultimatum stands" : !threat_may(ai, a, now) ? "an ultimatum or threat to it in the last 10 minutes" :
               g_ally_strain[ai][a] < ally_patience(pl, ai) ? "patience" : "the ultimatum at its next minute");
     }
@@ -1046,30 +1227,34 @@ internal void allies_dump(char *out, int ai) {
 // kills of the vassal's and its losses to it (units, a building 3; SPOILS_MIN at least) of the whole side's, the
 // lord's own included. An AI ally's opinion of the lord sinks by SPOILS_POINTS times its part (memory.c OP_SPOILS,
 // the kind's weight by its greed); from a tenth of the fighting on, and with nothing shared, it says so (line
-// spoils_denied, {enemy}: the vassal), and a human lord reads why (the system line spoils_resented) - a tribute mends it as any tribute does.
+// they_keep_spoils, {enemy}: the vassal), and a human lord reads why (the system line spoils_resented) - a tribute mends it as any tribute does.
 // AN AI LORD SHARES by its personality: attitude.share_spoils (worked out with the ally; eeaimod's 100% - greed) of
 // the ally's part of the tribute the vassal paid goes on to the ally at once (treaty.c tr_pay: with the tribute's
 // fee, as far as the lord's stock pays it; an AI ally takes it as any tribute - its opinion, its thanks; a human
-// reads the system line spoils_share), line spoils_shared, and the ally's resentment is less by that share.
+// reads the system line spoils_share), line pass_on_spoils, and the ally's resentment is less by that share.
 // Nothing paid, nothing to share: a vassal taken by a demand is the lord's alone.
+// NOT ITS ALLIES ONLY (the player 2026-12-23, whom Temur saw as a friend for fighting Sigrun beside him, at peace with
+// him: nothing for them, and shares to allies that did 2% and 4%): a player at peace with the lord that is fighting the
+// vassal (ai/vassals.c contends) has its part and holds it against the lord alike; an AI says so with its
+// give_up_vassal. One that goes to war over it gets nothing.
 // What follows is the others' business: the ally still at war with the vassal has an ally allied with its enemy
 // (ALLIES OF ENEMIES: peace for the lord's sake, or it leaves the lord), and one that thinks ill enough of the lord
 // sees it in another role. Tests: diplo spoils L V (nothing done: each ally's part, what it would get and think).
 #define SPOILS_POINTS 40
 #define SPOILS_MIN 5
 internal uint32_t kills_weighed(int k, int v) {   // k's kills of v's: units, a building 3
-    const uint32_t *r = g_kills[k & 15][v & 15];
+    const uint32_t *r = g_kills[pslot(k)][pslot(v)];
     return K_MILITARY(r) + r[K_CIVIL] + 3 * r[K_BUILDINGS];
 }
 // v is lord's vassal now; paid[7] (may be NULL): what v paid the lord with it. out: the dry run (diplo spoils)
 internal void spoils_taken(int lord, int v, const int *paid, char *out) {
     ee_player *pl = player_at(lord), *pv = player_at(v);
     if (!pl || !pv || !g_ai_diplomacy || TEAMS_LOCKED || scenario_game()) return;
-    uint32_t f[16] = { 0 }, total = kills_weighed(lord, v) + kills_weighed(v, lord);
-    int paid_total = 0, n = nplayers() < 16 ? nplayers() : 16;
+    uint32_t f[PLAYER_SLOTS] = { 0 }, total = kills_weighed(lord, v) + kills_weighed(v, lord);
+    int paid_total = 0, n = nplayers() < PLAYER_SLOTS ? nplayers() : PLAYER_SLOTS;
     for (int r = 2; r < 7 && paid; r++) paid_total += paid[r] > 0 ? paid[r] : 0;
     for (int o = 1; o < n; o++) {
-        if (o == lord || o == v || !mutual(o, lord) || !at_war(o, v)) continue;
+        if (o == lord || o == v || !at_war(o, v) || (!mutual(o, lord) && !contends(o, lord, v))) continue;
         f[o] = kills_weighed(o, v) + kills_weighed(v, o);
         if (f[o] < SPOILS_MIN) f[o] = 0;
         total += f[o];
@@ -1097,7 +1282,7 @@ internal void spoils_taken(int lord, int v, const int *paid, char *out) {
             continue;
         }
         if (got_total) {
-            persona_say(pl, L_SPOILS_SHARED, po, pv);
+            persona_say(pl, L_PASS_ON_SPOILS, po, pv);
             if (mod_ai(o)) diplo_tribute(po, pl, got);
             else {
                 char what[96];
@@ -1108,11 +1293,11 @@ internal void spoils_taken(int lord, int v, const int *paid, char *out) {
         if (mod_ai(o) && d < 0) {
             op_event(OP_SPOILS, o, lord, d, v);
             if (part >= 0.1f && !got_total) {   // (one that got a share has said its thanks)
-                persona_say(po, L_SPOILS_DENIED, pl, pv);
+                if (mutual(o, lord)) persona_say(po, L_THEY_KEEP_SPOILS, pl, pv);
                 if (!g_players[lord]) block_line(lord, sysf("spoils_resented", po, pl, pv, NULL));
             }
         }
-        if (g_log) fprintf(g_log, "# diplomacy: spoils: P%d took P%d as its vassal - its ally P%d did %.0f%% of the fighting (%u of %u): gets %d "
+        if (g_log) fprintf(g_log, "# diplomacy: spoils: P%d took P%d as its vassal - P%d, which fought it too, did %.0f%% of the fighting (%u of %u): gets %d "
                            "of the %d resources paid (shared %.0f%%), opinion of P%d %.0f\n", lord, v, o, part * 100, f[o], total, got_total,
                            paid_total, s * 100, lord, mod_ai(o) ? g_opinion[o][lord] : 0);
     }
@@ -1147,7 +1332,7 @@ internal int peace_terms(int ai, int j, char *out, int cap) {
         tsub(out, cap, own ? "terms_veto_own" : "terms_veto_block", pl, pj, "ally", player_name(player_at(veto)), NULL);
         return 1;
     }
-    float s = peace_score(pl, ai, j, now);
+    float s = peace_score(pl, ai, j, now) + peace_quiet(pl, ai, j, now);   // (as a treaty's peace is answered: ai/quiet.c)
     if (s > 0) {
         tsub(out, cap, "terms_free", pl, pj, NULL);
         return 1;
@@ -1159,7 +1344,7 @@ internal int peace_terms(int ai, int j, char *out, int cap) {
     }
     int price = ((int)(need * tribute_worth(pl)) + 49) / 50 * 50;
     char n[16];
-    tsub(out, cap, "terms_price", pl, pj, "price", tnum(n, price), NULL);
+    tsub(out, cap, "terms_price", pl, pj, "price", tnum(n, haggle_like(pl, price, 5)), NULL);   // (what it asks, not the least: it names it)
     return price;
 }
 
@@ -1173,46 +1358,67 @@ internal int capit_offer(ee_player *pl, int *out) {
     }
     return total;
 }
-// AI ai offers player best an alliance against lead (diplo_initiative; tests: diplo offer)
+// AN ALLIANCE AGAINST ONE AT PEACE (the player 2026-12-27, of a game in which every AI wanted something of him and none
+// dared: "yes"). An alliance was offered only against someone the AI was at war with already, and asked only of others
+// at war with them - so at peace the weak never got together against the strong: each saw a threat alone, and left it. Now
+// an AI may ask one it is at war or at peace with to side with it against a third it still has peace with
+// (g_offer_kind 7; whom and when: mod/computer.eeai seek_partner). The one asked answers with its will for peace with the
+// asker, as to any alliance, and - not at war with the third itself - what its personality makes of siding against one it
+// sees so, attitude.join_<role>, in place of the 15 points for a common enemy; 0: never. Nobody promises a war: the
+// two are allied, and who then ends its peace with the third is its own rules' (end_peace), as is who joins an ally's war
+// (join_wars). The third hears nothing of it.
+internal float alliance_answer(int asked, int by, int vs, uint32_t now) {
+    ee_player *pa = player_at(asked);
+    double join = 0.15;
+    if (!stance_of(pa, vs) && (!regard_attitude(pa, asked, vs, "join", &join) || join <= 0)) return -1000;
+    return peace_score(pa, asked, by, now) + (float)(join * 100);
+}
+// AI ai offers player best an alliance against lead (its rules; tests: diplo offer)
 internal void offer_alliance(int ai, int best, int lead, uint32_t now) {
     ee_player *pl = player_at(ai);
     void *pj = player_at(best);
+    if (say_first(pl, L_OFFER_ALLIANCE, pj, player_at(lead), deed_again, DEED_ALLY, best, lead)) return;
+    int calm = !stance_of(pl, lead) || !stance_of(pl, best);
     g_offer_last[ai][best] = now;
-    persona_say(pl, L_ALLIANCE_OFFER, pj, player_at(lead));
     if (mod_ai(best) && llm_ai_deciding() && llm_ai_offer(ai, best, 0, lead)) {   // the model answers (llm.c)
         g_offer_t[ai][best] = now ? now : 1;   // as to a human: it stands (OFFER_AI_MS); acceptance = allied
-        g_offer_kind[ai][best] = 0;
+        g_offer_kind[ai][best] = calm ? 7 : 0;
         g_offer_vs[ai][best] = (uint8_t)lead;
         if (g_log) fprintf(g_log, "# diplomacy: P%d offers P%d (AI, the model decides) an alliance against P%d\n", ai, best, lead);
     } else if (mod_ai(best)) {   // an AI decides at once (its turn of peace_offer)
-        float s = peace_score(pj, best, ai, now) + 15;
+        float s = alliance_answer(best, ai, lead, now);
         if (g_log) fprintf(g_log, "# diplomacy: P%d offers P%d (AI) an alliance against P%d: score %.0f (P%d its %s, P%d its %s %+.0f)\n", ai, best, lead, s,
                            best, regard_role_key(ai, best), ai, regard_role_key(best, ai), regard_ally(pj, best, ai));
         if (s > 0) {
             make_peace(ai, best, now, REL_ALLIED);
             make_peace(best, ai, now, REL_ALLIED);
-            persona_say(pj, L_OFFER_ACCEPTED, pl, player_at(lead));
-        } else persona_say(pj, L_PEACE_REFUSE, pl, NULL);
+            persona_say(pj, L_ACCEPT_ALLIANCE, pl, player_at(lead));
+        } else persona_say(pj, L_REFUSE_ALLIANCE, pl, player_at(lead));
     } else {                 // a human: the offer as a line; the AI fights on and turns allied when they do (it stands)
         g_offer_t[ai][best] = now ? now : 1;
-        g_offer_kind[ai][best] = 0;
+        g_offer_kind[ai][best] = calm ? 7 : 0;
         g_offer_vs[ai][best] = (uint8_t)lead;
-        char mins[12];
-        snprintf(mins, sizeof mins, "%u", OFFER_HUMAN_MS / 60000u);
-        block_line(best, sysf("alliance_offer", pl, player_at(best), player_at(lead), "wait_minutes", mins, NULL));
+        offer_line(best, pl, sysf("alliance_offer", pl, player_at(best), player_at(lead), NULL));
         if (g_log) fprintf(g_log, "# diplomacy: P%d offers P%d (human) an alliance against P%d\n", ai, best, lead);
     }
 }
 // the rebellion of vassal ai: its line, war on its lord's side, free
+internal int prop_valid(int ai, int h, int kind, int third);
+internal void rebel_now(ee_player *pl, int ai, uint32_t now);
+internal void betray_now(ee_player *pl, int ai, int j, uint32_t now);
+internal void war_again(ee_player *pl, const int *arg, uint32_t now) {   // arg: P_REBEL or P_BETRAY, whom
+    int ai = pslot(player_get_index(pl));
+    if (!prop_valid(ai, arg[1], arg[0], 0)) return;
+    if (arg[0] == P_REBEL) rebel_now(pl, ai, now); else betray_now(pl, ai, arg[1], now);
+}
 internal void rebel_now(ee_player *pl, int ai, uint32_t now) {
-    int l = g_lord[ai], blk[16];
-    if (!l) return;
-    persona_say(pl, L_BETRAY, player_at(l), NULL);
+    int l = g_lord[ai], blk[PLAYER_SLOTS];
+    if (!l || say_first(pl, L_BETRAY, player_at(l), NULL, war_again, P_REBEL, l, 0)) return;
     if (blocks_on()) blocks_compute(blk);
     declare_war(ai, l, now);   // free
-    if (blocks_on() && blk[l])   // the lord's whole block
+    if (blocks_on() && blk[l])   // the lord's whole block - but its own vassals and theirs: they go along (A VASSAL'S VASSAL)
         for (int k = 1; k < nplayers(); k++)
-            if (k != ai && k != l && blk[k] == blk[l]) {
+            if (k != ai && k != l && blk[k] == blk[l] && !lord_above(k, ai)) {
                 declare_war(ai, k, now);
                 g_mutual_prev[ai][k] = g_mutual_prev[k][ai] = 0;
             }
@@ -1222,106 +1428,53 @@ internal void rebel_now(ee_player *pl, int ai, uint32_t now) {
 // (the tick's minute: memory.c OP_SERVITUDE, 0.25 points and the percent of its income it pays / 50 - times the
 // personality's memory.servitude.weight, its pride; to its cap), and what its lord does for it earns it back (its
 // kills of the vassal's enemies: help; its gifts: tribute). One it has come to dislike it tells so once in a while
-// (its line vassal_resents) - a lord can lower the share, give, or fight its vassal's wars.
-// A VASSAL'S REBELLION (every 60 s, in diplo_initiative): a vassal turns on its lord once it has served 10 minutes,
-// by how it sees its lord - its personality's attitude.rebel_<role> (0 never: a lord it likes or trusts; a stronger
-// one only when it dislikes it, the resentment's work) - and when the moment is there: it and those already at war
-// with its lord are together 1 + (loyalty + 100 - pride) / 100 times as strong as its lord's side (the lord and its
-// block) - loyalty 35 and pride 80 (Temur) 1.55 times, loyalty 0 and pride 100 once. Until 2026-12-15 it had to be
-// that much stronger alone (and twice the margin), loyal under 50 and its lord in a role of the betray row - a lord
-// was trusted and so a protector, a friend or a ward, none of them betrayed: 7 vassals in 8 games and never a
-// rebellion. Then each minute with a chance of (100 - loyalty) x pride / 50000 (Temur 10%) times the role's cell:
-// war on the lord's side, free (declare_war). Its traits, so it happens with or without the language model;
-// constrained=0 lets the model rebel whenever it likes. Returns why not (NULL: it rebelled); dice 0: without the
-// chance (diplo rebel A, tests).
-internal const char *vassal_rebellion(ee_player *pl, int ai, uint32_t now, int dice) {
-    static char why[120];
-    int l = g_lord[ai], loy = trait(pl, T_LOYALTY), pride = trait(pl, T_PRIDE);
-    void *pk = player_at(l);
-    if (!is_vassal(ai) || !pk) return "no vassal";
-    if (dice && regard_dislikes(ai, l) && g_mem.part[ai][l][OP_SERVITUDE] <= -5) persona_say(pl, L_VASSAL_RESENTS, pk, NULL);   // (its cooldown)
-    if (now - g_lord_since[ai] < 600000) return "served under 10 minutes";
-    double share = 1;
-    if (!regard_attitude(pl, ai, l, "rebel", &share) || share <= 0) {
-        os_sprintf(why, "not a lord it sees as %s (rebel 0)", regard_role_key(ai, l));
-        return why;
-    }
-    int blk[16] = { 0 };
-    float side = power_of(l), with = power_of(ai), need = 1.0f + (float)(loy + 100 - pride) / 100.0f;
-    if (blocks_on()) {
-        blocks_compute(blk);
-        if (blk[l]) {
-            side = 0;
-            for (int k = 1; k < nplayers(); k++) if (k != ai && blk[k] == blk[l]) side += power_of(k);
-        }
-    }
-    for (int k = 1; k < nplayers() && k < 16; k++) {   // those already at war with its lord: the moment
-        ee_player *po = player_at(k);
-        if (k != ai && k != l && po && !is_out(po) && !(blk[l] && blk[k] == blk[l]) && at_war(k, l)) with += power_of(k);
-    }
-    if (with < need * side) {
-        os_sprintf(why, "too weak (power %d, with its lord's enemies %d, its lord's side %d, needs %d.%d times)", (int)power_of(ai),
-                  (int)with, (int)side, (int)need, (int)(need * 10) % 10);
-        return why;
-    }
-    if (dice && (double)(rnd_game32() % 100000u) >= (100 - loy) * pride * 2 * share) return "not this minute (chance)";
-    if (dice && llm_propose(ai, l, P_REBEL, 0, now)) return "the model decides";
-    if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min rebels: loyalty %d, pride %d, opinion of its lord %.0f (of that its service "
-                       "%.0f), power %.0f, with its lord's enemies %.0f, vs its lord's side %.0f (needs %.1f times), its %s\n", ai, now / 60000.0,
-                       loy, pride, g_opinion[ai][l], g_mem.part[ai][l][OP_SERVITUDE], power_of(ai), with, side, need, regard_role_key(ai, l));
-    rebel_now(pl, ai, now);
-    return NULL;
-}
+// (its line resent_lord) - a lord can lower the share, give, or fight its vassal's wars.
+// LOYAL SERVICE (the player 2026-12-22: a lord's opinion of its vassal was its first impression and no more, however
+// long and well it was paid): each minute a vassal serves, its lord thinks as much better of it (memory.c OP_SERVICE,
+// the same points; memory.service).
+// A VASSAL'S REBELLION: when and by what odds is mod/computer.eeai's would_rebel (ai/deeds.c) - how it sees its lord
+// (attitude.rebel_<role>), and the moment: it and those at war with its lord together against its lord's side. Until
+// 2026-12-15 it had to be that much stronger alone (and twice the margin), loyal under 50 and its lord in a role of the
+// betray row - a lord was trusted and so a protector, a friend or a ward, none of them betrayed: 7 vassals in 8 games and
+// never a rebellion. Its traits, so it happens with or without the language model; constrained=0 lets the model rebel
+// whenever it likes.
 // the betrayal of ally j: its line, war on j - and with blocks on j's whole block (no one left to take sides)
 internal void betray_now(ee_player *pl, int ai, int j, uint32_t now) {
-    persona_say(pl, L_BETRAY, player_at(j), NULL);
-    int blk[16];
+    if (say_first(pl, L_BETRAY, player_at(j), NULL, war_again, P_BETRAY, j, 0)) return;
+    int blk[PLAYER_SLOTS];
     if (blocks_on()) blocks_compute(blk);
     declare_war(ai, j, now);
     if (blocks_on())
         for (int k = 1; k < nplayers(); k++)
-            if (k != ai && k != j && blk[k] && blk[k] == blk[j]) {
+            if (k != ai && k != j && blk[k] && blk[k] == blk[j] && !lord_above(k, ai)) {   // (not its own vassals: A VASSAL'S VASSAL)
                 declare_war(ai, k, now);
                 g_mutual_prev[ai][k] = g_mutual_prev[k][ai] = 0;
             }
 }
 // PEACE BROKEN (the player 2026-12-14, to "an AI never ends a peace: it declares war
-// only by betraying an ally": "the peace-breaking rule first"). Peace is the neutral stance (a treaty's, a block's,
-// an alliance left), and nothing ended one: the two were at peace for the rest of the game unless the other side
-// declared war. Now, every 60 s in diplo_initiative: an AI turns on a player it has been at peace with - not allied -
-// for PEACE_HOLD_MS by how it sees them: its personality's attitude.war_<role> (prey 200%, an enemy 100%, a nobody
-// 50%, the others 0) times the betrayal's chance a minute, (100 - loyalty) x aggression / 100000. Not one of its own
-// block (allies in common: it doesn't turn on its allies' allies; that link ends by a betrayal or an alliance left),
-// not while an offer stands between the two, not while the peace is paid for (they pay it a tribute each
-// minute or a share of their income - a treaty's -, or gave in to a threat of its THREAT_AGAIN_MS ago at most), and
-// not while it is at war with someone no weaker than itself (no second front it can't afford). War on
-// that player alone, begun by the AI (declare_war: the other side's record, the victim's opinion and answer as for
-// any declaration - no betrayal, they were not allied); line break_peace. g_peace_since is read off the relations
-// once a minute (peace_track: whoever made the peace - a treaty, a block, a save from before - it counts from the
-// look that found it). peace_break_why: why not (NULL: it would - *chance per 100000 a minute; *front: nothing but
-// the second front holds it back, the chance set all the same - what a bluffer threatens at). Tests: diplo peace A
-// (its peaces and why it keeps each), diplo break A B (now, without the dice).
-// THE THREAT BEFORE IT (ai/treaty.c AN AI THREATENS): where the dice fall the AI may first ask for a tribute - of
-// one far weaker a share of its income - "or else war" (attitude.threaten: the share of its peaces it ends so; one
-// threat to a player per
-// THREAT_AGAIN_MS) - accepted, the peace is paid for; refused, it declares the war at its next minute (threat_due,
-// before anything else it does: its word), a bluff (attitude.bluff) lets the time run out. No end of the peace while
-// its threat stands.
+// only by betraying an ally": "the peace-breaking rule first"). Peace is the neutral stance (a treaty's, a block's, an
+// alliance left), and nothing ended one: the two were at peace for the rest of the game unless the other side declared
+// war. Now an AI may turn on a player it is at peace with - whom, when and by what odds, and whether it asks for a
+// tribute first (ai/treaty.c AN AI THREATENS), is mod/computer.eeai's end_peace (ai/deeds.c). War on that player alone,
+// begun by the AI (declare_war: the other side's record, the victim's opinion and answer as for any declaration - no
+// betrayal, they were not allied); line break_peace. A threat refused and meant is kept at the AI's next minute
+// (threat_due, before anything else it does: its word); a bluff lets the time run out. g_peace_since is read off the
+// relations once a minute (peace_track: whoever made the peace - a treaty, a block, a save from before - it counts from
+// the look that found it). peace_kept: what keeps an AI from demanding a claimed mine's yield of them (landclaim.c) -
+// among it a peace paid for (a tribute each minute, a share of their income, or they gave in to a threat of its
+// THREAT_AGAIN_MS ago at most). Tests: diplo peace A (its peaces), diplo break A B (now).
 #define PEACE_HOLD_MS 600000u
 internal void peace_track(int ai, uint32_t now) {
-    for (int j = 1; j < nplayers() && j < 16; j++) {
+    for (int j = 1; j < nplayers() && j < PLAYER_SLOTS; j++) {
         int at = j != ai && player_at(j) && relation_of(ai, j) == REL_NEUTRAL && relation_of(j, ai) == REL_NEUTRAL;
         if (!at) g_peace_since[ai][j] = 0;
         else if (!g_peace_since[ai][j]) g_peace_since[ai][j] = now ? now : 1;
     }
 }
-internal const char *peace_break_why(ee_player *pl, int ai, int j, uint32_t now, double *chance, int *front) {
-    static char why[160];
-    ee_player *pj = j > 0 && j < 16 ? player_at(j) : NULL;
-    const char *busy = NULL;
-    double share;
-    *chance = 0;
-    *front = 0;
+// what keeps AI ai's peace with j whatever it thinks of them (NULL: nothing)
+internal const char *peace_kept(int ai, int j, uint32_t now) {
+    static char why[64];
+    ee_player *pj = j > 0 && j < PLAYER_SLOTS ? player_at(j) : NULL;
     if (!pj || j == ai || is_out(pj)) return "no player in the game";
     if (relation_of(ai, j) != REL_NEUTRAL || relation_of(j, ai) != REL_NEUTRAL) return "not at peace with it (peace is the neutral stance)";
     if (is_vassal(ai)) return "a vassal: its lord decides";
@@ -1330,7 +1483,7 @@ internal const char *peace_break_why(ee_player *pl, int ai, int j, uint32_t now,
         return why;
     }
     if (blocks_on()) {
-        int blk[16];
+        int blk[PLAYER_SLOTS];
         blocks_compute(blk);
         if (blk[ai] && blk[ai] == blk[j]) return "of its own block (allies in common)";
     }
@@ -1338,38 +1491,44 @@ internal const char *peace_break_why(ee_player *pl, int ai, int j, uint32_t now,
     if (threat_open(ai, j)) return "its threat to them stands";
     if (treaty_share_of(j, ai)) return "paid for: they give it a share of their income";
     if (threat_paid(ai, j, now)) return "paid for: they gave in to its threat";
-    if (!regard_attitude(pl, ai, j, "war", &share) || share <= 0) {
-        os_sprintf(why, "not one it sees as %s (war 0)", regard_role_key(ai, j));
-        return why;
-    }
+    return NULL;
+}
+// the second front it can't afford: at war with someone no weaker than itself (NULL: it isn't)
+internal const char *peace_front(ee_player *pl, int ai) {
+    static char why[128];
     int lead = strongest_enemy(pl, ai);
-    if (lead && power_of(lead) >= power_of(ai)) {
-        os_sprintf(why, "at war with P%d, no weaker than itself (power %d vs %d)", lead, (int)power_of(lead), (int)power_of(ai));
-        busy = why;
-        *front = 1;
-    }
-    *chance = (100 - trait(pl, T_LOYALTY)) * trait(pl, T_AGGRESSION) * share;
-    return busy;
+    if (!lead || power_of(lead) < power_of(ai)) return NULL;
+    os_sprintf(why, "at war with P%d, no weaker than itself (power %d vs %d)", lead, (int)power_of(lead), (int)power_of(ai));
+    return why;
 }
 // kept: the war of its threat refused (threat_due), else the peace ended by itself
+internal void peace_break(ee_player *pl, int ai, int j, uint32_t now, int kept);
+internal void peace_break_again(ee_player *pl, const int *arg, uint32_t now) {   // arg: whom, kept
+    int ai = pslot(player_get_index(pl)), j = arg[0];
+    if (!arg[1]) { if (deed_refused(ai, DEED_WAR, j, 0, now)) return; }
+    else if (is_vassal(ai) || !player_at(j) || is_out(player_at(j)) || relation_of(ai, j) != REL_NEUTRAL || relation_of(j, ai) != REL_NEUTRAL || !threat_open(ai, j)) return;
+    peace_break(pl, ai, j, now, arg[1]);
+}
 internal void peace_break(ee_player *pl, int ai, int j, uint32_t now, int kept) {
-    if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min %s P%d (at peace since %.1f min, its %s, opinion %.0f, power %.0f vs %.0f)\n",
+    if (say_first(pl, L_BREAK_PEACE, player_at(j), NULL, peace_break_again, j, kept, 0)) return;
+    if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min %s P%d (at peace since %.1f min, its %s, opinion %.0f, power %.0f vs %.0f)%s\n",
                        ai, now / 60000.0, kept ? "keeps its threat: war on" : "breaks its peace with", j, g_peace_since[ai][j] / 60000.0,
-                       regard_role_key(ai, j), g_opinion[ai][j], power_of(ai), power_of(j));
-    persona_say(pl, L_BREAK_PEACE, player_at(j), NULL);
+                       regard_role_key(ai, j), g_opinion[ai][j], power_of(ai), power_of(j), lc_res(ai, j) ? " - it claims a mine of theirs" : "");
     declare_war(ai, j, now);
     g_peace_since[ai][j] = 0;
 }
-// AN AI DEMANDS VASSALAGE (every 60 s in diplo_initiative when it has done nothing
-// else that minute, of one player at most every DEMAND_MS): of an enemy it would have as a vassal for nothing
-// (attitude.vassal_<role> above 0) once it is attitude.demand_vassal times as strong as they are (0: it never
-// demands) - the weakest such first; not one its side can't stand (block_veto), not while an offer stands between
-// the two. The asked AI answers as to the diplomacy screen's "becomes vassal" (treaty.c treaty_vassal_score: the
+// AN AI DEMANDS VASSALAGE (its deed demand_vassalage, ai/deeds.c - of one player at most every DEMAND_MS, not one its
+// side can't stand: block_veto, not while an offer stands between the two). Of whom is its personality's: the shipped
+// rules (mod/computer.eeai demand_submission) of an enemy it would have as a vassal for nothing (attitude.vassal_<role>
+// above 0) once it is attitude.demand_vassal times as strong as they are (0: it never demands) - the weakest such
+// first, and only of one it is fighting (ai/quiet.c A QUIET WAR, war_fought: Livia demanded it four times of a
+// player she had never fought - in a war nobody fights it offers peace, and at peace its protection). The asked
+// AI answers as to the diplomacy screen's "becomes vassal" (treaty.c treaty_vassal_score: the
 // demander's strength against its own, times its yield for the role it sees the demander in; above 0 yes): yes -
 // allied, its vassal from now on, no tribute; no - the war goes on, and it thinks worse of the demander
-// (OP_THREATENED). Lines demand_vassal, demand_submit, demand_defy. A human gets it as a standing
+// (OP_THREATENED). Lines demand_vassalage, accept_vassalage, refuse_vassalage. A human gets it as a standing
 // offer (g_offer_kind 3; the system line vassal_demand, the diplomacy screen's card with Accept and Reject): the
-// war goes on until they accept (offer_accept: allied, its vassal; line demand_accepted), it is off without a line
+// war goes on until they accept (offer_accept: allied, its vassal; line they_accept_vassalage), it is off without a line
 // once the AI is no longer 3/4 of demand_vassal times as strong (offer_off). Tests: diplo demand A B.
 // THE SHARE WITH IT (the player 2026-12-14: an income share "fits well with vassals, i wouldt put it in directly
 // but make it a common demand from the ai for vassalage"): the demander asks attitude.demand_share of what they
@@ -1378,13 +1537,14 @@ internal void peace_break(ee_player *pl, int ai, int j, uint32_t now, int kept) 
 // demander wanted the vassal for nothing. A human's standing offer carries it (the system line vassal_demand_share,
 // the card's second item; offer_accept sets it). It runs as any share: until a treaty of the two sets another, or a
 // war - the vassal's rebellion.
+internal float odds_counted(int ai, int a, int with);   // below (BESIDE ITS ALLIES)
 #define DEMAND_MS 600000u
 internal void demand_vassalage(int ai, int j, uint32_t now) {
     ee_player *pl = player_at(ai), *pj = player_at(j);
     const char *hard = NULL;
     if (!pl || !pj) return;
+    if (say_first(pl, L_DEMAND_VASSALAGE, pj, NULL, deed_again, DEED_DEMAND, j, 0)) return;
     g_demand_last[ai][j] = now ? now : 1;
-    persona_say(pl, L_DEMAND_VASSAL, pj, NULL);
     int share = share_asked(ai, j, "attitude.demand_share");   // THE SHARE WITH IT
     if (!mod_ai(j)) {   // a human: it stands (STANDING OFFERS)
         char pct[8];
@@ -1393,7 +1553,7 @@ internal void demand_vassalage(int ai, int j, uint32_t now) {
         g_offer_kind[ai][j] = 3;
         g_offer_vs[ai][j] = 0;
         share_ask(ai, j, share);
-        block_line(j, share ? sysf("vassal_demand_share", pl, pj, NULL, "share", pct, NULL) : sysf("vassal_demand", pl, pj, NULL, NULL));
+        offer_line(j, pl, share ? sysf("vassal_demand_share", pl, pj, NULL, "share", pct, NULL) : sysf("vassal_demand", pl, pj, NULL, NULL));
         if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min demands vassalage of P%d (human), with %d%% of what it gathers: power %.0f vs "
                            "%.0f, its %s - it stands\n", ai, now / 60000.0, j, share, power_of(ai), power_of(j), regard_role_key(ai, j));
         return;
@@ -1402,74 +1562,73 @@ internal void demand_vassalage(int ai, int j, uint32_t now) {
     if (s > 0 && block_veto(j, ai, now, NULL)) s = -1;   // its side and the demander's can't be one block
     if (s <= 0 || with <= 0) share = 0;   // (the vassal alone, when it would be that)
     if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min demands vassalage of P%d (AI): power %.0f vs %.0f, its %s; P%d answers: "
-                       "score %.0f%s%s, with the share asked %.0f - %d%% of what it gathers (P%d its %s)\n", ai, now / 60000.0, j, power_of(ai),
-                       power_of(j), regard_role_key(ai, j), j, s, hard ? ", " : "", hard ? hard : "", with, share, ai, regard_role_key(j, ai));
+                       "%.1f times as strong counting allies, score %.0f%s%s, with the share asked %.0f - %d%% of what it gathers (P%d its %s)\n", ai,
+                       now / 60000.0, j, power_of(ai), power_of(j), regard_role_key(ai, j), j, odds_counted(j, ai, 0), s, hard ? ", " : "", hard ? hard : "", with, share, ai, regard_role_key(j, ai));
     if (s > 0) {
         make_peace(j, ai, now, REL_ALLIED);
         make_peace(ai, j, now, REL_ALLIED);
         g_offer_t[ai][j] = g_offer_t[j][ai] = 0;
-        g_lord[j] = ai;
-        g_lord_since[j] = now ? now : 1;
+        vassal_make(j, ai, now);
         if (share) share_set(j, ai, share);
         op_event(OP_SURRENDER, ai, j, 10, 0);
-        persona_say(pj, L_DEMAND_SUBMIT, pl, NULL);
+        persona_say(pj, L_ACCEPT_VASSALAGE, pl, NULL);
         spoils_taken(ai, j, NULL, NULL);   // (THE SPOILS: its allies that fought j too)
     } else {
         op_event(OP_THREATENED, j, ai, -5, 0);
-        persona_say(pj, L_DEMAND_DEFY, pl, NULL);
+        persona_say(pj, L_REFUSE_VASSALAGE, pl, NULL);
     }
 }
-// whom AI ai would demand vassalage of now (0 no one): see demand_vassalage
-internal int demand_whom(ee_player *pl, int ai, uint32_t now) {
-    int best = 0;
-    for (int j = 1; j < nplayers(); j++) {
-        ee_player *pj = player_at(j);
-        double at, v;
-        if (!pj || j == ai || is_out(pj) || !stance_of(pl, j) || !stance_of(pj, ai) || is_vanilla_idx(j) || is_vassal(j)) continue;
-        if (g_offer_t[ai][j] || g_offer_t[j][ai]) continue;
-        if (g_demand_last[ai][j] && now - g_demand_last[ai][j] < DEMAND_MS) continue;
-        if (persona_value(pl, pj, "attitude.demand_vassal", &at, NULL, 0) != 1 || at <= 0) continue;
-        if (power_of(ai) < (float)at * power_of(j)) continue;
-        if (!regard_attitude(pl, ai, j, "vassal", &v) || v <= 0) continue;
-        if (block_veto(ai, j, now, NULL)) continue;
-        if (!best || power_of(j) < power_of(best)) best = j;
-    }
-    return best;
+// why AI ai can't demand vassalage of j now (NULL: it can): see demand_vassalage
+internal const char *demand_refused(int ai, int j, uint32_t now) {
+    static char why[80];
+    ee_player *pl = player_at(ai), *pj = j > 0 && j < PLAYER_SLOTS ? player_at(j) : NULL;
+    if (!pl || !pj || j == ai || is_out(pj)) return "no player in the game";
+    if (!stance_of(pl, j) || !stance_of(pj, ai)) return "not at war both ways";
+    if (is_vanilla_idx(j)) return "the game's own computer player";
+    if (is_vassal(j)) return "another's vassal";
+    if (g_offer_t[ai][j] || g_offer_t[j][ai]) return "an offer stands between the two";
+    if (g_demand_last[ai][j] && now - g_demand_last[ai][j] < DEMAND_MS) return "it demanded it of them under 10 minutes ago";
+    int veto = block_veto(ai, j, now, NULL);
+    if (veto) { snprintf(why, sizeof why, "its ally P%d stands in the way", veto); return why; }
+    return taking_refused(ai, j);   // (ai/vassals.c)
 }
 // THE EXIT (the player 2026-12-15: "yes, start with the exit, then 6 and 3"): an AI ends an alliance it sees no reason
 // for any more - no war: the two at peace (treaty.c tr_leave; the other thinks worse of it, memory.c
 // OP_LEFT_ALLIANCE). Until then an ally was left only over an ally of an enemy (ALLIES OF ENEMIES) or turned on in a
 // betrayal, which takes a victim under half the AI's strength: an AI whose trust had run out (regard.c TRUST NEEDS A
 // COMMON CAUSE) saw its ally as a rival or a threat and stayed - 21 times in 8 games, and not one alliance ended for
-// it. By how it sees the ally: its personality's attitude.leave_<role> (0 never: the liked roles) times its chance a
-// minute, (100 - loyalty) / 10 percent. An ally it doesn't dislike only once their cause is gone (cause_holds: no
-// common enemy for its regard.common_cause minutes - a young alliance against someone, its trust not earned yet,
-// is a rival's too and is not left for that). Not within EXIT_ALLIED_MS of the alliance, not its lord or vassal, not
-// one that pays it a share of its income, not while a threat between the two stands, and not while both are at war
-// with someone no weaker than the AI itself (it needs the ally, whatever it thinks of it). Its line alliance_ended.
-// What comes after is the peace's own business (PEACE BROKEN, the alliances against a leader).
-// Tests: diplo exit A (each ally: would it leave, why not), diplo exit A B (now, without the chance).
-#define EXIT_ALLIED_MS 600000u
+// it. When and by what odds: mod/computer.eeai's would_leave (ai/deeds.c) - by how it sees the ally
+// (attitude.leave_<role>), one it doesn't dislike only once their cause is gone (cause_holds: no common enemy for its
+// regard.common_cause minutes), never one it needs against a stronger common enemy. Its line end_alliance. What comes
+// after is the peace's own business (PEACE BROKEN, the alliances against a leader). Tests: diplo exit A (its allies),
+// diplo exit A B (now).
 // THE UNEQUAL BURDEN (the player 2026-12-15: "yes, start with the exit, then 6 and 3" - 3 of the ways alliances broke
 // apart in history, the ally that lets the other do the fighting): an ally's kills of the AI's enemies earn it the
 // AI's opinion (memory.c help) - one that kills none while the AI bleeds earned nothing and lost nothing. Now
 // (the tick's minute) g_ally_idle[ai][j] counts the minutes in which the AI lost BURDEN_BLEED units or more (a
-// building 3) to its enemies and its ally j killed none of them; any kill of j's ends the count. Past
+// building 3) to its enemies and its ally j killed none of them; any kill of j's ends the count. A minute with an
+// enemy's army in its town (being_beaten) counts however little it lost: with next to nothing left it loses next to
+// nothing, and waited for its ally until it was dead (2026-12-23). Past
 // BURDEN_IDLE_MIN each such minute costs j a point of the AI's opinion (memory.c OP_IDLE_ALLY, times the
-// personality's memory.idle_ally.weight, to its cap), and as it begins the AI says so (its line ally_idle, {enemy}:
-// to whom it loses the most). Not a lord or vassal (a vassal pays, a lord is served), not a seat outside the
+// personality's memory.idle_ally.weight, to its cap), and as it begins the AI says so (its line complain_to_ally, {enemy}:
+// to whom it loses the most). A vassal holds it against its lord alike (2026-12-23: its wars are its lord's, and it pays
+// for its protection - stations.c A VASSAL'S AID); not a lord against its vassal (it pays), not a seat outside the
 // blocks, not an ally under a quarter of the AI's strength (it has nothing to send). What follows is the opinion's:
 // an ally it comes to dislike it leaves (THE EXIT) once it no longer needs it, or turns on.
 #define BURDEN_BLEED 2
 #define BURDEN_IDLE_MIN 5
-internal uint8_t g_ally_idle[16][16];   // [ai][j]: the minutes AI ai has bled with its ally j killing none of its enemies - saved
+internal uint8_t g_ally_idle[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][j]: the minutes AI ai has bled with its ally j killing none of its enemies - saved
+internal int being_beaten(int ai, int a);   // below
 internal void burden_minute(ee_player *pl, int ai, int j, int help, int bleed, int foe, uint32_t now) {
-    if (!allied_with(ai, j) || !block_member(j) || g_lord[ai] == j || g_lord[j] == ai || power_of(j) * 4 < power_of(ai)) {
+    if (!allied_with(ai, j) || !block_member(j) || g_lord[j] == ai || power_of(j) * 4 < power_of(ai)) {
         g_ally_idle[ai][j] = 0;
         return;
     }
     if (help) { g_ally_idle[ai][j] = 0; return; }
-    if (bleed < BURDEN_BLEED || !foe) return;
+    int overrun = 0;
+    for (int k = 1; k < nplayers() && k < PLAYER_SLOTS; k++) if (at_war(ai, k) && being_beaten(ai, k)) overrun = k;
+    if ((bleed < BURDEN_BLEED || !foe) && !overrun) return;
+    if (!foe) foe = overrun;
     if (g_ally_idle[ai][j] < 250) g_ally_idle[ai][j]++;
     if (g_ally_idle[ai][j] <= BURDEN_IDLE_MIN) return;
     int began = g_ally_idle[ai][j] == BURDEN_IDLE_MIN + 1;
@@ -1477,157 +1636,83 @@ internal void burden_minute(ee_player *pl, int ai, int j, int help, int bleed, i
     if (!began) return;
     if (g_log) fprintf(g_log, "# diplomacy: burden: P%d at %.1f min: its ally P%d has killed none of its enemies for %d minutes of its "
                        "losses (this minute %d, most to P%d) - opinion %.0f\n", ai, now / 60000.0, j, BURDEN_IDLE_MIN, bleed, foe, g_opinion[ai][j]);
-    persona_say(pl, L_ALLY_IDLE, player_at(j), player_at(foe));
-}
-// may AI ai leave its alliance with j? NULL yes (*chance: a minute's, per 100000), else why not
-internal const char *exit_why(ee_player *pl, int ai, int j, uint32_t now, double *chance) {
-    static char why[120];
-    ee_player *pj = player_at(j);
-    double share = 0;
-    *chance = 0;
-    if (!pj || j == ai || is_out(pj) || !allied_with(ai, j)) return "no ally";
-    if (g_lord[ai] == j || g_lord[j] == ai) return "lord and vassal";
-    if (!g_ally_since[ai][j] || now - g_ally_since[ai][j] < EXIT_ALLIED_MS) return "allied under 10 minutes";
-    if (treaty_share_of(j, ai)) return "they give it a share of their income";
-    if (threat_open(ai, j) || threat_open(j, ai)) return "a threat between the two stands";
-    for (int e = 1; e < nplayers() && e < 16; e++) {
-        ee_player *pe = player_at(e);
-        if (e == ai || e == j || !pe || is_out(pe) || !at_war(ai, e) || !at_war(j, e) || power_of(e) < power_of(ai)) continue;
-        os_sprintf(why, "it needs them against P%d (power %d, its own %d)", e, (int)power_of(e), (int)power_of(ai));
-        return why;
-    }
-    if (!regard_dislikes(ai, j) && cause_holds(ai, j)) return "a common enemy (or one until lately), and no grudge";
-    if (!regard_attitude(pl, ai, j, "leave", &share) || share <= 0) {
-        os_sprintf(why, "an ally it sees as %s (leave 0)", regard_role_key(ai, j));
-        return why;
-    }
-    *chance = (100 - trait(pl, T_LOYALTY)) * 100.0 * share;
-    return NULL;
+    persona_say(pl, L_COMPLAIN_TO_ALLY, player_at(j), player_at(foe));
 }
 internal void exit_now(ee_player *pl, int ai, int j, uint32_t now) {
+    if (say_first(pl, L_END_ALLIANCE, player_at(j), NULL, deed_again, DEED_LEAVE, j, 0)) return;
     if (g_log) fprintf(g_log, "# diplomacy: exit: P%d at %.1f min ends its alliance with P%d (its %s, opinion %.0f, trust %d, power %.0f vs "
                        "%.0f)\n", ai, now / 60000.0, j, regard_role_key(ai, j), g_opinion[ai][j], regard_trust(ai, j), power_of(ai), power_of(j));
-    persona_say(pl, L_ALLIANCE_ENDED, player_at(j), NULL);
     tr_leave(ai, j);
 }
-// AI ai's minute: 1 when it left an alliance
-internal int exit_pass(ee_player *pl, int ai, uint32_t now) {
-    for (int j = 1; j < nplayers() && j < 16; j++) {
-        double chance;
-        if (exit_why(pl, ai, j, now, &chance) || (double)(rnd_game32() % 100000u) >= chance) continue;
-        exit_now(pl, ai, j, now);
-        return 1;
-    }
-    return 0;
-}
-// diplo exit A: AI A's allies and what it would do - nothing done
-internal void exit_dump(char *out, int ai) {
-    ee_player *pl = ai > 0 && ai < 16 ? player_at(ai) : NULL;
-    if (!pl || !mod_ai(ai)) { REPLY("error: diplo exit A [B] - an AI of the mod\n"); return; }
-    REPLY("P%d's allies (loyalty %d):\n", ai, trait(pl, T_LOYALTY));
-    for (int j = 1; j < nplayers() && j < 16; j++) {
-        double chance;
-        if (j == ai || !player_at(j) || !allied_with(ai, j)) continue;
-        const char *why = exit_why(pl, ai, j, game_time(), &chance);
-        if (why) REPLY("  P%d (its %s, opinion %.0f): stays - %s\n", j, regard_role_key(ai, j), g_opinion[ai][j], why);
-        else REPLY("  P%d (its %s, opinion %.0f): would leave, %.1f%% a minute\n", j, regard_role_key(ai, j), g_opinion[ai][j], chance / 1000);
+// diplo exit A (allies 1) and diplo peace A (0): AI A's allies or peaces, what its rules see of each - nothing done
+internal void pairs_dump(char *out, int ai, int allies) {
+    ee_player *pl = ai > 0 && ai < PLAYER_SLOTS ? player_at(ai) : NULL;
+    uint32_t now = game_time();
+    if (!pl || !mod_ai(ai)) { REPLY("error: P%d is no AI of the mod\n", ai); return; }
+    int lead = strongest_enemy(pl, ai);
+    REPLY("P%d's %s (loyalty %d, aggression %d, power %.0f; its strongest enemy P%d, power %.0f):\n", ai, allies ? "allies" : "peaces",
+          trait(pl, T_LOYALTY), trait(pl, T_AGGRESSION), power_of(ai), lead, lead ? power_of(lead) : 0.0f);
+    for (int j = 1; j < nplayers() && j < PLAYER_SLOTS; j++) {
+        double a = 0, b = 0;
+        if (j == ai || !player_at(j) || is_out(player_at(j))) continue;
+        if (allies ? !allied_with(ai, j) : relation_of(ai, j) != REL_NEUTRAL || relation_of(j, ai) != REL_NEUTRAL) continue;
+        uint32_t since = allies ? g_ally_since[ai][j] : g_peace_since[ai][j];
+        REPLY("  P%d for %.1f min, its %s, opinion %.0f, pays it %d%%, its side's power %.0f: ", j, since ? (now - since) / 60000.0 : 0.0,
+              regard_role_key(ai, j), g_opinion[ai][j], treaty_share_of(j, ai), side_power(j, ai));
+        if (allies) {
+            regard_attitude(pl, ai, j, "betray", &a);
+            regard_attitude(pl, ai, j, "leave", &b);
+            const char *no = deed_refused(ai, DEED_LEAVE, j, 0, now);
+            REPLY("betray %.0f%%, leave %.0f%%, %s%s%s\n", a * 100, b * 100, cause_holds(ai, j) ? "a common cause" : "no common cause", no ? " - can't leave: " : "", no ? no : "");
+        } else {
+            regard_attitude(pl, ai, j, "war", &a);
+            const char *no = deed_refused(ai, DEED_WAR, j, 0, now);
+            REPLY("holds %d%% of the land round its own, war %.0f%%%s%s%s%s\n", lc_hemmed(ai, j), a * 100, same_side(ai, j) ? ", on its side (an ally's ally)" : "", threat_paid(ai, j, now) ? ", gave in to its threat lately" : "",
+                  no ? " - can't break it: " : "", no ? no : "");
+        }
     }
 }
 
 // AI ai's own initiative (every 60 s)
 internal void diplo_initiative(ee_player *pl, int ai, uint32_t now) {
-    if (!g_ai_diplomacy || TEAMS_LOCKED || scenario_game() || now < 600000) return;
-    if (is_vassal(ai)) { vassal_rebellion(pl, ai, now, 1); return; }
-    int due = threat_due(ai);   // its threat refused, no bluff: the war, before anything else (ai/treaty.c AN AI THREATENS)
+    if (!g_ai_diplomacy || TEAMS_LOCKED || scenario_game()) return;
+    int due = is_vassal(ai) ? 0 : threat_due(ai);   // its threat refused, no bluff: the war, before anything else (ai/treaty.c AN AI THREATENS) - whenever it threatened
     if (due) { peace_break(pl, ai, due, now, 1); return; }
-    int lead = strongest_enemy(pl, ai);
-    // alliance against the leader (decide seek_ally: me = pl, enemy = the leader; ally_score: them = the candidate)
-    ee_player *pe = lead ? player_at(lead) : NULL;
-    if (lead && persona_decide(pl, D_SEEK_ALLY, NULL, pe) != 0) {
-        int best = 0;
-        double bs = -20;
-        for (int j = 1; j < nplayers(); j++) {
-            void *pj = player_at(j);
-            if (!pj || j == ai || j == lead || is_out(pj) || !stance_of(pl, j) || !stance_of(pj, lead) || is_vanilla_idx(j) || !have_met(ai, j)) continue;
-            if (g_pressure[ai][j] >= 10) continue;   // not the one whose army is in its base right now
-            if (g_offer_t[ai][j] || (g_offer_last[ai][j] &&
-                                     now - g_offer_last[ai][j] < (600000u << (g_offer_ignored[ai][j] < 2 ? g_offer_ignored[ai][j] : 2))))
-                continue;
-            double sc = persona_decide(pl, D_ALLY_SCORE, pj, pe) + regard_ally(pl, ai, j);
-            if (sc <= bs || block_veto(ai, j, now, NULL)) continue;   // not with someone its side can't stand
-            bs = sc; best = j;
-        }
-        if (best) {
-            if (!llm_propose(ai, best, P_ALLY, lead, now)) offer_alliance(ai, best, lead, now);
+    if (is_vassal(ai)) {   // (no diplomacy of its own: diplo.c VASSALS)
+        int l = g_lord[ai];
+        if (freedom_due(ai)) {   // its threat for its freedom refused, no bluff: the war
+            if (say_waits(ai, l)) return;   // (its words for it are being written)
+            if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min rebels: its lord P%d refused to set it free\n", ai, now / 60000.0, l);
+            rebel_now(pl, ai, now);
             return;
         }
-    }
-    // betrayal of a weak ally
-    for (int j = 1; j < nplayers(); j++) {
-        void *pj = player_at(j);
-        if (!pj || j == ai || is_out(pj) || stance_of(pl, j) || !g_ally_since[ai][j] || now - g_ally_since[ai][j] < 600000) continue;
-        if (g_rel_two_sided && !allied_with(ai, j)) continue;   // at peace only (neutral): no ally to betray - PEACE BROKEN's
-        if (g_lord[ai] == j) continue;   // capitulated to j: keeps its word
-        if (treaty_share_of(j, ai)) continue;   // j gives it a share of its income: paid for, as a peace (PEACE BROKEN)
-        // with blocks: the victim's whole block (everyone the AI is linked with through j) - its power, its lord
-        int blk[16], lord_in = 0;
-        float bpow = power_of(j);
-        if (blocks_on()) {
-            blocks_compute(blk);
-            bpow = 0;
-            for (int k = 1; k < nplayers(); k++)
-                if (k != ai && blk[k] && blk[k] == blk[j]) { bpow += power_of(k); if (g_lord[ai] == k) lord_in = 1; }
-        }
-        if (lord_in || bpow * 2 > power_of(ai)) continue;
-        // whom it would turn on: the one it sees in a role its attitude record gives a share for (times its chance;
-        // a ward, a friend: none)
-        double share = 1;
-        if (!regard_attitude(pl, ai, j, "betray", &share) || share <= 0) continue;
-        double chance = (100 - trait(pl, T_LOYALTY)) * trait(pl, T_AGGRESSION) * share;   // per 100000
-        if ((double)(rnd_game32() % 100000u) >= chance) continue;
-        if (llm_propose(ai, j, P_BETRAY, 0, now)) return;   // the model decides (towards the local player)
-        if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min betrays P%d (opinion %.0f, power %.0f vs %.0f, its %s)\n",
-                           ai, now / 60000.0, j, g_opinion[ai][j], g_ws.power[ai], bpow, regard_role_key(ai, j));
-        betray_now(pl, ai, j, now);
-        return;
-
-    }
-    if (exit_pass(pl, ai, now)) return;   // THE EXIT: an alliance it sees no reason for any more
-    for (int j = 1; j < nplayers(); j++) {   // PEACE BROKEN, and THE THREAT BEFORE IT
-        double chance, th = 0, bl = 0;
-        int front;
-        ee_player *pj = player_at(j);
-        if (peace_break_why(pl, ai, j, now, &chance, &front) && !front) continue;
-        if (persona_value(pl, pj, "attitude.bluff", &bl, NULL, 0) != 1 || bl < 0) bl = 0;
-        if (front) chance *= bl > 1 ? 1 : bl;   // a war it can't afford: threatened only, and only by one who bluffs
-        if ((double)(rnd_game32() % 100000u) >= chance) continue;
-        if (persona_value(pl, pj, "attitude.threaten", &th, NULL, 0) != 1) th = 0;
-        if (threat_may(ai, j, now) && (front || (double)(rnd_game32() % 1000u) < th * 1000)
-            && threat_make(ai, j, now, front || (double)(rnd_game32() % 1000u) < bl * 1000, NULL)) return;
-        if (front) continue;
-        peace_break(pl, ai, j, now, 0);
+        if (now >= 600000 && regard_dislikes(ai, l) && g_mem.part[ai][l][OP_SERVITUDE] <= -5) persona_say(pl, L_RESENT_LORD, player_at(l), NULL);   // (its cooldown)
         return;
     }
-    int whom = demand_whom(pl, ai, now);
-    if (whom) demand_vassalage(ai, whom, now);
+    if (now >= 600000) wn_diplo(pl, ai);   // another side about to win by its Wonders: its lines (ai/wonders.c)
+    // the alliances it offers, the vassalage it demands, peace and protection: its personality's on_second (ai/deeds.c)
 }
 
 // situations worth a line (every 10 s, after the scan)
 internal struct {   // per AI: what it has said / seen (reset by diplo_new_game)
-    int last_epoch[16], last_buildings[16], said_desperate[16], said_greeting[16], said_defeat[16], was_out[16];
-    int hurt[16][2];   // the damage it had taken from the other players at the last two looks (diplo_hurt)
-    int attacked[16], was_ahead[16];
-    int mood[16];   // -1 losing, 0, 1 winning (lines when it changes)
-    uint32_t last_min[16], last_sit[16];
+    int last_epoch[PLAYER_SLOTS], last_buildings[PLAYER_SLOTS], said_desperate[PLAYER_SLOTS], said_greeting[PLAYER_SLOTS], said_defeat[PLAYER_SLOTS], was_out[PLAYER_SLOTS];
+    int hurt[PLAYER_SLOTS][2];   // the damage it had taken from the other players at the last two looks (diplo_hurt)
+    int attacked[PLAYER_SLOTS], was_ahead[PLAYER_SLOTS];
+    int mood[PLAYER_SLOTS];   // -1 losing, 0, 1 winning (lines when it changes)
+    uint32_t last_min[PLAYER_SLOTS], last_sit[PLAYER_SLOTS];
 } g_sit;
 // the damage the player has taken from the other players over the game (the game adds every hit's by the hitter's
 // index: damage_by, the world's 0 left out)
 internal int diplo_hurt(const ee_player *pl, int ai) {
     int n = 0;
-    for (int j = 1; j < 17; j++) if (j != ai) n += player_get_damage_by(pl, j);
+    for (int j = 1; j < PLAYER_SLOTS; j++) if (j != ai) n += player_get_damage_by(pl, j);
     return n;
 }
 internal int g_sit_looked;   // AIs past their first look (bits; reset by diplo_new_game, not saved)
+// [p]: the players allied with p as it went out (bit 0: noted) - ai/spoils.c THE RESIGN sets it at war with
+// everyone before the AIs look: a lord or an ally would speak of its fallen friend as of an enemy (the player
+// 2026-12-23). Not saved: the look comes seconds later, a load's first look is quiet
+internal player_set g_out_allies[PLAYER_SLOTS];
 internal void diplo_situations(ee_player *pl, int ai, uint32_t now) {
     if (!g_sit.said_greeting[ai] && now >= 20000 + (uint32_t)ai * 4000u) {   // at the start only, not after a load
         g_sit.said_greeting[ai] = 1;
@@ -1640,10 +1725,11 @@ internal void diplo_situations(ee_player *pl, int ai, uint32_t now) {
     g_sit.attacked[ai] = g_ws.close[ai] >= 3;
     // a building lost: fewer than at the last look, and hit by another player since the one before - the AI takes
     // its own down too (clearing ground, spent walls, a town's unbuilt, a Settlement too many), and an ally mourned
-    // those in peace (GitHub issue 13: "That was my favourite building" with no fight anywhere)
+    // those in peace (GitHub issue 13: "That was my favourite building" with no fight anywhere). Not one a friend
+    // destroyed: it is told so itself (ai/friendly.c)
     int hurt = diplo_hurt(pl, ai);
     if (!g_sit.last_buildings[ai]) g_sit.hurt[ai][0] = g_sit.hurt[ai][1] = hurt;   // the first look (a new game, a load)
-    if (g_sit.last_buildings[ai] && g_ws.buildings[ai] < g_sit.last_buildings[ai] && hurt > g_sit.hurt[ai][1])
+    if (g_sit.last_buildings[ai] && g_ws.buildings[ai] < g_sit.last_buildings[ai] && hurt > g_sit.hurt[ai][1] && !frf_razed(ai, now))
         persona_say(pl, L_BUILDING_LOST, NULL, NULL);
     g_sit.hurt[ai][1] = g_sit.hurt[ai][0], g_sit.hurt[ai][0] = hurt;
     g_sit.last_buildings[ai] = g_ws.buildings[ai];
@@ -1669,7 +1755,7 @@ internal void diplo_situations(ee_player *pl, int ai, uint32_t now) {
         void *pj = player_at(j);
         int out = is_out(pj);
         if (out && !quiet && !(g_sit.was_out[ai] & (1 << j)) && pj && j != ai)
-            persona_say(pl, stance_of(pl, j) ? L_ENEMY_DEFEATED : L_ALLY_DEFEATED, pj, NULL);
+            persona_say(pl, (g_out_allies[j] & 1 ? !(g_out_allies[j] >> ai & 1) : stance_of(pl, j) != 0) ? L_ENEMY_DEFEATED : L_ALLY_DEFEATED, pj, NULL);
         if (out) g_sit.was_out[ai] |= 1 << j;
     }
 }
@@ -1688,7 +1774,40 @@ internal float capit_need(ee_player *pl, int ai, int a) {
     if (!regard_attitude(pl, ai, a, "yield", &y)) return need;   // no role for a yet: its traits alone
     if (y <= 0) return CAPIT_NEVER;
     need /= (float)y;
+    // WHAT IS LEFT OF ITS ARMY: beaten by a, the superiority it holds out against sinks with what it has left to put against
+    // them - down to level strength (CAPIT_MIN below) with nothing. Temur, 257 soldiers at minute 145, had 54 at 160 and 9 at 170
+    // against 250 on his land, and still held out for 10 to 1: it was 5 to 1, for his buildings count too. Pride keeps its say
+    // (nor does it take the offer back while it stands because fewer of them happen to be on its land)
+    if (need > 1 && (being_beaten(ai, a) || (g_offer_t[ai][a] && g_offer_kind[ai][a] == 1))) need = 1 + (need - 1) * army_left(ai, a);
     return need < CAPIT_MIN ? CAPIT_MIN : need;
+}
+// BESIDE ITS ALLIES (the player 2026-12-23: "i got in an aliance against another stronger player, took and thei nearly
+// imediatly became the common enemies vassal"). Amalia (12708) and Hedda had offered them an alliance against Temur (54160);
+// 15 s after they took it he demanded that she submit, and she did: a demand and a capitulation weighed the two's own
+// strength alone, an ally that fights the same enemy was nothing in it. Now: how many times as strong a is as AI ai counts
+// itself - its side against a's: with ai all of its side that are at war with a, with a all of its side that are at war
+// with ai. An ally adds more than its strength to one that is loyal: up to twice, by loyalty and by how much of the
+// side the allies are. An ally that lets it bleed alone counts less by the minute, after BURDEN_IDLE_MIN of them no more
+// (THE UNEQUAL BURDEN).
+// Never more than the two alone: allies make nobody give in sooner. with: one more, as if allied already (0: none -
+// deeds.c ally_refused: no alliance offered to one beside whom it would give in all the same).
+internal float odds_counted(int ai, int a, int with) {
+    int blk[PLAYER_SLOTS] = { 0 }, n = nplayers();
+    float own = power_of(ai), mine = 0, theirs = power_of(a), alone = theirs / own;
+    if (blocks_on()) blocks_compute(blk);
+    for (int k = 1; k < n && k < PLAYER_SLOTS; k++) {
+        ee_player *pk = player_at(k);
+        if (k == ai || k == a || !pk || is_out(pk)) continue;
+        int foe = at_war(k, a), enemy = at_war(k, ai);
+        if (k == with ? foe : foe && !enemy && blk[k] && blk[k] == blk[ai]) {
+            int idle = k == with ? 0 : g_ally_idle[ai][k];
+            if (idle < BURDEN_IDLE_MIN) mine += power_of(k) * (float)(BURDEN_IDLE_MIN - idle) / BURDEN_IDLE_MIN;
+        }
+        else if (enemy && !foe && blk[k] && blk[k] == blk[a]) theirs += power_of(k);
+    }
+    if (mine <= 0) return alone;
+    float x = theirs / ((own + mine) * (1 + (float)trait(player_at(ai), T_LOYALTY) / 100.0f * mine / (own + mine)));
+    return x < alone ? x : alone;
 }
 internal int pay_promise(int ai, int j, int *paid) {   // what was offered, as far as the stock still has it
     ee_player *pl = player_at(ai), *pj = player_at(j);
@@ -1714,21 +1833,38 @@ internal int pay_promise(int ai, int j, int *paid) {   // what was offered, as f
 internal float capit_answer(ee_player *pa, int a, int ai, int total, uint32_t now, float *gain) {
     double v;
     *gain = (float)total / tribute_worth(pa);
+    const char *no = taking_refused(a, ai);   // (ai/vassals.c: those who fight it too)
+    if (no) {
+        if (g_log) fprintf(g_log, "# vassals: P%d at %.1f min doesn't take P%d as its vassal: %s\n", a, now / 60000.0, ai, no);
+        return -1000;
+    }
     if (regard_attitude(pa, a, ai, "vassal", &v)) return (float)(v * 100) + *gain;
     return peace_score(pa, a, ai, now) + *gain;
 }
+internal void capitulate(ee_player *pl, int ai, int a, uint32_t now);
+internal int g_capit_words[PLAYER_SLOTS][7];   // [ai]: what its words, being written, offer (voice/say.h A DEED WAITS FOR ITS WORDS)
+internal void capit_again(ee_player *pl, const int *arg, uint32_t now) {
+    int ai = pslot(player_get_index(pl));
+    if (prop_valid(ai, arg[0], P_CAPIT, 0)) capitulate(pl, ai, arg[0], now);
+}
 internal void capitulate(ee_player *pl, int ai, int a, uint32_t now) {
-    void *pa = player_at(a);
-    int total = capit_offer(pl, g_promise[ai]);
+    ee_player *pa = player_at(a);
+    if (say_waits(ai, a)) return;
+    int total = 0, offer[7];
+    if (say_written(L_CAPITULATE)) memcpy(offer, g_capit_words[ai], sizeof offer);   // (what it says it gives)
+    else capit_offer(pl, offer);
+    for (int r = 2; r < 7; r++) total += offer[r];
+    memcpy(g_say_tribute, offer, sizeof g_say_tribute);
+    memcpy(g_capit_words[ai], offer, sizeof offer);
+    if (say_first(pl, L_CAPITULATE, pa, NULL, capit_again, a, 0, 0)) return;
+    memcpy(g_promise[ai], offer, sizeof offer);
     float share = capit_share(pl);
     g_capit_last[ai] = now ? now : 1;
-    memcpy(g_say_tribute, g_promise[ai], sizeof g_say_tribute);
     if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min capitulates to P%d (%s): %d resources (%.0f%%), power %.0f vs %.0f "
-                       "(needs %.1f times, its %s), %d of its soldiers at home, buildings %d of %d at the peak\n", ai, now / 60000.0, a,
+                       "(needs %.1f times, its %s), its army %.0f%% of theirs on its land, %d of its soldiers at home, %d on its land, buildings %d of %d at the peak\n", ai, now / 60000.0, a,
                        g_players[a] ? "AI" : "human", total, share * 100, g_ws.power[ai], g_ws.power[a], capit_need(pl, ai, a),
-                       regard_role_key(ai, a), g_ws.close_by[ai][a],
+                       regard_role_key(ai, a), 100 * army_left(ai, a), g_ws.close_by[ai][a], g_onland[ai][a],
                        g_ws.buildings[ai], g_ws.peak[ai]);
-    persona_say(pl, L_CAPITULATE, pa, NULL);
     if (mod_ai(a) && llm_ai_deciding() && llm_ai_offer(ai, a, 1, 0)) {   // the model answers: as to a human (below)
         g_offer_t[ai][a] = now ? now : 1;
         g_offer_kind[ai][a] = 1;
@@ -1746,13 +1882,12 @@ internal void capitulate(ee_player *pl, int ai, int a, uint32_t now) {
             make_peace(a, ai, now, REL_ALLIED);
             pay_promise(ai, a, paid);
             op_event(OP_SURRENDER, a, ai, gain, 0);
-            g_lord[ai] = a;
-            g_lord_since[ai] = now ? now : 1;
-            persona_say(pa, L_PEACE_ACCEPT, pl, NULL);
+            vassal_make(ai, a, now);
+            persona_say(pa, L_ACCEPT_PEACE, pl, NULL);
             spoils_taken(a, ai, paid, NULL);   // (THE SPOILS: the conqueror's allies that fought it too)
         } else {
             memset(g_promise[ai], 0, sizeof g_promise[ai]);
-            persona_say(pa, L_PEACE_REFUSE, pl, NULL);
+            persona_say(pa, L_REFUSE_PEACE, pl, NULL);
         }
         return;
     }
@@ -1761,46 +1896,56 @@ internal void capitulate(ee_player *pl, int ai, int a, uint32_t now) {
     g_offer_vs[ai][a] = 0;
     char what[96];
     tribute_text(g_promise[ai], what, sizeof what);
-    block_line(a, sysf("capitulation", pl, player_at(a), NULL, "tribute", what, NULL));
+    offer_line(a, pl, sysf("capitulation", pl, player_at(a), NULL, "tribute", what, NULL));
 }
 // j accepts AI ai's standing offer (STANDING OFFERS): the diplomacy screen's Accept (ai/treaty.c), j's stance set
 // allied (treaty_requests), an AI's model (llm.c) or the rules in its place - a capitulation: allied, ai its vassal,
-// its tribute paid; an alliance (against someone): allied; a peace (the model's, a block's): neutral
+// its tribute paid; an alliance (against someone): allied; a peace (the model's, a block's, a quiet war's): neutral;
+// its protection offered at peace (ai/quiet.c): as its demand given in to, but a deal made to the AI's memory - no
+// surrender
 internal void offer_accept(int ai, int j, uint32_t now) {
     ee_player *pl = player_at(ai), *pj = player_at(j);
     if (!pl || !pj || !g_offer_t[ai][j]) return;
     int capit = g_offer_kind[ai][j] == 1, unity = g_offer_kind[ai][j] == 2, vs = g_offer_vs[ai][j];
-    int demand = g_offer_kind[ai][j] == 3;
+    int protect = g_offer_kind[ai][j] == 5, demand = g_offer_kind[ai][j] == 3 || protect, calm = g_offer_kind[ai][j] == 4;
     g_offer_t[ai][j] = 0;
     g_offer_ignored[ai][j] = 0;
+    if (g_offer_kind[ai][j] == 6) {   // peace with its vassal (ai/vassals.c)
+        truce_answer(j, ai, vs, 1, now);
+        op_event(OP_PEACE, ai, j, 5, 0);
+        return;
+    }
     if (demand) {   // j gives in to its demand: allied, j its vassal - with the share of its income the demand asked
         int share = share_ask_of(ai, j);
+        g_stance_quiet = 1;
         make_peace(ai, j, now, REL_ALLIED);
-        g_lord[j] = ai;
-        g_lord_since[j] = now ? now : 1;
+        g_stance_quiet = 0;
+        vassal_make(j, ai, now);
         g_war_since[ai][j] = g_war_since[j][ai] = 0;
         if (share > treaty_share_of(j, ai)) share_set(j, ai, share);
         share_ask(ai, j, 0);
-        op_event(OP_SURRENDER, ai, j, 10, 0);
-        persona_say(pl, L_DEMAND_ACCEPTED, pj, NULL);
-        if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min: P%d gives in to its demand - its vassal, %d%% of what it gathers\n", ai,
-                           now / 60000.0, j, treaty_share_of(j, ai));
+        op_event(protect ? OP_DEAL : OP_SURRENDER, ai, j, protect ? 5 : 10, 0);
+        persona_say(pl, L_THEY_ACCEPT_VASSALAGE, pj, NULL);
+        if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min: P%d %s - its vassal, %d%% of what it gathers\n", ai,
+                           now / 60000.0, j, protect ? "takes its protection" : "gives in to its demand", treaty_share_of(j, ai));
         spoils_taken(ai, j, NULL, NULL);
     } else if (capit) {
+        g_stance_quiet = 1;
         make_peace(ai, j, now, REL_ALLIED);   // it fought on until now
+        g_stance_quiet = 0;
         int paid_total = pay_promise(ai, j, g_say_tribute);
-        g_lord[ai] = j;
-        g_lord_since[ai] = now ? now : 1;
+        vassal_make(ai, j, now);
         g_war_since[ai][j] = g_war_since[j][ai] = 0;
         op_event(OP_SPARED, ai, j, 20, 0);
-        persona_say(pl, L_CAPITULATE_ACCEPTED, pj, NULL);
+        persona_say(pl, L_THEY_ACCEPT_CAPITULATION, pj, NULL);
         if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min: P%d accepts the capitulation, %d resources paid\n", ai, now / 60000.0, j, paid_total);
         int paid[7];   // (g_say_tribute is the lines')
         memcpy(paid, g_say_tribute, sizeof paid);
         spoils_taken(j, ai, paid, NULL);
     } else {   // an alliance against vs, else a peace
         make_peace(ai, j, now, vs ? REL_ALLIED : REL_NEUTRAL);
-        persona_say(pl, L_OFFER_ACCEPTED, pj, vs ? player_at(vs) : NULL);   // {enemy}: whom the alliance is against
+        // {enemy}: whom the alliance is against (a peace: no line - the system line says they are at peace)
+        if (vs && !calm) persona_say(pl, L_THEY_ACCEPT_ALLIANCE, pj, player_at(vs));
         if (g_log) fprintf(g_log, "# diplomacy: P%d at %.1f min: P%d accepts the %s\n", ai, now / 60000.0, j,
                            unity ? "block peace" : vs ? "alliance" : "peace");
     }
@@ -1818,24 +1963,50 @@ internal void offer_refused(int from, int to) {
 }
 // STANDING OFFERS (see the header): why AI ai's pending offer to j is off now, NULL while it stands; *quiet: it ends
 // without a line (the two are allied by another way, j is out, or the block it was about is gone); *line: an
-// alliance offer's line by its reason - offer_withdrawn (no answer: j let it run out), offer_spurned (j sided with
-// the enemy it was against), offer_settled (the AI's own peace with that enemy: nothing j did)
+// alliance offer's line by its reason - they_ignore_offer (no answer: j let it run out), they_ally_with_enemy (j sided with
+// the enemy it was against), withdraw_offer (the AI's own peace with that enemy: nothing j did)
 internal const char *offer_off(int ai, int j, uint32_t now, int *quiet, int *line) {
     ee_player *pl = player_at(ai), *pj = player_at(j);
     int vs = g_offer_vs[ai][j];
-    *quiet = 1, *line = L_OFFER_WITHDRAWN;
+    *quiet = 1, *line = L_THEY_IGNORE_OFFER;
     if (!pl || !pj || is_out(pj)) return "out of the game";
+    if (g_offer_kind[ai][j] == 5) {   // its protection, offered at peace (ai/quiet.c): while the two are at peace and it is still that far ahead
+        double at;
+        if (g_lord[j] == ai) return "its vassal already";
+        if (relation_of(ai, j) != REL_NEUTRAL || relation_of(j, ai) != REL_NEUTRAL) return "no longer at peace";
+        if (is_vassal(ai) || is_vassal(j)) return "a vassal now";
+        if (persona_value(pl, pj, "attitude.demand_vassal", &at, NULL, 0) != 1 || at <= 0) return "it takes no vassals any more";
+        if (power_of(ai) < 0.75f * (float)at * power_of(j)) return "no longer far enough ahead";
+        *quiet = 0;
+        return now - g_offer_t[ai][j] > OFFER_HUMAN_MS ? "no answer" : NULL;
+    }
+    if (g_offer_kind[ai][j] == 6)   // peace with its vassal: until the time is over (then it is peace), the vassal another's, the two at war
+        return !g_truce[j][vs] || vassal_top(vs) != ai || at_war(ai, j) ? "settled" : NULL;
+    if (g_offer_kind[ai][j] == 7) {   // AGAINST ONE AT PEACE: as long as neither is on the third's side
+        ee_player *pv = player_at(vs);
+        if (allied_with(ai, j)) return "allied already";
+        if (is_vassal(ai) || is_vassal(j)) return "a vassal now";
+        if (!pv || is_out(pv)) return "the third is out";
+        if (same_side(ai, vs)) return "on the third's side itself";
+        *quiet = 0;
+        if (allied_with(j, vs)) { *line = L_THEY_ALLY_WITH_ENEMY; return "allied with the third"; }
+        return now - g_offer_t[ai][j] > (mod_ai(j) ? OFFER_AI_MS : OFFER_HUMAN_MS) ? "no answer" : NULL;
+    }
     if (!stance_of(pl, j)) return "allied already";
     *quiet = 0;
     if (mod_ai(j)) return now - g_offer_t[ai][j] > OFFER_AI_MS ? "no answer" : NULL;
     if (g_offer_kind[ai][j] == 2) {   // peace for an ally's sake (ALLIES OF ENEMIES): while the two have an ally in common
         *quiet = 1;
         if (!blocks_on()) return "no blocks";
-        for (int a = 1; a < nplayers() && a < 16; a++)
+        for (int a = 1; a < nplayers() && a < PLAYER_SLOTS; a++)
             if (a != ai && a != j && mutual(ai, a) && mutual(a, j)) return NULL;
         return "no ally in common any more";
     }
     if (is_vassal(ai)) { *quiet = 1; return "a vassal now"; }   // (its lord's business now: said when it submitted)
+    if (g_offer_kind[ai][j] == 4) {   // its peace in a quiet war (ai/quiet.c): while nobody fights
+        if (war_quiet_why(ai, j, now)) { *quiet = 1; return "no quiet war any more"; }
+        return now - g_offer_t[ai][j] > OFFER_HUMAN_MS ? "no answer" : NULL;
+    }
     if (g_offer_kind[ai][j] == 3) {   // its demand: while it is still that far ahead (3/4 of the ratio it demands at)
         double at;
         *quiet = 1;
@@ -1844,11 +2015,11 @@ internal const char *offer_off(int ai, int j, uint32_t now, int *quiet, int *lin
         return power_of(ai) < 0.75f * (float)at * power_of(j) ? "no longer far enough ahead" : NULL;
     }
     if (g_offer_kind[ai][j] == 1)   // a capitulation: while it is still losing (3/4 of the ratio that made it give in)
-        return power_of(j) < 0.75f * capit_need(pl, ai, j) * power_of(ai) ? "holds its own again" : NULL;
+        return odds_counted(ai, j, 0) < 0.75f * capit_need(pl, ai, j) ? "holds its own again" : NULL;
     if (!vs) return NULL;   // the model's peace: it stands
     if (is_out(player_at(vs))) { *quiet = 1; return "the common enemy is out"; }
-    if (!stance_of(pl, vs)) { *line = L_OFFER_SETTLED; return "at peace with the common enemy"; }
-    if (!stance_of(pj, vs)) { *line = L_OFFER_SPURNED; return "allied with the common enemy"; }
+    if (!stance_of(pl, vs)) { *line = L_WITHDRAW_OFFER; return "at peace with the common enemy"; }
+    if (!stance_of(pj, vs)) { *line = L_THEY_ALLY_WITH_ENEMY; return "allied with the common enemy"; }
     g_veto_quiet = 1;
     int veto = block_veto(ai, j, now, NULL);
     g_veto_quiet = 0;
@@ -1865,7 +2036,7 @@ internal void ai_offer_rules(int from, int to) {
         int total = 0;
         for (int r = 2; r < 7; r++) total += g_promise[from][r];
         s = capit_answer(pt, to, from, total, now, &gain);
-    } else s = peace_score(pt, to, from, now) + 15;
+    } else s = alliance_answer(to, from, g_offer_vs[from][to], now);
     if (s > 0 && block_veto(to, from, now, NULL)) s = -1;
     if (g_log) fprintf(g_log, "# diplomacy: P%d answers the %s of P%d by the rules: score %.0f\n", to,
                        g_offer_kind[from][to] == 1 ? "capitulation" : "alliance offer", from, s);
@@ -1878,7 +2049,7 @@ internal void ai_offer_rules(int from, int to) {
 // wood or a transport to fetch them don't keep a beaten AI in the game for the player to hunt down island by island.
 internal int citizens_useful(ee_player *pl, unsigned idx, int *stranded);   // expand.c
 internal int g_surrender = 1;
-internal uint32_t g_no_citizens_since[16];
+internal uint32_t g_no_citizens_since[PLAYER_SLOTS];
 internal volatile LONG g_resign_queue;   // bit per player
 internal int citizen_trainable(ee_player *pl, int ai) {   // a Town Center/Capitol and enough to pay a citizen
     if (g_ws.centers[ai] <= 0) return 0;
@@ -1901,11 +2072,17 @@ internal int victor_of(ee_player *pl, int ai) {   // whoever destroyed the most 
     }
     return best ? best : strongest_enemy(pl, ai);
 }
+internal void surrender_now(ee_player *pl, int ai);
+internal void surrender_again(ee_player *pl, const int *arg, uint32_t now) {
+    int ai = pslot(player_get_index(pl));
+    (void)arg, (void)now;
+    if (!is_out(pl) && beyond_saving(pl, ai)) surrender_now(pl, ai);
+}
 internal void surrender_now(ee_player *pl, int ai) {
     int v = victor_of(pl, ai);
     uint32_t r[K_N] = {0};
     if (v) kills_recent(v, ai, r);
-    persona_say(pl, L_SURRENDER, v ? player_at(v) : NULL, NULL);
+    if (say_first(pl, L_SURRENDER, v ? player_at(v) : NULL, NULL, surrender_again, 0, 0, 0)) return;
     g_sit.said_defeat[ai] = 1;
     os_atomic_or(&g_resign_queue, 1 << ai);
     if (g_log) fprintf(g_log, "# surrender: P%d gives up to P%d (who destroyed %u buildings, %u citizens, %u soldiers of it "
@@ -1920,20 +2097,26 @@ internal int surrender_instead(ee_player *pl, int ai, uint32_t now) {
     surrender_now(pl, ai);
     return 1;
 }
+// a's army is in ai's base - or on its built-up land with more than ai has left (ITS LAND FULL OF THEM) -, and stays, and
+// it is losing buildings (treaty.c A SURRENDER too)
+internal int being_beaten(int ai, int a) {
+    int home = g_ws.close_by[ai][a] >= 5 && g_pressure[ai][a] >= 15;
+    int land = g_onland[ai][a] >= 5 && g_onland_p[ai][a] >= 15 && g_onland[ai][a] > g_land_soldiers[ai];
+    return (home || land) && g_ws.peak[ai] >= 5 && g_ws.buildings[ai] * 10 < g_ws.peak[ai] * 9;
+}
 internal void check_capitulation(ee_player *pl, int ai, uint32_t now) {
     if (!g_ai_diplomacy || TEAMS_LOCKED || scenario_game() || now < 600000 || is_vassal(ai)) return;
     if (g_surrender && beyond_saving(pl, ai)) return;   // nothing left to keep: it resigns instead (surrender)
     if (g_capit_last[ai] && now - g_capit_last[ai] < 600000) return;
-    int a = 0;   // the attacker: whose soldiers have been in its base the most lately
+    int a = 0;   // the attacker: whose soldiers have been in its base and on its land the most lately
     for (int j = 1; j < nplayers(); j++) {
         void *pj = player_at(j);
         if (!pj || j == ai || is_out(pj) || !stance_of(pl, j) || !stance_of(pj, ai) || is_vanilla_idx(j) || !have_met(ai, j)) continue;
         if (g_offer_t[ai][j] && (g_offer_kind[ai][j] || mod_ai(j))) continue;   // a standing alliance offer gives way (below)
-        if (!a || g_pressure[ai][j] > g_pressure[ai][a]) a = j;
+        if (!a || g_pressure[ai][j] + g_onland_p[ai][j] > g_pressure[ai][a] + g_onland_p[ai][a]) a = j;
     }
-    if (!a || g_ws.close_by[ai][a] < 5 || g_pressure[ai][a] < 15) return;      // its army is in the base, and stays
-    if (g_ws.peak[ai] < 5 || g_ws.buildings[ai] * 10 >= g_ws.peak[ai] * 9) return;   // and it is losing buildings
-    if (power_of(a) < capit_need(pl, ai, a) * power_of(ai)) return;
+    if (!a || !being_beaten(ai, a)) return;
+    if (odds_counted(ai, a, 0) < capit_need(pl, ai, a)) return;   // (BESIDE ITS ALLIES)
     if (g_offer_t[ai][a]) {   // its alliance offer to the player who is beating it now: a capitulation instead
         g_offer_t[ai][a] = 0;
         if (g_log) fprintf(g_log, "# diplomacy: P%d withdraws its alliance offer to P%d to capitulate\n", ai, a);
@@ -1976,15 +2159,14 @@ internal void prop_do(int ai, int h, int kind, int third, uint32_t now) {
 // it resigns when none is left, none has anything left to go for, or LA_MAX after the start. A citizen of its again
 // (trained, or out of a building) ends it. "# surrender:" lines.
 #define LA_MAX 600000
-#define LA_FOES 2048
 internal ee_goal *ar_goal_at(ivec2 d, int k, int fight);   // armies.c
 internal int land_soldier(int type);
-internal uint32_t g_last_attack[16];
-internal unsigned g_la_orders[16];
+internal uint32_t g_last_attack[PLAYER_SLOTS];
+internal unsigned g_la_orders[PLAYER_SLOTS];
 internal int last_attack(ee_player *pl, int ai, uint32_t now) {   // 1: fighting on
-    static struct { ivec2 p; unsigned land; uint8_t ship; } foe[LA_FOES];
+    static struct { ivec2 p; unsigned land; uint8_t ship; } *foe;
     int nf = 0, left = 0, sent = 0;
-    for (struct grid_it it = grid_it_all(1); grid_it_next(&it) && nf < LA_FOES; ) {
+    for (struct grid_it it = grid_it_all(1); grid_it_next(&it) && list_room(foe, nf + 1); ) {
         ee_player *o = unit_get_owner(it.u);
         int fam = unit_type_get_class_id(it.td);
         if (!o || o == pl || player_get_index(o) <= 0 || !is_enemy(pl, o) || !unit_alive(it.u) || !unit_on_map(it.u) || !seen_by(it.u, pl)) continue;
@@ -2038,6 +2220,7 @@ internal void check_surrender(ee_player *pl, int ai, uint32_t now) {
         }
         if (last_attack(pl, ai, now)) return;
     }
+    if (say_waits(ai, victor_of(pl, ai))) return;   // (its words are being written)
     if (g_log) fprintf(g_log, "# surrender: P%d at %.1f min: no citizens that can work for %.1f min (%d stranded), %s, power %.0f vs P%d %.0f\n", ai,
                        now / 60000.0, (now - g_no_citizens_since[ai]) / 60000.0, stranded,
                        can_train ? "could still train" : g_ws.centers[ai] ? "can't pay a citizen" : "no Town Center",
@@ -2048,13 +2231,13 @@ internal void check_surrender(ee_player *pl, int ai, uint32_t now) {
 // 1) -> 0x46FD01 (combat manager) -> 0x4510F2 (attack commander cbm+0x48): every attack group whose target (+0x48) is
 // that player sends its units home, hands them back and is deleted. (The game itself calls it only with 0 - freeze -
 // from the scenario trigger that sets a stance.) Queued, because it deletes subgroups: at the next safe point.
-internal volatile LONG g_cancel_queue[16];   // [ai]: bit per target player
-internal volatile LONG g_cancel_cit_queue[16];   // [ai]: bit per target player - attacks made of citizens (attack.c)
+internal volatile LONG g_cancel_queue[PLAYER_SLOTS];   // [ai]: bit per target player
+internal volatile LONG g_cancel_cit_queue[PLAYER_SLOTS];   // [ai]: bit per target player - attacks made of citizens (attack.c)
 internal void cancel_citizen_attack(int ai, int target) {
-    if (ai > 0 && ai < 16 && target > 0 && target < 16) os_atomic_or(&g_cancel_cit_queue[ai], 1 << target);
+    if (ai > 0 && ai < PLAYER_SLOTS && target > 0 && target < PLAYER_SLOTS) os_atomic_or(&g_cancel_cit_queue[ai], 1 << target);
 }
 internal void diplo_cancel_attacks(int ai, int j) {
-    if (ai > 0 && ai < 16 && j > 0 && j < 16 && mod_ai(ai)) os_atomic_or(&g_cancel_queue[ai], 1 << j);
+    if (ai > 0 && ai < PLAYER_SLOTS && j > 0 && j < PLAYER_SLOTS && mod_ai(ai)) os_atomic_or(&g_cancel_queue[ai], 1 << j);
 }
 internal int attack_groups(ee_player *pl) {   // the attack commander's deque count
     ee_combat_mgr *cbm = player_get_combat_mgr(pl); ee_attack_cmd *cmd = cbm ? combat_mgr_get_commander(cbm) : NULL;
@@ -2065,21 +2248,25 @@ internal void victory_off_pass(void);   // below, with the victory
 // The landing skips the updates of the subgroups it leads: before the game's call-off (0x43033E) winds
 // them down, they are the game's again (the crash first blamed on this was the game's own - g_in_calloff, attack.c)
 internal void leads_release(int ai) {
-    if (ai <= 0 || ai >= 16) return;
+    if (ai <= 0 || ai >= PLAYER_SLOTS) return;
     if (g_ld[ai].phase) ld_release((unsigned)ai, "its attack is called off - back to the game", g_ld[ai].last);
 }
 internal void treaty_threats(void);    // (treaty.c)
+internal void mediate_tick(void);      // (mediate.c)
 internal void treaty_shares(void);     // (treaty.c INCOME SHARES)
 internal void treaty_requests(void);
 // A SAVE'S STATE IS IN (persist.c, with memory.c mem_loaded): kills the memory has not seen - a save whose g_mem was
 // not read - are seen now, not the next minute's deeds (help, losses: the minute's 5 points at once)
 internal void mem_kills_loaded(void) {
-    for (int ai = 1; ai < 16; ai++)
-        for (int j = 1; j < 16; j++)
-            for (int e = 1; e < 16; e++) {
+    for (int ai = 1; ai < PLAYER_SLOTS; ai++)
+        for (int j = 1; j < PLAYER_SLOTS; j++)
+            for (int e = 1; e < PLAYER_SLOTS; e++) {
                 const uint32_t *k = g_kills[j][e];
                 if (!g_mem.kseen[ai][j][e]) g_mem.kseen[ai][j][e] = K_MILITARY(k) + k[K_CIVIL] + 3 * k[K_BUILDINGS];
+                uint32_t *own = g_mem.lseen[ai][j];
+                if (e == ai && !own[KC_SOLDIERS] && !own[KC_CITIZENS] && !own[KC_BUILDINGS] && !own[KC_LIGHT]) kills_by_class(j, ai, own);
             }
+    frf_loaded();
 }
 internal void diplo_safe_point(void) {
     victory_off_pass();
@@ -2089,15 +2276,18 @@ internal void diplo_safe_point(void) {
         treaty_requests();      // a stance set allied by one side: a proposal (on every PC alike)
     }
     contact_pass();     // FIRST CONTACT: who has met by now (ai/contact.c)
+    vassals_pass(game_time());   // VASSALS FOLLOW THEIR LORD (ai/vassals.c)
+    haggle_tick();      // an AI's counter-offers a human left unanswered: gone (ai/haggle.c; before trade_tick: no trade offers)
     treaty_threats();   // the threats refused: kept or empty
     treaty_shares();    // the income shares: ended by a war, the minutes' marks
+    mediate_tick();     // peace between others: the words given, the peaces broken (ai/mediate.c)
     trade_tick();       // an AI's trade offer a human left unanswered: gone (ai/trade.c)
-    for (int i = 1; i < 16; i++) {   // attacks made of citizens: called off whatever the stance
+    for (int i = 1; i < PLAYER_SLOTS; i++) {   // attacks made of citizens: called off whatever the stance
         if (!g_cancel_cit_queue[i]) continue;
         LONG q = os_atomic_xchg(&g_cancel_cit_queue[i], 0);
         void *p = player_at(i);
         if (!p || !mod_ai(i) || is_out(p)) continue;
-        for (int j = 1; j < 16; j++) {
+        for (int j = 1; j < PLAYER_SLOTS; j++) {
             void *pj = player_at(j);
             if (!(q & (1 << j)) || !pj) continue;
             int before = attack_groups(p);
@@ -2112,12 +2302,12 @@ internal void diplo_safe_point(void) {
             g_cancel_why[i][j] = NULL;
         }
     }
-    for (int i = 1; i < 16; i++) {
+    for (int i = 1; i < PLAYER_SLOTS; i++) {
         if (!g_cancel_queue[i]) continue;
         LONG q = os_atomic_xchg(&g_cancel_queue[i], 0);
         void *p = player_at(i);
         if (!p || !mod_ai(i) || is_out(p)) continue;
-        for (int j = 1; j < 16; j++) {
+        for (int j = 1; j < PLAYER_SLOTS; j++) {
             void *pj = player_at(j);
             if (!(q & (1 << j)) || !pj || stance_of(p, j)) continue;   // enemies again: the attack stays
             int before = attack_groups(p);
@@ -2133,7 +2323,7 @@ internal void diplo_safe_point(void) {
     }
     if (!g_resign_queue) return;
     LONG q = os_atomic_xchg(&g_resign_queue, 0);
-    for (int i = 1; i < 16; i++) {
+    for (int i = 1; i < PLAYER_SLOTS; i++) {
         void *p = player_at(i);
         if (!(q & (1 << i)) || !p || is_out(p)) continue;
         game_player_out(0, i);
@@ -2148,8 +2338,8 @@ internal void diplo_safe_point(void) {
 // then attacking) x5 - and the vassal itself -40 on top of its own reaction (war declared on it: -40, betrayal -60,
 // x pride). Not counted: answering a war (the pair wasn't allied any more), an AI withdrawing an unanswered offer
 // (never allied both ways), taking a side in a block split (g_justified).
-internal uint8_t g_rep_prev[16][16];   // [x][y]: allied both ways at the last look
-internal uint8_t g_rep_war_prev[16][16];   // [x][y]: x at war with y, begun by x, at the last look
+internal uint8_t g_rep_prev[PLAYER_SLOTS][PLAYER_SLOTS];   // [x][y]: allied both ways at the last look
+internal uint8_t g_rep_war_prev[PLAYER_SLOTS][PLAYER_SLOTS];   // [x][y]: x at war with y, begun by x, at the last look
 internal int g_rep_seen;
 
 
@@ -2173,10 +2363,10 @@ internal int allied_both(int x, int y) {   // allied both ways, both still in
 #define TRUST_LO 300000
 #define TRUST_HI 1500000
 #define TRUST_KEEP 5000
-internal uint8_t g_trust[16][16], g_trust_ok[16][16];   // [ai][j]: trusted; worked out at all this game
-internal uint32_t g_trust_t[16][16];
+internal uint8_t g_trust[PLAYER_SLOTS][PLAYER_SLOTS], g_trust_ok[PLAYER_SLOTS][PLAYER_SLOTS];   // [ai][j]: trusted; worked out at all this game
+internal uint32_t g_trust_t[PLAYER_SLOTS][PLAYER_SLOTS];
 internal int trusts(int ai, int j) {
-    if (ai <= 0 || j <= 0 || ai >= 16 || j >= 16 || ai == j) return ai == j;
+    if (ai <= 0 || j <= 0 || ai >= PLAYER_SLOTS || j >= PLAYER_SLOTS || ai == j) return ai == j;
     uint32_t now = game_time();
     if (g_trust_ok[ai][j] && now >= g_trust_t[ai][j] && now - g_trust_t[ai][j] < TRUST_KEEP) return g_trust[ai][j];
     int t = 0, n = 0;
@@ -2185,7 +2375,7 @@ internal int trusts(int ai, int j) {
     uint32_t wait = TRUST_LO + (uint32_t)(TRUST_HI - TRUST_LO) / 100u * (uint32_t)trait(pa, T_CAUTION);
     uint32_t each = TRUST_HI - (uint32_t)(TRUST_HI - TRUST_LO) / 100u * (uint32_t)trait(pa, T_FORGIVENESS);
     if (allied_both(ai, j)) {
-        for (int y = 1; y < 16; y++) n += g_hist.betrayals[j][y] + (y == ai ? g_hist.betrayals[j][y] : 0);
+        for (int y = 1; y < PLAYER_SLOTS; y++) n += g_hist.betrayals[j][y] + (y == ai ? g_hist.betrayals[j][y] : 0);
         for (int i = 0; i < HLOG_N; i++)
             if (g_hlog.e[i].kind == HE_BETRAYAL && g_hlog.e[i].a == j && g_hlog.e[i].t > last) last = g_hlog.e[i].t;
         uint32_t since = g_hist.since[ai][j], from = since > last ? since : last;
@@ -2200,8 +2390,8 @@ internal int trusts(int ai, int j) {
     return t;
 }
 internal int ally_untrusted(ee_player *pl, ee_player *o) {   // TRUST: an ally (no enemy) of pl's it doesn't trust yet
-    int a = (int)((unsigned)player_get_index(pl) & 15), j = o ? player_get_index(o) : 0;
-    return o && o != pl && j > 0 && j < 16 && !is_enemy(pl, o) && !trusts(a, j);
+    int a = (int)(pslot(player_get_index(pl))), j = o ? player_get_index(o) : 0;
+    return o && o != pl && j > 0 && j < PLAYER_SLOTS && !is_enemy(pl, o) && !trusts(a, j);
 }
 internal void reputation_pass(uint32_t now) {
     int n = nplayers();
@@ -2240,8 +2430,8 @@ internal void reputation_pass(uint32_t now) {
                 if (o != x && o != y && mod_ai(o) && po && !is_out(po) && allied_both(o, y)) op_event(OP_ATTACKED_ALLY, o, x, -10, y);
             }
         }
-    for (int x = 0; x < 16; x++)
-        for (int y = 0; y < 16; y++) {
+    for (int x = 0; x < PLAYER_SLOTS; x++)
+        for (int y = 0; y < PLAYER_SLOTS; y++) {
             void *px = x > 0 && x < n ? player_at(x) : NULL;
             g_rep_prev[x][y] = (uint8_t)(x > 0 && y > 0 && x < n && y < n && x != y && allied_both(x, y));
             g_rep_war_prev[x][y] = (uint8_t)(px && y > 0 && y < n && x != y && stance_of(px, y) && (!g_rel_two_sided || war_begun_by(x, y)));
@@ -2301,13 +2491,18 @@ internal void diplo_tick(ee_player *pl, unsigned ai, uint32_t now) {
         g_own_prev[ai][j] = mine;
         // j turned hostile - not the AI's own war, both ways at once (TWO-SIDED RELATIONS: the war's record)
         int turned = g_diplo_seen[ai] && s && !g_diplo_prev[ai][j] && !war_begun_by((int)ai, j);
-        if (turned && g_lord[j] == (int)ai) {   // its vassal (a human: an AI's rebellion is declare_war's) turned on it: a vassal no longer
+        if (turned && g_lord[j] == (int)ai) {   // its vassal (a human: an AI's rebellion is declare_war's) turned on it, or is out: a vassal no longer
             g_lord[j] = 0;
-            if (g_log) fprintf(g_log, "# diplomacy: P%u at %.1f min: its vassal P%d turned on it - no longer its vassal\n", ai, now / 60000.0, j);
+            if (g_log) fprintf(g_log, "# diplomacy: P%u at %.1f min: its vassal P%d %s - no longer its vassal\n", ai, now / 60000.0, j, is_out(pj) ? "is out" : "turned on it");
         }
         if (turned && g_lord[ai] == j) {   // its lord turned on it: free
             g_lord[ai] = 0;
             if (g_log) fprintf(g_log, "# diplomacy: P%u at %.1f min: its lord P%d turned on it - no longer a vassal\n", ai, now / 60000.0, j);
+        }
+        if (turned && is_out(pj)) {   // out: at war with everyone by the game's end of it (ai/spoils.c THE RESIGN) - no war it declared, no betrayal
+            turned = 0;
+            g_ally_since[ai][j] = 0;
+            g_offer_t[ai][j] = 0;
         }
         if (turned) {
             int betrayal = g_ally_since[ai][j] && now - g_ally_since[ai][j] > 120000;
@@ -2342,7 +2537,7 @@ internal void diplo_tick(ee_player *pl, unsigned ai, uint32_t now) {
             // history's 2 minutes not reached): nothing left out
             if (g_war_betrayal[ai][j] && g_betrayal_t[j][ai] && now - g_betrayal_t[j][ai] <= 60000)
                 tell_event(HE_BETRAYAL, j, (int)ai, g_betrayal_t[j][ai]);
-            persona_say(pl, g_war_betrayal[ai][j] ? L_BETRAYED : L_WAR_DECLARED, pj, NULL);
+            persona_say(pl, g_war_betrayal[ai][j] ? L_THEY_BETRAY : L_THEY_DECLARE_WAR, pj, NULL);
             tell_event(0, 0, 0, 0);
             ee_combat_mgr *cbm = player_get_combat_mgr(pl);
             if (cbm) combat_mgr_revenge(cbm, pj);
@@ -2363,26 +2558,28 @@ internal void diplo_tick(ee_player *pl, unsigned ai, uint32_t now) {
                 g_offer_t[ai][j] = 0;
                 if (capit) memset(g_promise[ai], 0, sizeof g_promise[ai]);
                 if (g_log) fprintf(g_log, "# diplomacy: P%u at %.1f min: its %s to P%d is off: %s\n", ai, now / 60000.0,
-                                   capit ? "capitulation" : unity ? "block peace" : demand ? "demand for vassalage" : "alliance offer", j, off);
+                                   capit ? "capitulation" : unity ? "block peace" : demand ? "demand for vassalage" : g_offer_kind[ai][j] == 4 ?
+                                   "peace offer" : g_offer_kind[ai][j] == 5 ? "offer of protection" : g_offer_kind[ai][j] == 6 ? "peace for its vassal" : "alliance offer", j, off);
                 if (!quiet) {   // {enemy}: whom the alliance was against
-                    persona_say(pl, capit ? L_CAPITULATE_REFUSED : (enum line_kind)line, pj, capit || line == L_OFFER_WITHDRAWN ? NULL : player_at(vs));
+                    persona_say(pl, capit ? L_THEY_REFUSE_CAPITULATION : (enum line_kind)line, pj, capit || line == L_THEY_IGNORE_OFFER ? NULL : player_at(vs));
                     // after its line: them.ignored(me) there counts the offers before. Not the AI's own change of mind
-                    if (!capit && !unity && line != L_OFFER_SETTLED) g_offer_ignored[ai][j]++;
+                    if (!capit && !unity && line != L_WITHDRAW_OFFER) g_offer_ignored[ai][j]++;
                 }
             }
         }
     }
     g_diplo_seen[ai] = 1;
     blocks_pass(now);
+    frf_look(pl, (int)ai, now);   // FRIENDLY FIRE: what those it isn't at war with killed of its
     // once a minute: the memory fades, the minute's deeds; the AI's own moves
     if (!g_sit.last_min[ai] || now - g_sit.last_min[ai] >= 60000) {
         int first = !g_sit.last_min[ai];
         g_sit.last_min[ai] = now ? now : 1;
         world_scan(now);
-        int bleed = 0, foe = 0, foe_k = 0;   // THE UNEQUAL BURDEN: the AI's own losses of this minute, and to whom the most
-        for (int e = 1; e < n && e < 16 && !first; e++) {
+        int bleed = 0, foe = 0, foe_k = 0;   // THE UNEQUAL BURDEN: the AI's own losses of this minute to its enemies, and to whom the most
+        for (int e = 1; e < n && e < PLAYER_SLOTS && !first; e++) {
             ee_player *pe = player_at(e);
-            if (!pe || e == (int)ai || is_out(pe)) continue;
+            if (!pe || e == (int)ai || is_out(pe) || !at_war((int)ai, e)) continue;   // (what an ally or its lord killed of it is no war of theirs: a vassal told its lord "your war with <the lord>", the player 2026-12-25)
             const uint32_t *k = g_kills[e][ai];
             uint32_t all = K_MILITARY(k) + k[K_CIVIL] + 3 * k[K_BUILDINGS], seen = g_mem.kseen[ai][e][ai];   // (the loop below moves it on)
             int dk = all > seen ? (int)(all - seen) : 0;
@@ -2395,22 +2592,36 @@ internal void diplo_tick(ee_player *pl, unsigned ai, uint32_t now) {
             {   // THE MEMORY'S MINUTE (memory.c op_minute): the totals faded, this minute's deeds added - no points
                 // for a stance (the player 2026-12-13: "maybe passive income/loss for stance should go away? only
                 // fighting and doing demage counts than, or hurting a common enemy of the alliance"): j's kills of the
-                // AI's enemies (help) and of the AI's own (losses), a building 3 units
-                int help = 0, lost = 0;
-                for (int e = 1; e < 16; e++) {
+                // AI's enemies (help, a building 3 units) and of the AI's own, by class
+                int help = 0, lost[KC_N];
+                uint32_t own[KC_N];
+                kills_by_class(j, (int)ai, own);
+                for (int c = 0; c < KC_N; c++) {
+                    uint32_t *was = &g_mem.lseen[ai][j][c];
+                    lost[c] = own[c] > *was ? (int)(own[c] - *was) : 0;
+                    *was = own[c];
+                }
+                for (int e = 1; e < PLAYER_SLOTS; e++) {
                     const uint32_t *k = g_kills[j][e];
                     uint32_t all = K_MILITARY(k) + k[K_CIVIL] + 3 * k[K_BUILDINGS], *seen = &g_mem.kseen[ai][j][e];
                     int dk = all > *seen ? (int)(all - *seen) : 0;
                     *seen = all;
-                    if (e == (int)ai) lost = dk;
-                    else if (e != j && player_at(e) && stance_of(pl, e)) help += dk;
+                    if (e != (int)ai && e != j && player_at(e) && stance_of(pl, e)) help += dk;
                 }
-                float h = help * 0.2f > 5 ? 5 : help * 0.2f, l = lost * 0.2f > 5 ? -5 : -(lost * 0.2f);   // 0.2 a unit, 5 a minute at most
-                op_minute((int)ai, j, h, l, help, lost);
+                op_minute((int)ai, j, help, lost);
                 if (g_lord[ai] == j && is_vassal((int)ai)) {   // A VASSAL'S RESENTMENT: its service, and what it pays
                     int pct = treaty_share_of((int)ai, j), began = g_mem.part[ai][j][OP_SERVITUDE] == 0;
                     op_lasting(OP_SERVITUDE, (int)ai, j, -(0.25f + (float)pct / 50.0f), pct, began);
                 }
+                if (g_lord[j] == (int)ai && is_vassal(j)) {   // LOYAL SERVICE: the same to its lord's opinion of it, the other way
+                    int pct = treaty_share_of(j, (int)ai), began = g_mem.part[ai][j][OP_SERVICE] == 0;
+                    op_lasting(OP_SERVICE, (int)ai, j, 0.25f + (float)pct / 50.0f, pct, began);
+                }
+                if (g_tresp[ai][j] && !lord_and_vassal((int)ai, j)) {   // TRESPASS: its soldiers and buildings going up on the AI's ground
+                    int nt = g_tresp[ai][j], began = g_mem.part[ai][j][OP_TRESPASS] > -0.5f;
+                    op_lasting(OP_TRESPASS, (int)ai, j, -(nt * 0.1f > 3 ? 3 : nt * 0.1f), nt, began);
+                }
+                tsp_minute(pl, (int)ai, j, now);   // (its warning, its ultimatum's end: ai/trespass.c)
                 burden_minute(pl, (int)ai, j, help, bleed, foe, now);   // THE UNEQUAL BURDEN
             }
             if (hum_pair(j, (int)ai) && have_met(j, (int)ai)) {   // what the human presumably thinks of this AI: the same drift, middling traits
@@ -2428,7 +2639,8 @@ internal void diplo_tick(ee_player *pl, unsigned ai, uint32_t now) {
         }
         if (!first) regard_pass(pl, (int)ai, now);   // how it sees each player now (ai/regard.c)
         peace_track((int)ai, now);                    // whom it is at peace with, since when (PEACE BROKEN)
-        if (!first && !allies_pass(pl, (int)ai, now)) diplo_initiative(pl, (int)ai, now);   // (ALLIES OF ENEMIES: its move of the minute)
+        if (!first) lc_pass(pl, (int)ai, now);       // the mine it claims of another (ai/landclaim.c)
+        if (!first && !allies_pass(pl, (int)ai, now) && !lc_demand(pl, (int)ai, now) && !tsp_demand(pl, (int)ai, now)) diplo_initiative(pl, (int)ai, now);   // (ALLIES OF ENEMIES, a claim's demand, an ultimatum over trespass: its move of the minute)
         if (!first) trade_pass(pl, (int)ai, now);   // what it is short of, and its trade offer (ai/trade.c TRADE)
     }
     if (!g_sit.last_sit[ai] || now - g_sit.last_sit[ai] >= 10000) {
@@ -2438,11 +2650,19 @@ internal void diplo_tick(ee_player *pl, unsigned ai, uint32_t now) {
         check_capitulation(pl, (int)ai, now);
         check_surrender(pl, (int)ai, now);
         victory_hint(pl, (int)ai);
+        sch_tick(pl, (int)ai, now);   // (THE SCHEME: ai/scheme.c)
     }
+    deeds_tick(pl, (int)ai, now);
 }
 
 // a new game (the game start hook): forget everything about the last one
 internal void diplo_new_game(void) {
+    vassals_new_game();
+    lc_new_game();
+    tsp_new_game();
+    sch_new_game();
+    frf_new_game();
+    deeds_new_game();
     memset(g_diplo_seen, 0, sizeof g_diplo_seen);
     memset(g_diplo_prev, 0, sizeof g_diplo_prev);
     memset(g_diplo_due, 0, sizeof g_diplo_due);
@@ -2458,6 +2678,7 @@ internal void diplo_new_game(void) {
     contact_new_game();
     regard_reset();
     memset(g_kills, 0, sizeof g_kills);
+    memset(g_kills_light, 0, sizeof g_kills_light);
     memset(g_kills_min, 0, sizeof g_kills_min);
     memset(g_kills_min_t, 0, sizeof g_kills_min_t);
     kl_reset();
@@ -2471,7 +2692,11 @@ internal void diplo_new_game(void) {
     memset(g_no_citizens_since, 0, sizeof g_no_citizens_since);
     memset(g_last_attack, 0, sizeof g_last_attack);
     memset(g_pressure, 0, sizeof g_pressure);
+    memset(g_onland, 0, sizeof g_onland);
+    memset(g_onland_p, 0, sizeof g_onland_p);
+    memset(g_land_soldiers, 0, sizeof g_land_soldiers);
     memset(g_offer_kind, 0, sizeof g_offer_kind);
+    memset(g_truce, 0, sizeof g_truce);
     memset(g_offer_vs, 0, sizeof g_offer_vs);
     memset(g_promise, 0, sizeof g_promise);
     memset(g_victory_told_by, 0, sizeof g_victory_told_by);
@@ -2486,9 +2711,9 @@ internal void diplo_new_game(void) {
     g_rep_seen = 0;
     memset(g_justified, 0, sizeof g_justified); memset(g_lord_since, 0, sizeof g_lord_since);
     memset(g_block_of, 0, sizeof g_block_of); memset(g_mutual_prev, 0, sizeof g_mutual_prev);
-    for (int i = 0; i < 16; i++) g_cancel_queue[i] = g_cancel_cit_queue[i] = 0;
+    for (int i = 0; i < PLAYER_SLOTS; i++) g_cancel_queue[i] = g_cancel_cit_queue[i] = 0;
     g_resign_queue = 0;
-    for (int i = 0; i < 16; i++) g_sit.last_epoch[i] = -1;
+    for (int i = 0; i < PLAYER_SLOTS; i++) g_sit.last_epoch[i] = -1;
 }
 
 // Tribute (EEMPayTribute::vf10 0x4BA6BE, vtable 0x8289C0 slot 10): sender id +0xA (0x52E6EF), receiver index
@@ -2507,7 +2732,7 @@ internal void diplo_tribute(void *to, void *from, const int *amount) {
     int keep[7];   // {tribute}: this one (a capitulation's terms may be in g_say_tribute)
     memcpy(keep, g_say_tribute, sizeof keep);
     memcpy(g_say_tribute, amount, sizeof keep);
-    persona_say(to, gain >= 5 ? L_TRIBUTE_THANKS : L_TRIBUTE_SMALL, from, NULL);
+    persona_say(to, gain >= 5 ? L_THEY_SEND_TRIBUTE : L_THEY_SEND_SMALL_TRIBUTE, from, NULL);
     memcpy(g_say_tribute, keep, sizeof keep);
     tell_event(0, 0, 0, 0);
     if (!stance_of(from, ai) && stance_of(to, j)) g_peace_due[ai][j] = game_time() + 3000;   // ask again now
@@ -2544,30 +2769,30 @@ internal void __thiscall hook_tribute(ee_tribute_msg *msg) {
 // back and the game's own check ends it at the next step, his side winning. A hint says when.
 internal int g_auto_victory = 1;
 
-internal int can_claim(int me) {   // everyone else still in is allied with me (vassals included), or nobody is left
+internal int can_claim(int me) {   // everyone else still in is allied with me (vassals included) or a vassal's vassal of mine, or nobody is left
     void *pm = player_at(me);
-    if (!pm || me < 1 || me > 15 || is_out(pm)) return 0;
+    if (!pm || me < 1 || me > PLAYERS_MAX || is_out(pm)) return 0;
     for (int j = 1; j < nplayers(); j++) {
         void *pj = player_at(j);
-        if (j != me && pj && !is_out(pj) && !allied_with(me, j)) return 0;
+        if (j != me && pj && !is_out(pj) && !allied_with(me, j) && !lord_above(j, me)) return 0;
     }
     return 1;
 }
-internal int vassals_of(int me) {   // how many vassals, if every other player still in is one of me; else 0
+internal int vassals_of(int me) {   // how many vassals, if every other player still in is one of me (A VASSAL'S VASSAL too); else 0
     void *pm = player_at(me);
     int n = 0;
-    if (!pm || me < 1 || me > 15) return 0;
+    if (!pm || me < 1 || me > PLAYERS_MAX) return 0;
     for (int j = 1; j < nplayers(); j++) {
         void *pj = player_at(j);
         if (j == me || !pj || is_out(pj)) continue;
-        if (!g_players[j] || g_lord[j] != me || stance_of(pj, me) || stance_of(pm, j)) return 0;
+        if (!g_players[j] || !lord_above(j, me) || stance_of(pj, me) || stance_of(pm, j)) return 0;
         n++;
     }
     return n;
 }
 internal void victory_hint(ee_player *pl, int ai) {   // every 10 s per AI, after the scan (every PC alike)
-    int me = g_lord[ai];
-    if (me < 1 || me > 15 || g_victory_told_by[me] || !vassals_of(me) || !player_is_human(player_at(me))) return;
+    int me = is_vassal(ai) ? vassal_top(ai) : 0;
+    if (me < 1 || me > PLAYERS_MAX || g_victory_told_by[me] || !vassals_of(me) || !player_is_human(player_at(me))) return;
     g_victory_told_by[me] = 1;
     persona_say(pl, L_ALL_SUBMITTED, player_at(me), NULL);   // in character; the how in a system line after it
     if (g_log) fprintf(g_log, "# victory: P%d at %.1f min: every other player is a vassal of P%d - \"sieg\" ends the game\n",
@@ -2580,7 +2805,7 @@ internal int victory_word(const char *t) {
     char w[16];
     int n = 0;
     while (*t == ' ') t++;
-    while (*t && n < 15) w[n++] = *t++;
+    while (*t && n < 15) w[n++] = *t++;   // LIMIT: a word
     if (*t) return 0;
     while (n && (w[n - 1] == ' ' || w[n - 1] == '!' || w[n - 1] == '.')) n--;
     w[n] = 0;
@@ -2590,7 +2815,7 @@ internal int victory_word(const char *t) {
 internal int claim_victory(int me, const char *how) {
     void *pm = player_at(me);
     int ok = can_claim(me) && (g_victory_off || vassals_of(me)), n = 0;
-    for (int j = 1; ok && j < nplayers(); j++) { void *pj = player_at(j); n += pj && j != me && !is_out(pj) && g_lord[j] == me; }
+    for (int j = 1; ok && j < nplayers(); j++) { void *pj = player_at(j); n += pj && j != me && !is_out(pj) && lord_above(j, me); }
     if (g_log) fprintf(g_log, "# victory: P%d claims victory at %.1f min (%s): %d vassals%s\n", me, game_time() / 60000.0, how,
                        n, ok ? " resign" : ", but not everyone has submitted - refused");
     if (ok && g_victory_off) { g_victory_claimed = 1; world_set_standard_victory(GAME_STATE, 1); }   // the game's own check ends it
@@ -2598,7 +2823,7 @@ internal int claim_victory(int me, const char *how) {
         void *pj = player_at(j);
         if (j == me || !pj || is_out(pj) || !g_players[j]) continue;
         persona_say(pj, L_OTHER_VICTORY, pm, NULL);
-        if (g_lord[j] != me) continue;   // allies stay and win with him
+        if (!lord_above(j, me)) continue;   // allies stay and win with him
         g_sit.said_defeat[j] = 1;
         os_atomic_or(&g_resign_queue, 1 << j);
     }
@@ -2621,11 +2846,11 @@ internal void victory_off_pass(void) {   // auto_victory=0, every pass between s
     }
     // every human who can end the game now, on every PC alike (the passes before each step see that step's world);
     // the system line on his own PC only
-    for (int me = 1; me < nplayers() && me < 16; me++) {
+    for (int me = 1; me < nplayers() && me < PLAYER_SLOTS; me++) {
         if (g_victory_told_by[me] || !can_claim(me) || !player_is_human(player_at(me))) continue;
         g_victory_told_by[me] = 1;
         for (int j = 1; j < nplayers(); j++)   // a vassal says it in character, if there is one
-            if (g_players[j] && g_lord[j] == me && !is_out(player_at(j))) {
+            if (g_players[j] && lord_above(j, me) && !is_out(player_at(j))) {
                 persona_say(player_at(j), L_ALL_SUBMITTED, player_at(me), NULL);
                 break;
             }
@@ -2698,7 +2923,7 @@ internal void __thiscall hook_ingame_chat(ee_chat_msg *msg) {
     for (int j = 1; j < nplayers(); j++) {
         void *pj = player_at(j);
         if (j == me || !pj || is_out(pj)) continue;
-        if (allied_with(me, j) && (g_victory_off || (g_players[j] && g_lord[j] == me))) continue;
+        if ((allied_with(me, j) && g_victory_off) || (g_players[j] && lord_above(j, me))) continue;
         if (names[0] && os_strlen(names) < 150) os_strcat(names, ", ");
         if (os_strlen(names) < 150) os_strcat(names, player_name(pj));
     }
@@ -2739,20 +2964,25 @@ internal void cmd_diplo(char *out, const char *args) {
         return;
     }
     if (sscanf(args, "surrender %d", &a) == 1) {   // diplo surrender P: AI P resigns at the next safe point (tests)
-        if (!g_players[a & 15] || !player_at(a)) { REPLY("error: P%d is no AI player\n", a); return; }
+        if (!g_players[pslot(a)] || !player_at(a)) { REPLY("error: P%d is no AI player\n", a); return; }
         os_atomic_or(&g_resign_queue, 1 << a);
         REPLY("P%d resigns; citizens %d, centers %d, no citizens since %.1f min\n", a, g_ws.citizens[a], g_ws.centers[a],
               g_no_citizens_since[a] / 60000.0);
         return;
     }
+    if (sscanf(args, "may_ally %d %d %d", &a, &b, &s) == 3) {   // diplo may_ally A B C: whether AI A's rules may offer B an alliance against C now, or why not - nothing done
+        const char *why = !player_at(a) || !mod_ai(a) ? "no AI of the mod's" : deed_refused(a, DEED_ALLY, b, s, game_time());
+        REPLY("P%d %s%s\n", a, why ? "may not: " : "may", why ? why : "");
+        return;
+    }
     if (sscanf(args, "offer %d %d %d", &a, &b, &s) == 3) {   // diplo offer A B C: AI A offers B an alliance against C (tests)
-        if (!g_players[a & 15] || !player_at(b) || !player_at(s)) { REPLY("error: P%d is no AI or no P%d / P%d\n", a, b, s); return; }
+        if (!g_players[pslot(a)] || !player_at(b) || !player_at(s)) { REPLY("error: P%d is no AI or no P%d / P%d\n", a, b, s); return; }
         offer_alliance(a, b, s, game_time());
         REPLY("P%d offers P%d an alliance against P%d (pending %d)\n", a, b, s, g_offer_t[a][b] != 0);
         return;
     }
     if (sscanf(args, "capit %d %d", &a, &b) == 2) {   // diplo capit A B: AI A capitulates to B (tests)
-        if (!g_players[a & 15] || !player_at(b)) { REPLY("error: P%d is no AI or no P%d\n", a, b); return; }
+        if (!g_players[pslot(a)] || !player_at(b)) { REPLY("error: P%d is no AI or no P%d\n", a, b); return; }
         capitulate(player_at(a), a, b, game_time());
         REPLY("P%d capitulates to P%d (pending %d, lord %d)\n", a, b, g_offer_t[a][b] != 0, g_lord[a]);
         return;
@@ -2762,7 +2992,7 @@ internal void cmd_diplo(char *out, const char *args) {
         static const char *const k[P_N] = { "alliance", "betray", "capitulate", "rebel" };   // (towards the local player, C: the third)
         int kind = 0;
         while (kind < P_N && strcmp(mv, k[kind])) kind++;
-        if (kind == P_N || !g_players[a & 15]) { REPLY("error: diplo propose A alliance|betray|capitulate|rebel [C]\n"); return; }
+        if (kind == P_N || !g_players[pslot(a)]) { REPLY("error: diplo propose A alliance|betray|capitulate|rebel [C]\n"); return; }
         int h = own_player();
         REPLY("P%d: %s to P%d %s\n", a, k[kind], h, llm_propose(a, h, kind, b > 0 ? b : 0, game_time()) ? "put to the model" :
               "not asked (no decide mode, or a job is open)");
@@ -2770,18 +3000,24 @@ internal void cmd_diplo(char *out, const char *args) {
     }
     if (!strcmp(args, "met")) { contact_dump(out); return; }   // diplo met: who has met whom, when, how (ai/contact.c FIRST CONTACT)
     if (sscanf(args, "unmeet %d %d", &a, &b) == 2) {   // diplo unmeet A B: the two have not met (a test's strangers)
-        if (a < 1 || a > 15 || b < 1 || b > 15 || a == b) { REPLY("error: diplo unmeet A B\n"); return; }
+        if (a < 1 || a > PLAYERS_MAX || b < 1 || b > PLAYERS_MAX || a == b) { REPLY("error: diplo unmeet A B\n"); return; }
         g_contact.at[a][b] = g_contact.at[b][a] = 0, g_contact.how[a][b] = g_contact.how[b][a] = 0;
         REPLY("P%d and P%d have not met\n", a, b);
         return;
     }
     if (sscanf(args, "meet %d %d", &a, &b) == 2) {   // diplo meet A B: the two meet now
-        if (a < 1 || a > 15 || b < 1 || b > 15 || a == b || !player_at(a) || !player_at(b)) { REPLY("error: diplo meet A B - two players in the game\n"); return; }
+        if (a < 1 || a > PLAYERS_MAX || b < 1 || b > PLAYERS_MAX || a == b || !player_at(a) || !player_at(b)) { REPLY("error: diplo meet A B - two players in the game\n"); return; }
         if (have_met(a, b)) { REPLY("P%d and P%d have met (diplo met)\n", a, b); return; }
         contact_make(a, b, game_time(), CONTACT_TEST);
         REPLY("P%d and P%d meet\n", a, b);
         return;
     }
+    if (lc_cmd(out, args)) return;      // diplo claim A [B RES] (ai/landclaim.c)
+    if (frf_cmd(out, args)) return;       // diplo friendly A (ai/friendly.c)
+    if (sch_cmd(out, args)) return;      // diplo scheme A [B] (ai/scheme.c)
+    if (tsp_cmd(out, args)) return;      // diplo trespass A [B warn|ultimatum] (ai/trespass.c)
+    if (quiet_cmd(out, args)) return;   // diplo quiet A [B], diplo protect A B (ai/quiet.c A QUIET WAR)
+    if (mediate_cmd(out, args)) return;   // diplo mediate M A B [paid] (ai/mediate.c AN AI IN THE MIDDLE)
     if (!strncmp(args, "trade ", 6)) {   // diplo trade A [B]: AI A's view of its resources, the trade it would offer (ai/trade.c TRADE)
         a = b = 0;
         sscanf(args + 6, "%d %d", &a, &b);
@@ -2789,9 +3025,8 @@ internal void cmd_diplo(char *out, const char *args) {
         return;
     }
     if (sscanf(args, "exit %d %d", &a, &b) == 2) {   // diplo exit A B: AI A ends its alliance with B now, without the chance (THE EXIT)
-        double chance;
-        if (!mod_ai(a) || b < 1 || b > 15) { REPLY("error: diplo exit A B - A an AI of the mod, B a player\n"); return; }
-        const char *why = exit_why(player_at(a), a, b, game_time(), &chance);
+        if (!mod_ai(a) || b < 1 || b > PLAYERS_MAX) { REPLY("error: diplo exit A B - A an AI of the mod, B a player\n"); return; }
+        const char *why = deed_refused(a, DEED_LEAVE, b, 0, game_time());
         if (!why) exit_now(player_at(a), a, b, game_time());
         if (why) REPLY("P%d doesn't leave: %s\n", a, why);
         else REPLY("P%d ends its alliance with P%d (now %s)\n", a, b, allied_with(a, b) ? "STILL ALLIED" : "not allied");
@@ -2801,32 +3036,30 @@ internal void cmd_diplo(char *out, const char *args) {
         if (!mod_ai(a)) { REPLY("error: diplo burden A - an AI of the mod\n"); return; }
         REPLY("P%d's allies (the opinion's point a minute past %d minutes of its losses, %d units or more, without a kill of theirs):\n", a,
               BURDEN_IDLE_MIN, BURDEN_BLEED);
-        for (int j = 1; j < nplayers() && j < 16; j++)
+        for (int j = 1; j < nplayers() && j < PLAYER_SLOTS; j++)
             if (j != a && player_at(j) && allied_with(a, j))
                 REPLY("  P%d: %d min, its part of the opinion %.1f%s\n", j, g_ally_idle[a][j], g_mem.part[a][j][OP_IDLE_ALLY],
                       !block_member(j) ? " (outside the blocks: not counted)" : g_lord[a] == j || g_lord[j] == a ? " (lord and vassal: not counted)" :
                       power_of(j) * 4 < power_of(a) ? " (under a quarter of its strength: not counted)" : "");
         return;
     }
-    if (sscanf(args, "exit %d", &a) == 1) { exit_dump(out, a); return; }   // diplo exit A: its allies, would it leave each (THE EXIT)
+    if (sscanf(args, "exit %d", &a) == 1) { pairs_dump(out, a, 1); return; }   // diplo exit A: its allies, what its rules see of each (THE EXIT)
     if (sscanf(args, "rebel %d", &a) == 1) {   // diplo rebel A: AI A's rebellion against its lord, now, without the dice
-        if (!g_players[a & 15]) { REPLY("error: P%d is no AI\n", a); return; }
-        const char *why = vassal_rebellion(player_at(a), a, game_time(), 0);
+        if (!g_players[pslot(a)]) { REPLY("error: P%d is no AI\n", a); return; }
+        const char *why = !mod_ai(a) || !is_vassal(a) ? "no vassal of anyone's" : deed_refused(a, DEED_WAR, g_lord[a], 0, game_time());
+        if (!why) rebel_now(player_at(a), a, game_time());
         REPLY("P%d %s%s\n", a, why ? "doesn't rebel: " : "rebels", why ? why : "");
         return;
     }
+    if (sscanf(args, "freedom %d", &a) == 1) {   // diplo freedom V [threat|bluff]: vassal V asks its lord for its freedom, now, whatever its rules say
+        const char *why = NULL;
+        int bluff = strstr(args, "bluff") != NULL, threat = bluff || strstr(args, "threat") != NULL, l = g_lord[pslot(a)];
+        if (!freedom_make(pslot(a), game_time(), threat, bluff, &why)) { REPLY("P%d doesn't ask for its freedom: %s\n", a, why ? why : "?"); return; }
+        REPLY("P%d %s P%d for its freedom: %s\n", a, threat ? "threatens" : "asks", l, !g_lord[pslot(a)] ? "set free" : mod_ai(l) ? "refused" : "waits for the answer");
+        return;
+    }
     if (sscanf(args, "peace %d", &a) == 1) {   // diplo peace A: whom AI A is at peace with, since when, and why it keeps each (PEACE BROKEN) - nothing done
-        if (!mod_ai(a)) { REPLY("error: P%d is no AI of the mod\n", a); return; }
-        REPLY("P%d's peaces (diplo.c PEACE BROKEN):\n", a);
-        for (int j = 1; j < nplayers() && j < 16; j++) {
-            double chance;
-            if (j == a || !player_at(j) || relation_of(a, j) != REL_NEUTRAL || relation_of(j, a) != REL_NEUTRAL) continue;
-            int front;
-            const char *why = peace_break_why(player_at(a), a, j, game_time(), &chance, &front);
-            REPLY("  with P%d since %.1f min, its %s: ", j, g_peace_since[a][j] / 60000.0, regard_role_key(a, j));
-            if (why) REPLY("keeps it - %s\n", why);
-            else REPLY("would end it, %.1f%% a minute\n", chance / 1000.0);
-        }
+        pairs_dump(out, a, 0);
         return;
     }
     if (sscanf(args, "threaten %d %d", &a, &b) == 2) {   // diplo threaten A B [bluff]: AI A threatens B now, without the dice (ai/treaty.c AN AI THREATENS)
@@ -2837,18 +3070,30 @@ internal void cmd_diplo(char *out, const char *args) {
               threat_open(a, b) ? (mod_ai(b) ? "refused: the war still to declare" : "it waits for the answer") : "accepted");
         return;
     }
+    if (sscanf(args, "contest %d %d", &a, &b) == 2) {   // diplo contest L V: were V L's vassal now - who would fight for it (A VASSAL SOMEONE ELSE FIGHTS), nothing done
+        if (a < 1 || a > PLAYERS_MAX || b < 1 || b > PLAYERS_MAX || a == b || !player_at(a) || !player_at(b)) { REPLY("error: diplo contest L V - two players in the game\n"); return; }
+        const char *no = mod_ai(a) ? taking_refused(a, b) : NULL;
+        REPLY("P%d takes P%d as its vassal: %s\n", a, b, no ? no : "it may");
+        for (int o = 1; o < nplayers() && o < PLAYER_SLOTS; o++) {
+            float odds, need;
+            if (!contends(o, a, b)) continue;
+            int f = contest_fights(o, a, b, &odds, &need);
+            REPLY("  P%d (%s) fights P%d: %.2f times as strong as both, war from %.2f - %s\n", o, mod_ai(o) ? "AI" : "human", b, odds, need, f ? "war with both" : "gives way");
+        }
+        return;
+    }
     if (sscanf(args, "spoils %d %d", &a, &b) == 2) {   // diplo spoils L V: were V L's vassal now - L's allies' parts (THE SPOILS), nothing done
         int paid[7] = { 0 };
-        if (a < 1 || a > 15 || b < 1 || b > 15 || a == b || !player_at(a) || !player_at(b)) { REPLY("error: diplo spoils L V - two players in the game\n"); return; }
+        if (a < 1 || a > PLAYERS_MAX || b < 1 || b > PLAYERS_MAX || a == b || !player_at(a) || !player_at(b)) { REPLY("error: diplo spoils L V - two players in the game\n"); return; }
         if (mod_ai(b)) capit_offer(player_at(b), paid);   // (what its capitulation would pay)
         spoils_taken(a, b, paid, out);
         return;
     }
     if (sscanf(args, "allies %d", &a) == 1) { allies_dump(out, a); return; }   // diplo allies A: its allies with its enemies (ALLIES OF ENEMIES)
     if (sscanf(args, "ultimatum %d %d", &a, &b) == 2) {   // diplo ultimatum A B [bluff]: AI A's ultimatum to its ally B now, without the patience
-        int en[16], n;
+        int en[PLAYER_SLOTS], n;
         const char *why = NULL;
-        if (!mod_ai(a) || b < 1 || b > 15 || !player_at(b)) { REPLY("error: diplo ultimatum A B - A an AI of the mod, B a player\n"); return; }
+        if (!mod_ai(a) || b < 1 || b > PLAYERS_MAX || !player_at(b)) { REPLY("error: diplo ultimatum A B - A an AI of the mod, B a player\n"); return; }
         if (!mutual(a, b) || !(n = ally_enemies(a, b, en))) { REPLY("P%d sends P%d no ultimatum: no ally of its that is allied with an enemy of its\n", a, b); return; }
         if (!ultimatum_make(a, b, en, n, game_time(), strstr(args, "bluff") != NULL, &why)) { REPLY("P%d sends P%d no ultimatum: %s\n", a, b, why ? why : "?"); return; }
         REPLY("P%d's ultimatum to P%d%s (%d of its enemies, P%d first) - %s\n", a, b, strstr(args, "bluff") ? " (a bluff)" : "", n, en[0],
@@ -2859,12 +3104,10 @@ internal void cmd_diplo(char *out, const char *args) {
     if (sscanf(args, "threat %d %d", &a, &b) == 2) { threat_dump(out, a, b); return; }   // diplo threat A B: what B makes of a threat of A's
     if (sscanf(args, "break %d %d", &a, &b) == 2) {   // diplo break A B: AI A ends its peace with B, now, without the dice - or why not
         if (!mod_ai(a)) { REPLY("error: P%d is no AI of the mod\n", a); return; }
-        double chance;
-        int front;
-        const char *why = peace_break_why(player_at(a), a, b, game_time(), &chance, &front);
+        const char *why = relation_of(pslot(a), pslot(b)) != REL_NEUTRAL ? "not at peace with it (peace is the neutral stance)" : deed_refused(a, DEED_WAR, b, 0, game_time());
         if (why) { REPLY("P%d doesn't end its peace with P%d: %s\n", a, b, why); return; }
         peace_break(player_at(a), a, b, game_time(), 0);
-        REPLY("P%d ends its peace with P%d (by itself: %.1f%% a minute) - now %s\n", a, b, chance / 1000.0, relation_of(a, b) == REL_ENEMY ? "at war" : "NOT at war");
+        REPLY("P%d ends its peace with P%d - now %s\n", a, b, relation_of(a, b) == REL_ENEMY ? "at war" : "NOT at war");
         return;
     }
     if (sscanf(args, "terms %d %d", &a, &b) == 2) {   // diplo terms P H: AI P's terms for peace with H (the AI voice)
@@ -2872,7 +3115,7 @@ internal void cmd_diplo(char *out, const char *args) {
         char t[400];
         int r = peace_terms(a, b, t, sizeof t);
         REPLY("P%d -> P%d: %s (%d; score %.0f, opinion %.0f)\n", a, b, r ? t : "not at war", r, player_at(a) ?
-              peace_score(player_at(a), a, b, game_time()) : 0.0f, a > 0 && a < 16 && b >= 0 && b < 16 ? g_opinion[a][b] : 0.0f);
+              peace_score(player_at(a), a, b, game_time()) : 0.0f, a > 0 && a < PLAYER_SLOTS && b >= 0 && b < PLAYER_SLOTS ? g_opinion[a][b] : 0.0f);
         return;
     }
     if (!strcmp(args, "kills")) {   // diplo kills: units / buildings each player destroyed of each other one
@@ -2889,7 +3132,7 @@ internal void cmd_diplo(char *out, const char *args) {
         return;
     }
     if (sscanf(args, "offer %d %d", &a, &b) == 2) {   // diplo offer P H: AI P offers human H an alliance now (tests)
-        if (!g_players[a & 15] || g_players[b & 15] || !player_at(a) || !player_at(b)) { REPLY("error: P%d no AI or P%d no human\n", a, b); return; }
+        if (!g_players[pslot(a)] || g_players[pslot(b)] || !player_at(a) || !player_at(b)) { REPLY("error: P%d no AI or P%d no human\n", a, b); return; }
         g_offer_t[a][b] = game_time() ? game_time() : 1;
         g_offer_kind[a][b] = 0;
         g_offer_vs[a][b] = 0;
@@ -2899,14 +3142,14 @@ internal void cmd_diplo(char *out, const char *args) {
     }
     if (sscanf(args, "demand %d %d", &a, &b) == 2) {   // diplo demand A B: AI A demands that B become its vassal, now (tests)
         if (a == b || !mod_ai(a) || !player_at(b) || is_vanilla_idx(b) || is_vassal(a) || is_vassal(b)) { REPLY("error: P%d one of the mod's AIs, P%d one of them or a human, neither a vassal\n", a, b); return; }
-        int would = demand_whom(player_at(a), a, game_time());
+        const char *self = demand_refused(a, b, game_time());
         demand_vassalage(a, b, game_time());
-        REPLY("P%d demands vassalage of P%d: %s (by itself now: %s%d)\n", a, b, g_lord[b] == a ? "it submits" : g_offer_t[a][b] ? "it stands" : "refused",
-              would ? "of P" : "of no one ", would);
+        REPLY("P%d demands vassalage of P%d: %s (its deed now: %s)\n", a, b, g_lord[b] == a ? "it submits" : g_offer_t[a][b] ? "it stands" : "refused",
+              self ? self : "it may");
         return;
     }
     if (sscanf(args, "capitulate %d %d", &a, &b) == 2) {   // diplo capitulate P A: AI P capitulates to A now (tests)
-        if (!g_players[a & 15] || !player_at(a) || !player_at(b) || a == b) { REPLY("error: P%d is no AI player or bad P%d\n", a, b); return; }
+        if (!g_players[pslot(a)] || !player_at(a) || !player_at(b) || a == b) { REPLY("error: P%d is no AI player or bad P%d\n", a, b); return; }
         capitulate(player_at(a), a, b, game_time());
         REPLY("P%d capitulates to P%d: %d %d %d %d %d offered%s\n", a, b, g_promise[a][2], g_promise[a][3], g_promise[a][4],
               g_promise[a][5], g_promise[a][6], g_lord[a] == b ? " - accepted" : "");
@@ -2915,7 +3158,7 @@ internal void cmd_diplo(char *out, const char *args) {
     if (!strcmp(args, "roles")) { regard_roles(out); return; }   // diplo roles: how each AI sees each player (ai/regard.c)
     if (sscanf(args, "targets %d", &a) == 1) { tv_targets_dump(out, a); return; }   // diplo targets A: whose land AI A's soldiers go at (territories.c)
     if (sscanf(args, "why %d %d", &a, &b) == 2) {   // diplo why A B: AI A's opinion of B by kind, its role, the pair's last events
-        if (a < 1 || a > 15 || b < 1 || b > 15) { REPLY("error: diplo why A B (players 1-15)\n"); return; }
+        if (a < 1 || a > PLAYERS_MAX || b < 1 || b > PLAYERS_MAX) { REPLY("error: diplo why A B (players 1-%d)\n", PLAYERS_MAX); return; }
         REPLY("P%d's opinion of P%d: %.2f\n", a, b, g_opinion[a][b]);
         mem_params(a);
         for (int k = 0; k < OP_KINDS; k++)
@@ -2924,9 +3167,10 @@ internal void cmd_diplo(char *out, const char *args) {
                       fabsf(g_mem.part[a][b][k]) >= g_mem_par[a].cap[k] - 0.005f ? "   (its cap)" : "");
         if (g_mem.earlier[a][b] != 0) REPLY("  %-18s %+8.2f\n", "earlier", g_mem.earlier[a][b]);
         char why[300];
-        mem_why(why, sizeof why, a, b, 3);
+        mem_why(why, sizeof why, a, b, 3, 1);
         REPLY("why: %s\n", why);
         regard_dump(out, a, b);
+        if (lc_res(a, b)) REPLY("claim: it wants a mine of theirs - diplo claim %d\n", a);
         REPLY("the last events:\n");
         for (uint32_t q = 0, shown = 0; q < MEM_N && q < g_mem.next && shown < 20; q++) {
             uint32_t i = (g_mem.next - 1 - q) % MEM_N;
@@ -2940,7 +3184,7 @@ internal void cmd_diplo(char *out, const char *args) {
         int amount[7] = { 0, 0, 0, 0, 0, s, 0 };
         diplo_tribute(player_at(b), player_at(a), amount);
         hist_tribute(a, b, s);
-        REPLY("P%d -> P%d: tribute %d, opinion %.0f\n", a, b, s, b > 0 && b < 16 && a > 0 && a < 16 ? g_opinion[b][a] : 0.0f);
+        REPLY("P%d -> P%d: tribute %d, opinion %.0f\n", a, b, s, b > 0 && b < PLAYER_SLOTS && a > 0 && a < PLAYER_SLOTS ? g_opinion[b][a] : 0.0f);
         return;
     }
     sscanf(args, "%d %d %d", &a, &b, &s);

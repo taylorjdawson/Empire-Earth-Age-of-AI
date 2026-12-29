@@ -127,14 +127,12 @@ typedef struct { ee_unit *u; int32_t serial; float off; } uf_e;
 internal uf_e g_uf[UF_UNITS];
 internal uint32_t g_uf_gen;     // the walk the ease's time was taken for
 internal float g_uf_k;          // this walk's share of the way to the target (from the real time since the last)
-internal LARGE_INTEGER g_uf_at;
+internal LONGLONG g_uf_at;
 internal void uc_face_travel(const float *now, float *t, const uc_obj *o) {
     if (!g_set.units_face_travel || !o->has_was || o->rotting || o->dead || o->foundation) return;
     if (g_uf_gen != g_uc_walk_gen) {   // the walk's first: its share of the ease
-        LARGE_INTEGER q, f;
-        os_perf_count(&q);
-        os_perf_freq(&f);
-        float dt = g_uf_at.QuadPart ? (float)((double)(q.QuadPart - g_uf_at.QuadPart) / (double)f.QuadPart) : 0.0f;
+        LONGLONG q = pic_ticks();
+        float dt = g_uf_at ? (float)((double)(q - g_uf_at) / (double)rd_qpc_ms(1000)) : 0.0f;
         if (dt > 0.25f) dt = 0.25f;
         g_uf_k = 1.0f - expf(-dt / UF_EASE_S);
         g_uf_at = q;
@@ -289,7 +287,7 @@ internal void pt_clock(void) {   // once a frame
     double newest = g_cp_clock, step = g_cp_step_ms, rate = g_cp_rate;
     LONGLONG at = g_cp_clock_at;
     os_lock_leave(&g_cp_cs);
-    LONGLONG now = qpc_ticks();
+    LONGLONG now = pic_ticks();
     double per_ms = (double)rd_qpc_ms(1), aim = newest + (double)(now - at) / per_ms * rate - 1.5 * step, t = g_pt_show_ms;
     if (!at || !(rate > 0.0) || !(step > 0.0)) t = -1.0;
     else if (t < 0.0 || fabs(aim - t) > 6.0 * step + 100.0) t = aim;   // the first, or the time gone elsewhere (a load)
@@ -430,6 +428,80 @@ internal uint32_t __thiscall ws_hook_draw(ee_water_splash *o) {
     }
     uint32_t r = eee3_d_water_splash_draw(o);
     water_splash_set_drawn(o, was);
+    os_lock_leave(&g_fx_remake_cs);
+    return r;
+}
+// A UNIT'S LIGHTS BETWEEN STEPS (the player, 2026-12-24: "some effect like lights on planes arent getting their position
+// interpolated yet"). An aircraft's, a ship's or a building's blinking lights are sprites at its model's light tag points
+// (EEE2DLightGlow): its step places them from the unit's matrix once a step and its Queue copies them for the draw, so
+// they stood for a step while the plane glided on between its poses, and jumped. The walk keeps each unit it draws off
+// its newest pose - the pose the lights were placed by (the copy's, made at the step's end with the effects' queues) - with
+// the pose drawn (lg_note), and the lights' draw carries each spot from the one into the other: turned and moved with the
+// plane, banking included, and put back after. A unit at its newest pose, or not in the walk, keeps them as they are.
+typedef struct { ee_unit *u; uint32_t gen; float p[12], d[12]; } lg_e;   // the unit, its newest pose, its pose drawn
+internal lg_e *g_lg;
+internal uint32_t g_lg_cap, g_lg_n, g_lg_gen = 1;   // a power of two; the walk's entries are those of its gen
+internal lg_e *lg_slot(lg_e *t, uint32_t cap, const ee_unit *u) {
+    uint32_t h = ((uint32_t)(uintptr_t)u >> 3) * 2654435761u & (cap - 1);
+    while (t[h].gen == g_lg_gen && t[h].u != u) h = (h + 1) & (cap - 1);
+    return &t[h];
+}
+internal void lg_begin(void) {   // the walk's start
+    g_lg_n = 0;
+    if (++g_lg_gen == 0) { if (g_lg) memset(g_lg, 0, (size_t)g_lg_cap * sizeof *g_lg); g_lg_gen = 1; }
+}
+internal void lg_note(ee_unit *u, const float *newest, const float *drawn) {
+    if (!memcmp(newest, drawn, 12 * sizeof *newest)) return;
+    if ((g_lg_n + 1) * 2 > g_lg_cap) {   // grown: the walk's entries into a table twice the size
+        uint32_t cap = g_lg_cap ? g_lg_cap * 2 : 1024;
+        lg_e *t = calloc(cap, sizeof *t);
+        if (!t) return;
+        for (uint32_t i = 0; i < g_lg_cap; i++) if (g_lg[i].gen == g_lg_gen) *lg_slot(t, cap, g_lg[i].u) = g_lg[i];
+        free(g_lg);
+        g_lg = t, g_lg_cap = cap;
+    }
+    lg_e *e = lg_slot(g_lg, g_lg_cap, u);
+    if (e->gen != g_lg_gen) g_lg_n++;
+    e->u = u, e->gen = g_lg_gen;
+    memcpy(e->p, newest, sizeof e->p), memcpy(e->d, drawn, sizeof e->d);
+}
+// the move from unit u's newest pose to its drawn one (a pose's point x' = t0 x + t1 y + t2 z + t3, the rows on): 0 none
+internal int lg_move(const ee_unit *u, float *m) {
+    if (!g_lg_n || !u) return 0;
+    const lg_e *e = lg_slot(g_lg, g_lg_cap, u);
+    if (e->gen != g_lg_gen) return 0;
+    const float *p = e->p, *d = e->d;
+    float a = p[0], b = p[1], c = p[2], f = p[4], g = p[5], h = p[6], i = p[8], j = p[9], k = p[10];
+    float c0 = g * k - h * j, c1 = h * i - f * k, c2 = f * j - g * i, det = a * c0 + b * c1 + c * c2;
+    if (!(fabsf(det) > 1e-9f)) return 0;
+    float r = 1.0f / det, inv[9] = { c0 * r, (c * j - b * k) * r, (b * h - c * g) * r,
+                                     c1 * r, (a * k - c * i) * r, (c * f - a * h) * r,
+                                     c2 * r, (b * i - a * j) * r, (a * g - b * f) * r };
+    for (int row = 0; row < 3; row++) {
+        const float *dr = d + row * 4;
+        for (int col = 0; col < 3; col++) m[row * 4 + col] = dr[0] * inv[col] + dr[1] * inv[3 + col] + dr[2] * inv[6 + col];
+        m[row * 4 + 3] = dr[3] - (m[row * 4] * p[3] + m[row * 4 + 1] * p[7] + m[row * 4 + 2] * p[11]);
+    }
+    return 1;
+}
+internal uint32_t __thiscall lg_hook_draw(ee_light_glow *o) {
+    static float *was;   // the spots' drawn places, put back after
+    static uint32_t was_cap;
+    float m[12];
+    os_lock_enter(&g_fx_remake_cs);   // its Queue copies the places drawn on the simulation's thread (collect_copy.c fx_build)
+    uint32_t n = g_uc_own && g_cp_smooth == 1 && light_glow_get_spots(o) && lg_move(light_glow_get_unit(o), m) ? light_glow_get_spot_count(o) : 0;
+    if (n > was_cap) {
+        float *q = realloc(was, (size_t)n * 3 * sizeof *q);
+        if (q) was = q, was_cap = n;
+        else n = 0;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        float *s = light_spot_drawn_at(light_glow_spot(o, i)), x = s[0], y = s[1], z = s[2];
+        memcpy(was + i * 3, s, 3 * sizeof *s);
+        for (int row = 0; row < 3; row++) s[row] = m[row * 4] * x + m[row * 4 + 1] * y + m[row * 4 + 2] * z + m[row * 4 + 3];
+    }
+    uint32_t r = eee2_d_light_glow_draw(o);
+    for (uint32_t i = 0; i < n; i++) memcpy(light_spot_drawn_at(light_glow_spot(o, i)), was + i * 3, 3 * sizeof *was);
     os_lock_leave(&g_fx_remake_cs);
     return r;
 }
@@ -1075,6 +1147,7 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
             float pitch = (float)(arc_cos(-tilt[2]) - fc.tilt_offset);
             transform_orient(rec, info->yaw, pitch, 0.0f);
         }
+        lg_note(u, (const float *)o->pm, draw_record_transform_at(rec));
         // a shot come down in the water lies on the seabed: the game lays it where it came down, on the water's level
         // (EEUCProjectile::down), and it lay there on the surface until it went (the player 2026-11-16: "projectiles
         // like stones or arrows shouldnt get stuck on the water surface"). One in flight is above the level. The ground
@@ -1158,6 +1231,7 @@ internal void uc_fill(ee_ro_units *ro, const uc_copy *c, uc_obj *o, uint8_t *rec
         uc_space_rot(o->ty), uc_space_rot(o->cty);   // (THE SPACE CARRIER AND THE BUILDINGS IN SPACE)
     if (cu && o->cu_hp > 0 && g_set.remains_sink && g_set.remains_physics && uc_is_aircraft(unit_type_get_class_id(o->ty)))
         uc_air_alive(o->serial, t);   // (ITS LAST POSE ALIVE: its wreck's start)
+    if (cu && o->cu_hp > 0 && g_set.remains_sink && uc_machine(unit_type_get_family(o->ty))) uc_machine_alive(o, t);   // (HOW FAST IT DROVE)
     if (cu && (o->rotting || ship) && g_set.remains_sink && (ship || !uc_game_sinks(o->ty))) {   // after the ground's height under it: that stays the ground's
         double d = uc_dead_ms(o);
         if (o->rot_t > 0 || ship) uc_corpse_saw(c, o, rec, t, d, ship);
@@ -1717,6 +1791,7 @@ __attribute__((used)) void __cdecl collect_walk(uint8_t *f) {
     }
     int during = g_uc_during;
     g_uc_walk_gen++;   // every walk: the records are filled anew, and what they were tagged in the last one is over (sil_tag)
+    lg_begin();   // (the units' lights go by this walk's poses)
     if (during) {
         ((uc_info *)info)->ambient = 0;
         ((uc_info *)info)->picked = g_uc_last_picked;
@@ -1745,6 +1820,7 @@ __attribute__((used)) void __cdecl collect_walk(uint8_t *f) {
     if (c && g_cp_smooth == 1 && g_cp_cs_ok) pt_clock(), g_uc_show = g_pt_show_ms;
     g_uc_clock = c ? c->clock : -1.0;   // the corpses' clock (uc_dead_ms)
     g_uc_now = g_uc_show >= 0.0 ? g_uc_show : g_uc_clock;
+    uc_remains_restore();   // (a load's remains, on this clock)
     tl_begin();   // (after the rows: whether they were widened)
     for (unsigned long r = 0; c && r < nrows; r++) {
         long y, x0, x1;
@@ -1937,6 +2013,7 @@ internal void collect_install(void) {
     if (!patch_farm_fx_draw(fsw_hook_draw) && g_log) fprintf(g_log, "# collect: the farms' stalks' draw NOT hooked\n");
     if (!patch_farm_fx_update(fsw_hook_update) && g_log) fprintf(g_log, "# collect: the farms' sway step (left out where the draw sways) NOT hooked\n");
     if (!patch_water_splash_draw(ws_hook_draw) && g_log) fprintf(g_log, "# collect: the water splashes' draw NOT hooked\n");
+    if (!patch_light_glow_draw(lg_hook_draw) && g_log) fprintf(g_log, "# collect: the units' lights' draw NOT hooked\n");
     g_mt_apply = transform_mul_export();
     if ((!g_mt_apply || !patch_prepare_transforms(mt_hook_prepare, &g_mt_orig)) && g_log)
         fprintf(g_log, "# collect: the models' frame transformations NOT blended (PrepareTransforms not hooked)\n");

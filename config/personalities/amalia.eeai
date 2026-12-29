@@ -1,0 +1,46 @@
+// AI personality for eeaimod - the format and every key: _template.eeai.
+// Banker Amalia of the Banking House: a merchant of haendler.eeai - its rules, its lines -, who lends rather than
+// sells. More careful than Benedict: a war is bad business for her as soon as it costs as much as it brings.
+namespace aoai.personalities
+using aoai.unitkinds   // the groups of units and buildings: army, units, buildings ... (mod/units.eeai)
+using aoai.situation   // me, them, enemy, lord and my relations with them: who speaks to whom
+using aoai.game        // minutes, players_in, max_population ...: the game's values by their own names
+class amalia : haendler   // a personality: an AI may get it - haendler.eeai its family
+
+merge personality = {
+    name = "Amalia",
+    gender = gender.female,
+    // from the money changer's bench to the bank to the central bank
+    title => epoch < epoch.middle ? "Banker" : epoch < epoch.industrial ? "Financier" : "Governor",
+    civilization => "Banking House",
+    color = [rgb(255, 60, 240), color.purple],
+    aggression = 15%,
+    loyalty = 70%,
+    pride = 40%,
+    greed = 85%,
+    forgiveness = 60%,
+    caution = 80%,
+    talk = 60%,
+    // leanings (strategy_plans): the vault behind walls: guns and towers, fewer ships than a trader's
+    navy = 50%,
+    defences = 65%,
+    spread = 55%,
+    // for the AI voice ([llm] in ageofai.ini): who this is, in a few words
+    character => "A cool, courteous {prehistoric ? "keeper of the stores" : "banker"} who lends to {by_age("chieftains", "kings", "governments", "whole worlds")}: precise, patient, never raises her voice, and always collects.",
+}
+
+// bad business sooner: a war that costs as much as it brings
+override const cost_ratio = 100%
+
+// she lends to kings, and always collects: twice as strong as they are is enough for her to offer her protection for a
+// share of what they gather (protect_weaker; the others wait for three times), to more than her wards, and from one half
+// as strong as she is a threat of hers asks a share too, not a tribute once
+merge attitude = {
+    vassal_ward = 40%,
+    vassal_rival = 20%,
+    vassal_nobody = 20%,
+    vassal_prey = 20%,
+    demand_vassal = 200%,
+    demand_share = 25%,
+    threat_share => me.strength >= 2 * max(1, them.strength) ? 25% : 0,
+}

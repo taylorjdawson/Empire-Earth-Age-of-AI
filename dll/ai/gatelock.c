@@ -63,7 +63,7 @@
 #define GL_GATEWAY 0.6f   // on the gate's own tiles (a tile beside it: the archers posted behind a locked gate kept it open)
 #define GL_FLEE_T 8000
 #define GL_FLEEING 32
-internal struct { uint32_t t, want[GATE_LOCKS], peak_t[GATE_LOCKS], seen_t[GATE_LOCKS]; float peak[GATE_LOCKS]; unsigned locked, opened; } g_gtl[16];   // want: the last look that wanted g_gate_lock's shut
+internal struct { uint32_t t, want[GATE_LOCKS], peak_t[GATE_LOCKS], seen_t[GATE_LOCKS]; float peak[GATE_LOCKS]; unsigned locked, opened; } g_gtl[PLAYER_SLOTS];   // want: the last look that wanted g_gate_lock's shut
 // its middle piece, the two beside it; the middle of its tile, the way out. A gate's five pieces hang together (chain,
 // +0x1CC: the next, chained, +0x1D0: the one before) in the order the one end, the other end, the two beside the middle,
 // the middle - the last of the chain (0x602AF1; its orders set it and the two before it, 0x6031B9)
@@ -73,7 +73,7 @@ internal int wp_over(ee_unit *u);   // wallposts.c: it fires over a wall
 internal struct { float own, foe, flee, wash, inside; int nown, nfoe, nflee; } g_gl_look;
 internal struct {   // FLEEING IN: this look's candidates - its side's heroes and hurt outside, the enemy soldiers outside
     struct { ee_unit *u; float x, y, pow; uint8_t in, own, door; } c[GL_FLEEING]; int nc;
-    struct { float x, y; } e[64]; int ne;
+    struct { float x, y; } *e; int ne;
     int open;   // the look opened it for them
 } g_glf;   // the last look's strengths and soldiers, for the log
 internal int gl_gate_of(ee_unit *u, struct gl_gate *g) {   // u the middle one of a finished gate's five pieces
@@ -135,7 +135,7 @@ internal int gl_wants(ee_player *pl, const struct gl_gate *g, int idx, int k, ui
             foe += unit_power(u); g_gl_look.nfoe++;
             if (out && d < near_foe) near_foe = d;
             if (out && d <= GL_WASH_R) wash += unit_power(u);   // FLEEING IN: what would come in with them
-            if (out && g_glf.ne < 64) { g_glf.e[g_glf.ne].x = ux; g_glf.e[g_glf.ne++].y = uy; }
+            if (out && list_room(g_glf.e, g_glf.ne + 1)) { g_glf.e[g_glf.ne].x = ux; g_glf.e[g_glf.ne++].y = uy; }
             continue;
         }
         if (soldier && !wp_over(u)) { own += unit_power(u); g_gl_look.nown++; }   // what fires over a wall stays behind it (wallposts.c)
@@ -208,7 +208,7 @@ internal void gl_set(const struct gl_gate *g, int on) {   // the lock button's: 
     unit_set_gate_locked(g->m, (uint8_t)on); unit_set_gate_locked(g->a, (uint8_t)on); unit_set_gate_locked(g->b, (uint8_t)on);
 }
 internal void gate_lock_tick(ee_player *pl, unsigned idx, uint32_t now) {
-    if (idx >= 16 || (g_gtl[idx].t && now >= g_gtl[idx].t && now - g_gtl[idx].t < GL_EVERY)) return;
+    if (idx >= PLAYER_SLOTS || (g_gtl[idx].t && now >= g_gtl[idx].t && now - g_gtl[idx].t < GL_EVERY)) return;
     g_gtl[idx].t = now ? now : 1;
     uint8_t stands[GATE_LOCKS] = { 0 };
     FOR_PLAYER_UNITS(u, pl) {

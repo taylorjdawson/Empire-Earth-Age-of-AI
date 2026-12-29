@@ -6,11 +6,12 @@
 // first (at the target), a defend target's territory holds a share of its main force (SN_DEFEND).
 struct scen_target { ivec2 at; ee_unit *u; int area; uint8_t defend; };
 
-// its targets now: the live units' and the areas' (their tile from the area), up to max
+internal int wn_targets(int idx, struct scen_target *out, int max);   // wonders.c: an enemy's Wonder to bring down, its own side's to hold
+// its targets now: the live units' and the areas' (their tile from the area), up to max - and the Wonders', first
 internal int scen_targets(ee_player *pl, struct scen_target *out, int max) {
     ee_combat_mgr *cm = pl ? player_get_combat_mgr(pl) : NULL;
     if (!cm) return 0;
-    int k = 0;
+    int k = wn_targets(player_get_index(pl), out, max);
     for (int defend = 0; defend < 2; defend++) {
         int n = combat_mgr_target_count(cm, defend);
         for (int i = 0; i < n && k < max; i++) {
@@ -34,7 +35,7 @@ internal void cmd_scentarget(char *out, const char *args) {
     int p = 0, x = 0, y = 0, q = 0;
     char kind[16] = "";
     int n = sscanf(args, "%d %15s %d %d %d", &p, kind, &x, &y, &q);
-    ee_player *pl = n >= 1 && p > 0 && p < 16 ? player_at(p) : NULL;
+    ee_player *pl = n >= 1 && p > 0 && p < PLAYER_SLOTS ? player_at(p) : NULL;
     ee_combat_mgr *cm = pl ? player_get_combat_mgr(pl) : NULL;
     if (!cm || (n != 1 && n != 5) || (n == 5 && strcmp(kind, "attack") && strcmp(kind, "defend"))) { REPLY("error: scentarget P [attack|defend X Y Q]\n"); return; }
     if (n == 5) {

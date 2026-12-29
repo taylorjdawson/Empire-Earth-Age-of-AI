@@ -19,6 +19,7 @@
 #endif
 
 #include "base/lang.h"   // the C the code is written in: internal, PRINTF_LIKE
+#include "base/players.h"   // the players' numbers: PLAYERS_MAX, PLAYER_SLOTS (a table by player), pslot(), player_set
 #include "base/os.h"     // the operating system: locks, atomics, the clock, threads, files (Win32 itself on Windows)
 #include "base/detmath.h"   // sim_sinf, sim_powf ...: the same bits on every PC (OpenEE64; retail: the library)
 struct ustring;
@@ -33,17 +34,15 @@ struct ustring;
 #include "base/edits.c"           // an editor's unsaved .eeai texts in place of the files (ageofai_check's language server)
 #include "base/math.c"
 #include "base/vec.h"             // vec2, vec3, ivec2: positions and tiles as one value
+#include "base/list.h"            // list_add: a list that grows, for what is gathered from the map
 #include "base/overlay.c"         // the debug overlay's shapes: the AI's plans on the map (the own renderer draws them)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"   // taken whole: the dialogs use part of it, ageofai_config.exe the rest
-#include "ui/theme.c"             // Win32 controls in the game's look: the DLL's dialogs (engine/terrain_dialog.c)
-#include "ui/color_picker.c"      // the colour picker: the terrain colour dialog's, ageofai_config.exe's dialog of its own
-#pragma GCC diagnostic pop
+#include "ui/game_art.c"          // the game's own art, read from the player's Data\data.ssa: the map generator's, the rocks'
 #include "game/api/api.c"         // the game's code and objects: typed functions, data accessors, hooks (game/api/)
 #include "game/players.c"
 #include "game/neutral.c"    // the neutral stance: the game's 0 without an ally's privileges
 #include "game/tech.c"      // a tech node's children (kept differently by build)
 #include "game/random.c"
+#include "game/pic_clock.c"   // the time of what is drawn: the real one, or made picture by picture for a recording
 #include "voice/say.h"   // the AI's door to what it says (voice/)
 
 
@@ -55,6 +54,7 @@ internal void autotest_first_tick(ee_player *pl);
 internal void settings_apply(ee_player *pl);
 internal void econ_tick(ee_player *pl, uint32_t now);
 internal void persona_new_game(ee_setup *setup);
+internal void personas_game_start(void), personas_old_free(void), personas_loaded(void);   // voice/persona_set.c
 internal void modmsg_test_seen(int from, const uint8_t *data, int n);   // testcmd.c: `modmsg`'s messages arriving
 internal void scripts_new_game(ee_setup *setup);   // test/scripts.c
 #ifdef EE_MOD_NATIVE
@@ -68,11 +68,13 @@ internal void chat_new_game(void);
 internal void llm_new_game(void);
 internal void shipturns_new_game(void);   // engine/shiproute.c
 internal void collide_new_game(void);      // engine/collide.c
+internal void uc_remains_new_game(void);   // engine/collect_remains.c
 internal void groupmove_new_game(void);    // engine/groupmove.c
 internal void build_retry_new_game(void);  // engine/buildretry.c
+internal void work_places_new_game(void);  // engine/work_places.c
 internal void walls_new_game(void);        // engine/walls.c
 internal void editor_undo_new_game(void);  // engine/editor_undo.c
-internal int mapgen_editor_ask(ee_se_random_map *a);  // engine/mapgen_dialog.c: the editor's Create Map asks for the options
+internal int mapgen_editor_ask(ee_se_random_map *a);  // engine/mapgen_ask.c: the editor's Create Map asks for the options
 internal void editor_orders_hide(void);    // engine/editor_orders.c
 internal void units_first_new_game(void);  // engine/unitsfirst.c
 internal void danger_new_game(void);       // game/danger.c
@@ -137,6 +139,10 @@ internal void research_tick(ee_player *pl, uint32_t now);   // research.c: resea
 internal void exits_tick(ee_player *pl, uint32_t now);      // exits.c: a production building's way out kept clear
 internal void research_new_game(void);
 internal void research_install(void);   // research.c: the unit improvements
+internal void wonders_tick(ee_player *pl, uint32_t now);   // wonders.c: the enemies' Wonders, one to bring down
+internal void wonders_new_game(void);
+internal void wonder_build_tick(ee_player *pl, uint32_t now);   // wonder_build.c: its own Wonders
+internal void wonder_build_new_game(void);
 internal void stations_tick(ee_player *pl, uint32_t now);   // stations.c: the force by territory
 internal void teleporter_tick(ee_player *pl, uint32_t now, int builds);   // teleporter.c: Art of Conquest's Teleporter built and used
 internal void stations_new_game(void);
@@ -152,6 +158,7 @@ internal void returns_tick(ee_player *pl, uint32_t now);    // returns.c: what e
 internal void plans_tick(ee_player *pl, uint32_t now);      // plans.c: the strategy plan, picked and changed on the returns
 internal void plans_install(const char *autotest_ini);
 internal void airguard_new_game(void);
+internal void balloon_tick(ee_player *pl, uint32_t now);    // balloon.c: a balloon over the enemy's land
 internal void carriers_new_game(void);
 internal void holy_tick(ee_player *pl, uint32_t now);   // holy.c: priests and prophets
 internal void holy_new_game(void);
@@ -248,24 +255,26 @@ internal char __thiscall hook_assign_citizens(ee_resource_mgr *rm) {
 
 // the player each AI's personality and settings were applied to (reset by hook_game_start: the next game's player
 // can sit at the same address - its settings were skipped, a hard AI kept the game's cheat)
-internal void *g_settings_done[16];
+internal void *g_settings_done[PLAYER_SLOTS];
 // Called every AI tick; logs a heartbeat row per player every 10 s of game time. game: the game's own resource
 // manager update in its middle (hook_rm_update) - 0 from cp_update_own, the game's computer player off
+internal void work_lists_once(ee_player *pl);   // ai/econ.c, included below
 internal void rm_tick(ee_resource_mgr *rm, uint32_t now, int game);
 internal void __thiscall hook_rm_update(ee_resource_mgr *rm, uint32_t now) { rm_tick(rm, now, 1); }
 internal void rm_tick(ee_resource_mgr *rm, uint32_t now, int game) {
-    static uint32_t last[16];
-    static uint8_t dumped[16];   // bit0: 10 s snapshot taken, bit1: 60 s snapshot taken
+    static uint32_t last[PLAYER_SLOTS];
+    static uint8_t dumped[PLAYER_SLOTS];   // bit0: 10 s snapshot taken, bit1: 60 s snapshot taken
     ee_player *pl = resource_mgr_player(rm);
     g_grid_viewer = pl && !is_vanilla(pl) && honest_vision_on() ? pl : NULL;   // its turn: the others' foundations unseen (game/grid.c; honest_vision)
     if (pl) {
-        unsigned idx = (unsigned)player_get_index(pl) & 15;
+        unsigned idx = pslot(player_get_index(pl));
         ctl_note_player(pl);
         if (g_settings_done[idx] != pl) {   // the personality first: its style (ai_style=1) is part of the settings
             g_settings_done[idx] = pl;
             if (!is_vanilla(pl)) {
                 persona_assign(pl);
                 settings_apply(pl);
+                work_lists_once(pl);   // econ.c THE CITIZENS COUNTED TWICE AFTER A LOAD
             }
         }
         if (!is_vanilla(pl)) persona_tick(pl, idx, now);   // its title and civilization's name, every 10 s
@@ -274,7 +283,7 @@ internal void rm_tick(ee_resource_mgr *rm, uint32_t now, int game) {
 
         // Diagnostics: log the managers' one-time setup flags at game start. (An early theory blamed
         // them for the scenario bug - wrong; the real cause is the scenario flag, see hook_cp_update.)
-        static uint8_t fixed[16];
+        static uint8_t fixed[PLAYER_SLOTS];
         if (now >= 5000) fixed[idx] = 0;
         void *cm = resource_mgr_get_owner(rm);
         if (now < 2000 && !fixed[idx]) {
@@ -306,7 +315,7 @@ internal void rm_tick(ee_resource_mgr *rm, uint32_t now, int game) {
     if (pl && !is_vanilla(pl)) ai_selection_clear(pl);   // game/api/messages.c A COMPUTER PLAYER'S SELECTION EMPTIED (a save's too)
     if (pl && is_vanilla(pl)) vanilla_tick(pl, now);   // the game's own AI: only the mod's log lines (attack.c)
     else if (pl) { intel_tick(pl, now); econ_tick(pl, now); attack_tick(pl, now); landing_tick(pl, now); navy_tick(pl, now);
-                wf_tick(pl, now); army_plan_tick(pl, (unsigned)player_get_index(pl) & 15, now); }
+                wf_tick(pl, now); army_plan_tick(pl, pslot(player_get_index(pl)), now); }
     if (pl) ecolog_tick(pl, now);
     if (pl) cz_tick(pl, now);
     if (pl) am_tick(pl, now);
@@ -315,17 +324,19 @@ internal void rm_tick(ee_resource_mgr *rm, uint32_t now, int game) {
     if (pl) cover_tick(pl, now);
     if (pl) stage_tick(pl, now);
     if (pl) armies_tick(pl, now);
-    if (pl && !is_vanilla(pl)) gate_lock_tick(pl, (unsigned)player_get_index(pl) & 15, now);   // gatelock.c: its gates locked while an enemy stands before them
+    if (pl && !is_vanilla(pl)) gate_lock_tick(pl, pslot(player_get_index(pl)), now);   // gatelock.c: its gates locked while an enemy stands before them
     if (pl && !is_vanilla(pl)) garrison_tick(pl, now);
     if (pl && !is_vanilla(pl) && (game || player_ai_toggle(pl, SM_AIT_ATTACK))) airstrike_tick(pl, now);
     if (pl && !is_vanilla(pl) && (game || player_ai_toggle(pl, SM_AIT_ATTACK))) atomic_tick(pl, now);   // (after it: its picture of the anti-air)
     if (pl && !is_vanilla(pl) && !game) airguard_tick(pl, now);   // airguard.c: anti-air buildings and fighters (the game's computer player off)
+    if (pl && !is_vanilla(pl) && !game) balloon_tick(pl, now);   // balloon.c: a balloon over the enemy's land
     if (pl && !is_vanilla(pl) && !game) holy_tick(pl, now);   // holy.c: priests and prophets (the game's computer player off)
     if (pl && !is_vanilla(pl) && !game) heroes_tick(pl, now);   // heroes.c: strategists and warriors (the same)
     if (pl && !is_vanilla(pl)) returns_tick(pl, now);   // returns.c: what each kind of force kills and loses for what is fielded
     if (pl && !is_vanilla(pl)) plans_tick(pl, now);     // plans.c: the strategy plan
     if (pl && !is_vanilla(pl)) skirmish_tick(pl, now);
-    if (pl && !is_vanilla(pl)) tv_tick(pl, (unsigned)player_get_index(pl) & 15, now);
+    if (pl && !is_vanilla(pl)) wonders_tick(pl, now);   // before the territories and the stations, which read it
+    if (pl && !is_vanilla(pl)) tv_tick(pl, pslot(player_get_index(pl)), now);
     if (pl && !is_vanilla(pl) && !game) shelf_off_tick(pl, now);   // bunker.c: the citizens' shelf (the game's computer player off)
     if (pl && !is_vanilla(pl) && !game) citizens_safety(rm, 0);   // attack.c: back from raiders, out of an overrun base (the game's citizen assignment called it)
     // a scenario's AI toggles (player_ai_toggle; the game's own computer player tests its own the same way): Gather off -
@@ -337,12 +348,13 @@ internal void rm_tick(ee_resource_mgr *rm, uint32_t now, int game) {
     if (pl && !is_vanilla(pl) && !game && builds) founding_tick(pl, now);   // founding.c: after the explored map's count it reads, before the building it holds
     if (pl && !is_vanilla(pl) && !game && builds) build_tick(pl, rm, now);   // build.c: nor builds anything
     if (pl && !is_vanilla(pl) && !game && builds) creep_tick(pl, now);   // creep.c: towers laid at an enemy's buildings
+    if (pl && !is_vanilla(pl) && !game && builds) wonder_build_tick(pl, now);   // wonder_build.c: its own Wonders
     if (pl && !is_vanilla(pl) && !game) exits_tick(pl, now);   // exits.c: before research picks a building - a stuck one it skips
     if (pl && !is_vanilla(pl) && !game) research_tick(pl, now);   // research.c: nor researches, nor reaches an epoch
-    if (pl && !is_vanilla(pl) && !game) wall_posts_tick(pl, (unsigned)player_get_index(pl) & 15, now);   // wallposts.c: behind its walls, before the stations send them out
+    if (pl && !is_vanilla(pl) && !game) wall_posts_tick(pl, pslot(player_get_index(pl)), now);   // wallposts.c: behind its walls, before the stations send them out
     if (pl && !is_vanilla(pl) && !game) stations_tick(pl, now);   // stations.c: the soldiers by territory, in place of the one force
     if (pl && !is_vanilla(pl) && !game) teleporter_tick(pl, now, builds);   // teleporter.c: after the stations' look, whose marches it takes
-    if (pl && !is_vanilla(pl)) news_tick(pl, (unsigned)player_get_index(pl) & 15, now);   // news.c: its pushes and territories, for its lines
+    if (pl && !is_vanilla(pl)) news_tick(pl, pslot(player_get_index(pl)), now);   // news.c: its pushes and territories, for its lines
     if (pl && (game || is_vanilla(pl) || builds)) expand_tick(pl, now);
     if (pl && !is_vanilla(pl) && !game) storm_tick(pl, now);   // storms.c: last, its order the one a ship in a storm carries out
     if (pl) tw_tick(pl, now);
@@ -432,6 +444,7 @@ internal int unit_types_load(void);   // unitnames.c
 internal void crash_box_again(void);   // engine/crash_box.c
 internal void day_night_new_game(int mode);   // engine/day_night.c
 internal void game_ai_new_game(int mode, int loading);   // ai/econ.c: the game's computer player in a scenario
+internal void game_rules_new_game(int mode, const ee_setup *setup, int loading);   // engine/game_rules.c: the Age of AI variant's rules
 internal void civ_powers_new_game(int mode, int loading);   // engine/civ_powers.c: AoC's civilization powers in a skirmish
 internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, void *p2) {
     char *name = (char *)string_text(setup_map_name_at(setup));   // the UString's characters
@@ -447,7 +460,7 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
             for (int k = 0; k < 32; k++) fprintf(g_log, "%s%02x", (k & 3) ? "" : " ", ((uint8_t *)setup)[o + k]);
             fputc('\n', g_log);
         }
-        for (int i = 0; i < 16; i++) {   // the slot's name: a UString (string_text: its characters)
+        for (int i = 0; i < (int)setup_slots(); i++) {   // the slot's name: a UString (string_text: its characters)
             const char *pn = string_text(setup_slot_name_at(setup_slot_at(setup, i)));
             fprintf(g_log, "# setup slot %d type=%d name=\"%s\"\n", i, setup_slot_get_type(setup_slot_at(setup, i)), pn ? pn : "");
         }
@@ -480,7 +493,9 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #ifdef EE_MOD_NATIVE
     game_synced_personalities();   // the game's own (the host's in multiplayer), before anything plans with them
 #endif
+    personas_game_start();   // a saved game's personalities go with it: the files' again (the save below may bring its own)
     scripts_new_game(setup);   // a test's scripts: their game.setup blocks choose for the planning below
+    personas_old_free();
     persona_new_game(setup);   // personalities and their colours, before the game creates the players
     if (!g_set.vanilla_compatible) {   // (vanilla_compatible: a PC without the mod knows no such message)
         mod_msg_register();        // the mod's own message (game/api/messages.c), on every PC before a message can come
@@ -500,8 +515,10 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
     aim_new_game();
     shipturns_new_game();
     collide_new_game();
+    uc_remains_new_game();   // engine/collect_remains.c: a load's wrecks not yet put in let go
     groupmove_new_game();
     build_retry_new_game();
+    work_places_new_game();
     walls_new_game();
     os_atomic_inc(&g_game_starts);
     editor_undo_new_game();
@@ -527,6 +544,8 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
     armies_new_game(mode == 2);
     garrison_new_game();
     territories_new_game();
+    wonders_new_game();
+    wonder_build_new_game();
     watch_new_game();
     work_new_game();
     explore_new_game();
@@ -559,11 +578,13 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
     counter_fire_new_game();
     sites_new_game();
     int sim = !g_set.vanilla_compatible;   // (vanilla_compatible: the game's own)
+    if (sim) game_rules_new_game(mode, setup, 1);
     if (sim) civ_powers_new_game(mode, 1);   // civ_powers.c: the same - a saved game's from its file
     if (sim) game_ai_new_game(mode, 1);   // econ.c: the game's computer player in a scenario (game_ai_scenarios) - a save's from its file:
-    if (mode == 2) { persist_load(name); takeover_loaded(); }   // a saved game: the mod's state from its .ageofai file
+    if (mode == 2) { persist_load(name); personas_loaded(); takeover_loaded(); }   // a saved game: the mod's state from its .ageofai file
     if (sim) game_ai_new_game(mode, 0);
     if (sim) civ_powers_new_game(mode, 0);
+    if (sim) game_rules_new_game(mode, setup, 0);   // ... in force before the world is made: its units' hit points
     char r = game_state_start(state, setup, p2);
     day_night_new_game(setup_get_mode(setup));   // a random map's light at its first step (a test's random map: mode 0 now)
     // counted again once the new world is there: the render thread can draw the old one between the load's steps and
@@ -613,11 +634,16 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #include "ai/contact.c"   // FIRST CONTACT: who has met whom (no diplomacy between strangers)
 #include "voice/persona.c"
 #include "voice/texts.c"
+#include "voice/persona_set.c"   // the personalities in a saved game, and read again from their files
 #include "ai/memory.c"   // the AIs' memory: their opinions of the players, made of events
 #include "ai/diplo.c"
 #include "ai/regard.c"   // how each AI sees each player: protector, threat, prey ... (strength, opinion, trust)
 #include "ai/treaty.c"
 #include "ai/trade.c"
+#include "ai/vassals.c"   // VASSALS FOLLOW THEIR LORD: its wars and peaces are theirs
+#include "ai/haggle.c"   // HAGGLING: hints instead of prices, annoyance by bad offers, the AI's counter-offers
+#include "ai/quiet.c"    // A QUIET WAR: no demands where nobody fights - peace offered there, protection at peace
+#include "ai/mediate.c"  // PEACE BETWEEN OTHERS: a player's peace with one who is not in the treaty, both asked
 #include "game_script/relations.c"
 #include "game_script/units.c"
 #include "game_script/texfix.c"   // texfix.eeai
@@ -643,9 +669,15 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #include "ai/watch.c"         // its own ground out of its sight: patrols' patches (stations.c), watch towers' places (build.c)
 #include "ai/clearing.c"      // clearing ground: buildings no longer of use taken down where a wanted one finds no spot (build.c)
 #include "ai/build.c"         // building by territory: fields, a Settlement and a tower by every mine - the same
+#include "ai/landclaim.c"     // THE CLAIM ON ANOTHER'S MINE: no mine left to settle, so it wants a neighbour's - said, traded for, demanded
+#include "ai/friendly.c"      // FRIENDLY FIRE: losses to an ally, a lord, a vassal or one at peace protested against
+#include "ai/trespass.c"      // THE TRESPASSER TOLD: soldiers at peace on an AI's ground warned off, then an ultimatum
+#include "ai/scheme.c"        // THE SCHEME: a war on one at peace prepared in secret - army, towers, a Barracks by the border
+#include "ai/deeds.c"         // what an AI does of its own accord: its personality's on_second, and the deeds it asks for there
 #include "ai/research.c"      // research by rank: the Town Center's, University's and Hospital's, the fielded lines', the epoch, the rest
 #include "ai/exits.c"         // the exits: a production building's way out kept clear of the AI's idle units
 #include "ai/scen_targets.c"   // a scenario's attack and defend targets (the trigger Modify AI Military Target)
+#include "ai/wonders.c"       // the answer to enemy Wonders: one of them brought down before they win the game
 #include "ai/explore.c"       // exploring what it hasn't explored: the food search, the base scout, the scouts' goals
 #include "ai/founding.c"      // the founding: no town, citizens aboard or on foot - the sea and the lands explored for a place before the town
 #include "ai/stations.c"      // the force by territory: stations by the shares, giving, pushes, scouts
@@ -661,9 +693,11 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #include "ai/atomic.c"        // the atomic bombers: a blast worth its price, none of its own side in it, a way it survives
 #include "ai/atomic_mass.c"   // ... and many of them in together at what stands behind guns
 #include "ai/airguard.c"      // the air guard: anti-air buildings and fighters while the game's computer player is off
+#include "ai/balloon.c"       // the balloon: a look at the enemy's land from the air - the airports above all
 #include "ai/wingmen.c"       // the wingmen: a bombers' wing's escort - pure fighters over its position, at the enemy's aircraft
 #include "ai/carriers.c"      // the carriers: behind the fleets, their planes at enemy aircraft and ships (navy.c NR_CARR)
 #include "ai/returns.c"       // the returns: what each kind of force kills and loses for what it fields (the strategy plans' step 1)
+#include "ai/wonder_build.c"  // its own Wonders: for what they give, and to win by them
 #include "ai/plans.c"         // the strategy plans: the levers by the plan, picked by the leanings and changed on the returns
 #include "ai/holy.c"          // priests and prophets while the game's computer player is off
 #include "ai/heroes.c"        // strategists and warriors, the same
@@ -687,12 +721,16 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #include "engine/mp_block.c"   // [general] multiplayer: the main menu's Multiplayer button
 #include "engine/mp_settings.c"   // a multiplayer game: every PC's mod and settings alike before the host's Start
 #include "engine/day_night.c"   // [display] skirmish_day_night, skirmish_start_hour
+#include "engine/clear_game.c"   // the quit holds off the scenario editor's simulation before the communications go
+#include "engine/ship_masts.c"   // a ship's model taken apart: its hull, its masts with their rigging
+#include "engine/ground_climate.c"   // the map's climate and rock, kept and saved: the cliffs' rock and frost by them
 #include "engine/display.c"
 #include "engine/quake_shake.c"    // an earthquake shakes the view, not the camera ([camera] quake_shake)
 #include "engine/crash_box.c"   // [general] crash_dialog: a crash stays open in a box, a memory dump of it
 #include "engine/hold_profile.c"
 #include "engine/playername.c"
 #include "engine/sound.c"
+#include "engine/area_effects.c"   // the area effects' list: looked through and made again in turns
 #include "engine/music_guard.c"   // the music thread's segment lookup checked: a freed segment state is left alone
 #include "engine/stat_graphs.c"
 #include "engine/select.c"
@@ -700,8 +738,10 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #include "engine/shiproute.c"
 #include "engine/turns.c"
 #include "engine/collide.c"
+#include "engine/meat.c"
 #include "engine/groupmove.c"
 #include "engine/buildretry.c"
+#include "engine/work_places.c"   // a click on a silo or a mine: only as many citizens as it has places for
 #include "engine/unitsfirst.c"
 #include "engine/herds.c"         // the pipe's and scripts' herds: the map's animals into herds (their AI: walking, breeding)
 #include "engine/herd_area.c"     // a herd's area set to its animals' before each of its turns ([patches] herd_area)
@@ -726,16 +766,24 @@ internal char __thiscall hook_game_start(ee_game_state *state, ee_setup *setup, 
 #include "engine/game_strings.c"    // the mod's words for numbers of the game's language file
 #include "engine/terrain_cliffs.c"
 #include "engine/terrain_palette.c"
-#include "engine/game_dialog.c"     // a dialog of the mod's over the game, in its look
-#include "engine/terrain_dialog.c"
+#include "engine/terrain_dialog.c"   // the terrain colour screen's type (its screen: screens/terrain_colour.c)
 #include "engine/terrain_filter.c"
 #include "engine/map_file.c"
+#include "engine/setup_rows.c"     // the skirmish setup: 16 players, and the last one's players again
 #include "engine/mapgen.c"         // the mod's own map types in the game's list, their maps made here whole
+#include "engine/game_rules.c"     // the mod's own game variant, its rules ([game_rules])
 #include "engine/map_sizes.c"      // map sizes past Gigantic in the game's lists
-#include "engine/mapgen_dialog.c"  // the mod's map type's options asked for in the editor, its preview
+#include "engine/mapgen_ask.c"     // the mod's map type's options asked for, in the editor and on the game setup screen
 #include "engine/mapgen_button.c"  // ... and on the game setup screen: its options button
 #include "voice/llm.c"
+#include "screens/screen.c"      // what the mod's own screens are made of: their controls, scale, scrolling columns
 #include "screens/diplomacy.c"   // the mod's own diplomacy screen
+#include "screens/options.c"     // a screen of options: a section's keys in rows
+#include "screens/map_options.c" // the Age of AI map's options with their preview
+#include "screens/rule_options.c"   // the Age of AI game variant's rules
+#include "screens/colour_pick.c"    // the colour screens' picker: square, hues, fields, the colours used last
+#include "screens/terrain_colour.c" // the scenario editor's terrain colours: a type of the map's own
+#include "screens/player_colour.c"  // the setup's colour square: the player's own colour
 #include "test/testcmd.c"
 #include "test/testopp.c"
 #include "test/fleetmove.c"
@@ -799,9 +847,9 @@ internal void game_path(const char *v, char *out, int cap) {   // absolute, or r
 // building, half of them dead by minute 45. The economy was the game's whole: who works where and what is built.
 // OFF by default all the same, by his call - the slate he asked for; aoai_enabled=0 is the AI as it was.
 internal int cp_update_own(ee_player *pl, uint32_t now) {
-    static uint8_t told[16];
-    static uint32_t seen[16];
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    static uint8_t told[PLAYER_SLOTS];
+    static uint32_t seen[PLAYER_SLOTS];
+    unsigned idx = pslot(player_get_index(pl));
     if (now < seen[idx]) told[idx] = 0;   // a new game
     seen[idx] = now;
     if (GAME_AI(idx) || !player_get_first_update_done(pl) || is_out(pl)) return 0;
@@ -819,11 +867,12 @@ internal int cp_update_own(ee_player *pl, uint32_t now) {
 internal void ai_step_end(void) {
     uint32_t now = game_time();
     civ_powers_step();   // engine/civ_powers.c: the powers out of the players' civilizations, once they are there
+    game_rules_step();   // engine/game_rules.c: the units a rule leaves out, their techs switched off once the trees are there
     energy_walls_step();   // engine/energy_walls.c: each second, the space walls without their field given it
     build_menu_step();   // engine/build_menu.c: the space buildings' buttons two rows up, once they are there
     type_fixes_step();   // engine/type_fixes.c: the Robotic Farm's slope rule, once the types are there
     wall_next_step();   // ai/defence.c ALONG THE WALL: the wall builders noted this step sent on to the next piece
-    for (unsigned i = 1; i < game_player_count() && i < 16; i++) {
+    for (unsigned i = 1; i < game_player_count() && i < PLAYER_SLOTS; i++) {
         ee_player *pl = game_players()[i];
         if (!pl || is_out(pl) || GAME_AI(i)) continue;
         explore_step(pl, now);
@@ -883,6 +932,9 @@ internal void x_host_install(void) {
     g_x_host.field_set = persona_field_set;
     g_x_host.value_kind = XK_PLAYER;
     g_x_host.get = x_obj_get;
+    g_x_host.deed = x_is_deed;
+    g_x_host.named_row = x_named_row;
+    g_x_host.row_cell = x_row_cell;
     g_ini_eval = x_const_eval;
     g_ini_eval_vec2 = x_const_vec2;
 }
@@ -967,6 +1019,7 @@ internal void install(HMODULE self) {
         config_ai_dir();
         os_sprintf(g_log_path, "%sageofai_log.csv", dir);
         os_sprintf(g_notice_path, "%sageofai_notices.txt", dir);
+        os_sprintf(g_sr_path, "%sskirmish.ini", dir);
         if (!g_set.enabled) {
             FILE *f = os_fopen(g_log_path, "a");
             if (f) { fputs("# eeaimod: switched off in ageofai.ini (enabled=0) - nothing installed\n", f); fclose(f); }
@@ -1047,7 +1100,7 @@ internal void install(HMODULE self) {
                     g_auto.quit_minutes, os_command_line());
         if (g_vanilla_mask) {
             fprintf(g_log, "# vanilla: players");
-            for (int i = 1; i < 16; i++) if (is_vanilla_idx(i)) fprintf(g_log, " %d", i);
+            for (int i = 1; i < PLAYER_SLOTS; i++) if (is_vanilla_idx(i)) fprintf(g_log, " %d", i);
             fprintf(g_log, " play the game's own AI (difficulty %d, cheat %d; -1: as the others)\n", g_rm.v_difficulty, g_rm.v_cheat);
         }
         fflush(g_log);
@@ -1078,6 +1131,7 @@ internal void install(HMODULE self) {
     teleporter_install(g_autotest ? g_ini : NULL);
     build_install();
     airguard_install(g_autotest ? g_ini : NULL);
+    balloon_install(g_autotest ? g_ini : NULL);
     plans_install(g_autotest ? g_ini : NULL);
     skirmish_install(g_autotest ? g_ini : NULL);
     spoils_install();
@@ -1102,6 +1156,7 @@ internal void install(HMODULE self) {
     g_mps_persona_hash = persona_files_hash;
     mps_install();        // every PC's mod and settings alike in a multiplayer game (mp_settings.c)
     day_night_install();  // a random map's day and night (day_night.c)
+    clear_game_install();   // a quit from the scenario editor (clear_game.c)
     if (sim) damage_install();   // the difficulty's damage (damage.c)
     pop_limit_install();   // the setup screen's population steps (pop_limit.c)
     display_install(g_autotest ? g_ini : NULL);
@@ -1110,6 +1165,7 @@ internal void install(HMODULE self) {
     quake_shake_install();
     sound_install();
     music_guard_install();
+    area_effects_install();
     stat_graphs_install();
     select_install();   // the selection message's packer (big_selection off: the game's) - with vanilla_compatible
                         // too: the game's own select and add messages, unpacked by an unmodded game without a limit
@@ -1117,9 +1173,11 @@ internal void install(HMODULE self) {
     if (sim) godmode_install();   // (it hooks the selection messages' execution)
     turns_install();   // before ship_turns: it finds the models by their slot 7, which ship_turns replaces
     collide_install();
+    if (sim) meat_install();
     groupmove_install();
     if (sim) g_build_done_also = wall_built_by;   // ai/defence.c ALONG THE WALL: an AI's wall builder noted, sent on at the step's end
     build_retry_install();
+    work_places_install();
     players_install();   // a computer player the game deletes out of g_players (the pipe runs in the menus too)
     units_first_install();
     if (sim) shiproute_install(g_autotest ? g_ini : NULL);   // also the naval step's guard
@@ -1154,8 +1212,14 @@ internal void install(HMODULE self) {
     if (sim) {
         if (g_log) fprintf(g_log, "# messages: the mod's own kind %s\n", mod_msg_install() ? "put in after the game's table is filled (hooked)" : "- the table's fill NOT hooked: only from a game's start on");
         mapgen_install();
+        game_rules_install();
         mapgen_button_install();
+        map_options_install();
+        rule_options_install();
+        sr_colour_install();
+        player_colour_install();
     }
+    terrain_colour_install();
     if (!g_set.vanilla_compatible) neutral_install(g_log);
     diplomacy_screen_install();
     map_sizes_install();

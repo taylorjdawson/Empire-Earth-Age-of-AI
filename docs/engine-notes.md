@@ -149,7 +149,7 @@ second time - the guard above misses that (its count is 1, not 0). Fixed in dll/
 the pool after the pop is not made a member. The call-off itself (0x454B90 per subgroup: vf71 send home, 0x455C90,
 vf26 members and route released, vf12, the group's reference) frees nothing twice on its own.
 
-A unit's tile changes through 0x616F9D (thiscall(unit, x, y, link), 10 calls; spec EEComplexUnit.set_tile): its map cell by y * size + x (map +0x1816D4; none past the square, no crash there), then - link set, x changed - EEWorld vf5 0x5310B3 places it again in the world's x-sorted unit list, walking from its old neighbours by its tile x; an x past every unit's ends the walk with no node and the link 0x628D34 reads NULL+8 at 0x628D6F (the address of the double-freed unit above, by another way). The player's game, 594.7 min: a holder letting its units out (EEUCTransport vf64 0x60A2ED -> 0x5EEAE8 -> the placing 0x5F043B -> 0x616F9D); not reproduced in three replays. dll/engine/offmap.c: a tile off the map (not (-10000, -10000), the game's own for a unit taken off it) is the nearest on it, the unit's position too, logged with the caller (tests/probes/offmap.eeai, the pipe's `offmap x y`).
+A unit's tile changes through 0x616F9D (thiscall(unit, x, y, link), 10 calls; spec EEComplexUnit.set_tile): its map cell by y * size + x (map +0x1816D4; none past the square, no crash there), then - link set, x changed - EEWorld vf5 0x5310B3 places it again in the world's x-sorted unit list, walking from its old neighbours by its tile x; an x past every unit's ends it at the last one. A unit out of the list (its node {NULL, NULL}) has no neighbours to start from: the link 0x628D34 gets NULL and reads NULL+8 at 0x628D6F (the address of the double-freed unit above, by another way) - seen 2026-12-20 as an AI let soldiers out of a Fortress, dll/engine/offmap.c links such a unit in again first and tells it (`# notice:`). The player's game, 594.7 min: a holder letting its units out (EEUCTransport vf64 0x60A2ED -> 0x5EEAE8 -> the placing 0x5F043B -> 0x616F9D); not reproduced in three replays. dll/engine/offmap.c: a tile off the map (not (-10000, -10000), the game's own for a unit taken off it) is the nearest on it, the unit's position too, logged with the caller (tests/probes/offmap.eeai, the pipe's `offmap x y`).
 
 ### Ranged attacks and projectiles (dll/engine/aim.c)
 
@@ -328,7 +328,19 @@ A unit's tile changes through 0x616F9D (thiscall(unit, x, y, link), 10 calls; sp
     in state 15001. Its circle test (vf15) has a damage branch for a big unit running into a small enemy, only
     while [0x918E7C] & 2 - a counter EEMToggleCollisionDetection (0x4BF54B, a debug message) cycles, 0 in play.
     Land sizes (+0x244): citizen 0.3, infantry 0.5, war elephant 0.65, mechs 0.7, tanks 1.0 - a diameter in the
-    circle test. `land_collide`: circles of it, resources left out, units at work passed as the game does.
+    circle test. `land_collide`: circles of it, resources left out, a unit at work (on its way
+    to it too) and everyone else pass each other, also two at the same work (the game's test stops those: hunters at
+    a carcass walled it off). Gatherers standing at their work part (uc_work_apart), within the game's reach: the
+    gather goal's ResourceInRange (0xFA9: 0x6111BE, 0x6315B7) wants the distance to the resource's middle (a tree's
+    and a mine's: its tile's, they have no position) under 0.71 x (0.071 + the larger of the two sizes, a tree's 1,
+    + the citizen's size), a field (type 42) by the tile; beyond it GatherResource goes back to PrepareToMove.
+    Builders and repairers part too, each within its own tile: the build goal's RepairSiteInRange (0xFAE, 0x60BC54)
+    wants the unit's tile (+0x1C, +0x20) among the building's ring tiles (its type's vf 0x44 lists them); once at
+    work (RepairBuilding) the script asks it no more, so the tile is the safe bound, not a need.
+    PrepareToMove asks the gather goal's GetDestination (0x60F76D), and that a free place beside the resource
+    (0x63286B): of an animal, its meat too, eight points round it (0x63234D), each taken while a living unit stands
+    there. None free: the goal's site becomes the citizen's next resource (0x5FF50C) or NULL, and the citizen goes
+    idle; a mine or a bush without a free place is kept. meat.c gives the meat back.
 - **Circling a waypoint:** the tick steers straight at the front waypoint, with no look further on, and arrival wants
   it within the type's +0x474 on its own tile: a waypoint off to the side within the turning circle (radius v / w)
   can't be hit, the unit overshoots, steers back and circles it. The player's Hammerheads at 5.65 tiles/s (the
@@ -427,6 +439,12 @@ A unit's tile changes through 0x616F9D (thiscall(unit, x, y, link), 10 calls; sp
   the step length follows - the game runs as fast in real time, in more, shorter steps. The constructor's 120 is tuned
   to 44 before the first tick; in long test games (turbo, 8 at a time) it went to 124 at a moment of its own in each
   run - a different simulation from there (dll/test/autotest.c holds it at 44 in test runs).
+- Between steps the loop calls EEPhysics vf7 (Idle, 0x546C3B, AoC 0x55305A): with the free camera on (0x91986C, the
+  scenario editor) it drains the turn messages (0x5470B0) under the world's write lock even though no game runs, and
+  bumps EEServer +0x10 without checking that the server exists. The quit (EEClearGame 0x535FCC, WinMain's after its loop)
+  waits only for +0x2C (running, clear in the editor) before it deletes the server outside the lock: Alt+F4 in the
+  editor crashed at 0x5471F8 reading NULL+0x10 (2026-12-26). engine/clear_game.c marks the quit under the lock after
+  the call before the delete (0x53603E, the preloader's wait), and its Idle drains only while no quit is marked.
 
 ## Network messages
 
@@ -600,7 +618,7 @@ docs/testing.md "Multiplayer test games") does by hand, 2026-10-27:
   honest_vision); the mod's call-offs now skip that offer (g_in_calloff): groups 5 -> 0 and 15 -> 0, no crash.
 - **Idle loaded transports are unloaded** by the game's unit code (0x483E10: cargo, no order or a finished one,
   0x42C49A at 0x483E24 finds land next to it -> EEUGUnloadTransport at its own tile). A landing's transports are
-  excluded (hook at 0x483E24) and wait on open water. Another unload source: 0x445AAD (attack subgroup code).
+  excluded (hook at 0x483E24) and wait on open water, so are those with the citizens of an AI without a town. Another unload source: 0x445AAD (attack subgroup code).
 - **Building types** (local/games/ee/data/db/converteroutput.log, "Object(value):N ... Name:b  ..."): Barracks 34, Town Center 35, Dock 36,
   House 37, Temple 39, Capitol 41, Settlement 43, Archery Range 54, University 60, Hospital 62, Siege Factory 63,
   Stable 64, Navy Yard 65, Airport 66, Tank Factory 68, Cyber Factory 69, Fortress 672; towers 47, 461-466.
@@ -710,6 +728,31 @@ docs/testing.md "Multiplayer test games") does by hand, 2026-10-27:
   prints nothing and exits 3 on the intact scripts as well, so it is of no use as it is. The game itself says nothing
   about a broken .rmv: a pasted path after `#define (Is2Players, ...)` in Common Conditions.rmv made every
   two-player random map end during map generation (exit 3).
+
+## Game variants (Standard, Tournament, the mod's)
+
+- **A variant is one record** of dbgamevariant.dat (3 of 0x114 bytes, the same file in both builds), in memory an
+  EEGameVariant (spec/game/game.cs: its fields with both variants' values) in the vector game.game_variants; the
+  setup's variant (+0x3E8) is its index: 0 Scenarios, 1 Tournament, 2 Standard. No code asks for the number: every
+  reader takes the world's variant's record. Prices (epochs 0x5BD5D2, a set's types 0x5BE8B4), gathering, earthquakes
+  and the Town Centers' morale read it as they need it; the hit points are worked out once, when the world is made or a
+  save loaded (type HP x (1 + the set's factor)).
+- **An index past the list** becomes 0 in the setup's copy (0x524B8F) and in the save's reader: a save or a kept setup
+  of the mod's variant still opens without the mod, as Scenarios (every factor 1, the Standard earthquakes).
+- **The mod's variant** (2026-12-19, engine/game_rules.c) is a fourth record, 3, its name a made-up string number the
+  language hook answers (engine/game_strings.c), filled from [game_rules] before each game's start. The setup screen's
+  list fills itself with every selectable record. One set of types has a price factor per record: the Wonders' here,
+  the towers' goes through the price function's vtable slot. Checked 2026-12-19 by the sync trace, Plains, 3 AIs, seed
+  and game_seed 101, 15 minutes: the default rules play Standard's game step for step, Tournament's rules Tournament's
+  (runs of one and the same game part now and then: Standard's own at 145.6 s).
+- **Units a rule leaves out** (2026-12-19, rule_priests, rule_prophets): the unit's tech and the ones only for it get
+  EETechTreeNode.disabled in every player's tree (game_rules.c game_rules_step; the ids: spec/game/tech.cs holy_tech).
+  vf1 refuses such a tech to everyone: no button in the panel, no order, none for the computer players. The Temple's
+  range techs go with the prophets: its area keeps out calamities, conversions are the University's. The AI builds no
+  Temple when neither unit is in the game, only a first one without prophets (priority.c type_in_game).
+- **A tech effect's record** (dbeffects.dat, 2000) is 0x44 bytes in the 2017 update and 0x58 in Art of Conquest, the
+  fields the mod reads at the same offsets. Until 2026-12-19 the mod stepped 0x44 in both: in AoC every effect but the
+  first was read from the middle of another.
 
 ## Random maps
 
@@ -885,14 +928,14 @@ Read 2026-11-24 (spec/game/random_map.cs; the mod's own types: dll/engine/mapgen
   126 - 153 of its mines went unlaid - an AI of a 116-tile map without forage near stood at 11 people. Since then a
   wider ring 2 from them, then anywhere free in it: no forage short, 2 - 4 mines (the log's "short of their own
   still"). How much of its own is an option since 2026-11-28 (map_start_resources, in a group "Resources" with the
-  mines; the options' dialog's "every start keeps its own" line gone with it): first none / one / two, the same day
+  mines; the options' "every start keeps its own" line gone with it): first none / one / two, the same day
   the game's own levels (the player: "one and two is to simple i guess, and dosnt replicate what the game does") -
   Nothing, 1 Food, 2 Food 1 Gold & Iron, 2 Food 2 Gold & Iron 1 Stone (the default: the above with one stone mine
   less), 2 Food 3 Gold & Iron 2 Stone (the game's island start); food the forage patches, the grove, two more
   forests and the herd at every level but Nothing. On a 220-tile map of 4 starts (seed 5) the map's gold / iron /
   stone mines 4/5/2, 4/5/2, 6/7/2, 10/11/6, 14/15/10, none short. The dropdowns 140 units wide for the German
   "2 Nahrung, 2 Gold & Eisen, 1 Stein" (the dialog 450, 794 pixels at 9 points): game_dialog_points fits the font
-  to the window's width too now (800 x 600). Since 2026-11-29 six rows of a group "Starting resources" instead (the
+  to the window's width too now (800 x 600; the dialog a game screen since 2026-12-18, game_dialog.c gone 2026-12-21). Since 2026-11-29 six rows of a group "Starting resources" instead (the
   player: "split starting resources into forages, gold, iron and stone rows, herds and starting trees too, it can
   go into its own group"): map_start_forage, _gold, _iron, _stone, _herds, _forests, each none - four (the values'
   words the digits, English for every language), default 2 2 2 1 1 3 - the maps of the default level, pixel for pixel
@@ -1278,13 +1321,17 @@ Read 2026-11-24 (spec/game/random_map.cs; the mod's own types: dll/engine/mapgen
   the ball dragged follows the mouse, the wheel as far as it turned, the knots a row's height; a row the band's
   edge cuts shown cut (a window region of the part within it, md_cut) - PrintWindow draws a child whole whatever
   its region, so a capture shows it uncut: GetWindowRgnBox says what the screen shows. The dialog at most 85 % of
-  the game's window high (the player: "in the games menu its taking the whole screen height alredy"). The scenario
-  editor's Create Map with the type chosen opens a dialog with them
-  first (dll/engine/mapgen_dialog.c, from the hook of EESEACreateRandomMap.run - its map_type +0x10 the type's index):
-  OK makes the map and writes the choices into ageofai.ini (a test: its own ini's [autotest]), Cancel makes none. A
+  the game's window high (the player: "in the games menu its taking the whole screen height alredy"). Since
+  2026-12-17 the options are a screen of the game's own interface instead of that dialog (dll/screens/map_options.c over
+  options.c, of the diplomacy screen's parts), the groups and the folding kept. The menus draw only what changed, over the last
+  picture (a game draws the world under its interface each frame): the screen marks all it has as changed every
+  frame, its ground opaque. The scenario editor's Create Map with the type chosen opens it
+  first (dll/engine/mapgen_ask.c, from the hook of EESEACreateRandomMap.run - its map_type +0x10 the type's index):
+  no map then, OK queues the same action again, which makes it, and writes the choices into ageofai.ini (a test: its
+  own ini's [autotest]), Cancel makes none. A
   multiplayer game plays the host's (below). The log: `# mapgen: "Age of
-  AI" options: ...` before each map, `# mapgen: the options' dialog ...` after the dialog.
-- **Its preview** (the player 2026-11-25): the dialog shows the map beside the options, made anew at each change
+  AI" options: ...` before each map, `# mapgen: the options' screen ...` after the screen.
+- **Its preview** (the player 2026-11-25): the screen shows the map beside the options, made anew at each change
   (dll/engine/mapgen.c mapgen_preview: 15 ms on 150 tiles a side, 95 ms on 440). The generator's steps run with no
   game's map (g->map NULL): heights, textures, objects into its own arrays, no units, no ground scatter - and the
   game's tile kinds by its own rules, since the walks, the fords and the free tiles depend on them: water deep below
@@ -1292,7 +1339,7 @@ Read 2026-11-24 (spec/game/random_map.cs; the mod's own types: dll/engine/mapgen
   as the game runs it, once per run of one cliff type in a row: a tile whose highest corner is a step up and whose
   corners differ by 1.5 steps (less 0.0001) is a cliff and gives its 2 x 2 block (x - 1 .. x, y - 1 .. y) the type's
   textures; then a tile of the run with 3 of its block off the map or of that type's textures so far is one too. In
-  the editor the dialog has the map's size from the Create Map action (its map_scale +0xC), the seed it will use
+  the editor the screen has the map's size from the Create Map action (its map_scale +0xC), the seed it will use
   (the ui's seed, drawn by the panel before; New seed draws another, which the map then takes) and the scenario's
   players (editor.world_player_count, 0x918E8C: the Players screen's count + 1 - before Create Map runs the game's 17
   slots all look alike). Checked on four maps of 150 - 440 tiles: every lake, river, mine and forest as the preview
@@ -1303,7 +1350,7 @@ Read 2026-11-24 (spec/game/random_map.cs; the mod's own types: dll/engine/mapgen
   white.
 - **On the game setup screen** (2026-11-26, dll/engine/mapgen_button.c): with "Age of AI" chosen in the map type
   list an "Options" button shows beside it - the list narrower, its text box too (the list's SetLocation keeps the
-  box's width) - and opens the dialog for the setup's map size and players; its seed an example, "play this map" keeps
+  box's width) - and opens the options for the setup's map size and players; its seed an example, "play this map" keeps
   it for the next game's map (mapgen.c g_mg_keep; the game's own seed for everything else). Hidden on a PC that
   joined a multiplayer game: the host's options are the game's. The screen is built from the UI database, which taught how a control of
   one's own gets onto it: a form keeps its controls in an array by index (UIForm.controls, as long as the database
@@ -1315,6 +1362,26 @@ Read 2026-11-24 (spec/game/random_map.cs; the mod's own types: dll/engine/mapgen
   black box with yellow text. The list has its event only after setup_screen_refresh (0x5CACB8, on the serving PC):
   the button is made there, after the game's own; during the activation's event the form's arrays are still being
   filled. In Art of Conquest the same (its addresses by port_addrs.py).
+- **The setup screen's players** (2026-12-16, dll/engine/setup_rows.c; the player: "the skirmish setup screen doesn't
+  remember players, citizen count or selected color, also, can you extend it from 8 to 16 possible players?"). The
+  screen's form (26, from dbuicontrols.dat) has the controls of 16 rows, 30 pixels apart (type list 30 + i, its text
+  46 + i, team 62 + i, colour button 78 + i, citizens 126 + i); the code that brings a row up to date hides each
+  control from row 8 on by a `cmp eax, 8` of its own (11 places: spec setup.site_row_*). A single-player setup has
+  them patched to 16 (spec setup.slots), a multiplayer lobby back to 8: its chat lies over the rows from the 12th on.
+  The game's player numbers start at 1 (0 is nature), so the 16th player is number 16, and the game's own tables by
+  player hold 17. The mod's held 16 (0 .. 15, `& 15` the index) until 2026-12-18, so the setup stopped at 15 at first;
+  now they are PLAYER_SLOTS long (dll/base/players.h: PLAYERS_MAX 16 + nature, `pslot(i)` the index, `player_set` a
+  set of them) and a save of before has its blocks copied over (persist_layout.py ERAS). Remembered: at Start the
+  game writes the map and the options into its settings (0x52BC48), never the slots; a new setup's seating (the
+  server's connection handler 0x4C26FF) gives each slot its default colour, citizens and team and closes all from the
+  third on. So Start writes the slots of a single-player random map into `ageofai\skirmish.ini` and the next setup's
+  first refresh after the seating puts them back. A row's type text is picked only when its list is made anew
+  (spec setup.row_lists: cleared for each row put back, else it went on saying Closed). The game's map scripts have
+  numbers for 2 to 8 players: on the island types' Tiny and Small maps (Medium with 15) a ninth start found no land,
+  all 11 tries failed, and the game played the bare map - everybody had lost at once. Now from the third try on the
+  water between the islands and the starts' distances from the edge and the middle shrink (map_sizes.c ms_more_room;
+  more than 8 players only, so a seed's map for up to 8 stays), and a map all 11 tries failed on is asked for again
+  with the next seed (mapgen.c hook_random_map_create).
 - **The preview's map is the game's**: a map's corners are the diamond with u and v within half the side and one
   more (read from a game's map: row 0 of 150 tiles has 74 .. 76); with half alone the editor's previews matched by
   luck of their deep water, a game's map parted from its preview now and then.
@@ -1503,7 +1570,10 @@ conditions, 162 states with their ids) were dumped by a helper, not kept in the 
   longer be built (0x555710). Nothing converts what is finished later: an AI build queue entry naming the old type
   (its queue holds {type, x, y}) is laid out as the old type. defence.c: upgraded_type (placement) and
   upgrade_stragglers (every 30 s). Tower line 47, 461-466; walls 467-472; gates 473, 454, 444, 443, 442, 294.
-- Spending: EEComputerPlayer::vf45 0x43F53D (pay a unit/building/tech; skips record +0x4C epoch 0..13) -> vf46
+- Spending: EEComputerPlayer::vf45 0x43F53D (pay a unit/building/tech; skips record +0x4C epoch 0..13: a computer player's
+  epochs are free, its check vf32 0x431502 passes them whatever the stock is; the mod's AIs pay since 2026-12-19, econ.c
+  hook_pay THE EPOCHS ARE PAID; an epoch's research time, EETechTreeEpoch::vf4 0x5BD685, is half the data's for a computer
+  player - the mod's get a human's, econ.c hook_epoch_time) -> vf46
   0x43F526 (stock[type] -= amount). Units and research are paid from the production queue 0x5E8908, buildings
   from 0x62EF8A. AddResource (vf18) is income only.
 - Resource zones (player+0xB50, map-wide, shared by all players, 0x28 bytes, +0x18 active for this AI, +8 vector
@@ -1746,6 +1816,10 @@ sort or units (scenario's / all) differ from those it built for (+0x12C / +0x130
   a colour changed mid-game shows there only for new dots - 0x515404 rebuilds them all (its only caller the
   editor's player dialog, 0x5665A4). 0x4D063F maps an rgb back to an index, 0 (blue) when none matches - only
   0x52E7C8 uses it, refilling the setup slots after a load.
+  Entries 17-31 hold the players' own colours since 2026-12-21 (game/players.c OWN COLOURS): a setup slot's colour
+  may be one of them, the setup screen's square (the row's update, 0x5CC14A: game_color_rgb of the slot's colour)
+  and the game start show it with no other change; the lobby's arrows (EEUIELEInc/DecChangeColor +0xC: the colour
+  stepped from) take any index, the server too - the mod's OK sets one by the Dec event from one past it.
 
 ## Exe builds
 

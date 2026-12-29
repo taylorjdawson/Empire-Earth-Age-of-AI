@@ -1,15 +1,17 @@
 // INTEL: what an AI knows about its enemies. Included by eeaimod.c after landing.c.
 //
-// [ai_base] honest_vision (default 1): the AIs see every unit of the human everywhere (a floor of 1 in their slots of
-// the visibility count - engine-notes.md). 0: the mod uses that as the game has it. 1: an AI knows what a human in
-// its place would - the user: "planning ahead, assuming the enemy has towers and a defence army before I ever saw his
-// base, knowing that the huge army I saw 5 minutes ago didn't just disappear because I can't see it now":
-// - seen now: the count above the floor every unit of that owner carries (least count over its units, per viewer -
-//   measured every 3 s, so no assumption about where the floor comes from);
+// [ai_base] honest_vision (default 1): 0: the mod takes whatever stands on ground an AI has explored for seen. 1: an AI
+// knows what a human in its place would - the user: "planning ahead, assuming the enemy has towers and a defence army
+// before I ever saw his base, knowing that the huge army I saw 5 minutes ago didn't just disappear because I can't see
+// it now":
+// - seen now: the unit's tile in its sight, the game's count (attack.c seen_by);
 // - memory: every enemy unit seen, with tile, hit points, attack and time; buildings stay known until their spot is
 //   looked at again and they are gone; soldiers, ships and aircraft count for 10 minutes at the last place seen
-//   (moved on when that place is looked at and they are not there - still in the army estimate);
-// - looked at: per 6x6-tile cell the last time a unit of the AI or an ally was within 8 tiles;
+//   (moved on when that place is looked at and they are not there - still in the army estimate). As many as there are
+//   (1024 an AI until 2026-12-19, the oldest forgotten then: past minute 150 of a big game, at once with a Library of
+//   Alexandria);
+// - looked at: the tile in its sight, by whatever shows it (its and its allies' units, the Library's and the Pharos'
+//   sight); per 6x6-tile cell the last time its middle was;
 // - assumptions: a place not looked at for 3 minutes is assumed held by a quarter of the army it remembers.
 // - REVEALED ATTACKERS (with honest_vision; a key of its own, reveal_attackers, until 2026-11-27): an enemy unit that
 //   is hitting one of the AI's own units (its last attacker, unit +0x1DC - the game drops it when the attack goal no
@@ -25,7 +27,6 @@
 //   shooters' spots feed airstrike.c.
 // The systems ask through seen_by (attack.c), intel_soldiers, intel_army, intel_looked_ago - with 0 those give the
 // game's view (nothing remembered, everything looked at now), so every system works under both.
-#define INTEL_REC 1024
 #define INTEL_CELL 6
 #define INTEL_NC (600 / INTEL_CELL + 1)   // the map up to 600 tiles (150 until 2026-10-20: on Large / Huge maps, up to ~330 tiles, everything beyond 150 counted as never looked at - landing.c assumed every beach there held)
 // kind 0 building, 1 soldier, 2 ship, 3 aircraft, 4 other; id the unit's serial (0 with no unit). EVERY TABLE HERE GOES
@@ -33,13 +34,16 @@
 // address took over its record, or was remembered, on one PC and not on another; a serial is never another unit's)
 struct intel_rec { ee_unit *u; int id, owner, type, kind, x, y, hp; float att; uint32_t t; };
 #define INTEL_REVEAL 512
+// serials (open addressing, cap a power of two, a quarter full at most), each with a number of its own
+struct id_map { int *id, *v; unsigned cap; };
 internal struct intel {
-    struct intel_rec r[INTEL_REC]; int n;
-    int known[4096];                     // buildings remembered: their serials (open addressing)
+    struct intel_rec *r; int n, cap;
+    struct id_map known;                 // buildings remembered
+    struct id_map moving;                // the soldiers, ships, aircraft and the rest it remembers (HONEST INTELLIGENCE FILES); not saved
     uint32_t looked[INTEL_NC][INTEL_NC];
     uint32_t now, last;
     unsigned seen_now, dropped, moved;
-} g_intel[16];
+} g_intel[PLAYER_SLOTS];
 
 // reveal_attackers, not saved: what hits its units at the last scan (open addressing by serial), the same as a list -
 // where each stood, how far from the unit it hit, a building or not (airstrike.c: the shooters) -, revealed so (summed)
@@ -47,32 +51,125 @@ internal struct {
     int u[INTEL_REVEAL];
     struct { ivec2 at; short d, bld, gun; } sh[INTEL_REVEAL / 2]; int nsh;
     unsigned n;
-} g_rev[16];
+} g_rev[PLAYER_SLOTS];
 internal int g_intel_seed;   // a saved game without the AIs' memories: they start remembering the buildings of their enemies
-// honest_intel (below): the enemy soldiers, ships and aircraft each AI remembers, by serial (open addressing) - rebuilt
-// with the memory at each look, not saved (a save's records come without their units)
-#define HIF_MEM 2048
-internal int g_hif_mem[16][HIF_MEM];
-
-internal void intel_new_game(int from_save) { memset(g_intel, 0, sizeof g_intel); memset(g_rev, 0, sizeof g_rev); memset(g_hif_mem, 0, sizeof g_hif_mem); g_intel_seed = from_save; }
+internal unsigned intel_hash(int id) { return (unsigned)id * 2654435761u; }
+// emptied, with room for n; 0 without memory (then it holds nothing)
+internal int id_map_reset(struct id_map *m, int n) {
+    unsigned cap = m->cap ? m->cap : 4096;
+    while (cap < 4u * (unsigned)n) cap *= 2;
+    if (cap != m->cap) {
+        free(m->id); free(m->v);
+        m->id = malloc(cap * sizeof *m->id); m->v = malloc(cap * sizeof *m->v);
+        m->cap = m->id && m->v ? cap : 0;
+        if (!m->cap) { free(m->id); free(m->v); m->id = m->v = NULL; return 0; }
+    }
+    memset(m->id, 0, m->cap * sizeof *m->id);
+    return 1;
+}
+internal void id_map_put(struct id_map *m, int id, int v) {
+    if (!m->cap || !id) return;
+    unsigned h = intel_hash(id) & (m->cap - 1);
+    while (m->id[h] && m->id[h] != id) h = (h + 1) & (m->cap - 1);
+    m->id[h] = id; m->v[h] = v;
+}
+internal int id_map_get(const struct id_map *m, int id) {   // -1: not in it
+    if (!m->cap || !id) return -1;
+    for (unsigned h = intel_hash(id) & (m->cap - 1); m->id[h]; h = (h + 1) & (m->cap - 1)) if (m->id[h] == id) return m->v[h];
+    return -1;
+}
+// a record more, empty; NULL without memory
+internal struct intel_rec *intel_more(struct intel *in) {
+    if (in->n == in->cap) {
+        int cap = in->cap ? 2 * in->cap : 1024;
+        struct intel_rec *r = realloc(in->r, (size_t)cap * sizeof *r);
+        if (!r) return NULL;
+        in->r = r; in->cap = cap;
+    }
+    memset(&in->r[in->n], 0, sizeof *in->r);
+    return &in->r[in->n++];
+}
+internal void intel_clear(struct intel *in) {
+    free(in->r); free(in->known.id); free(in->known.v); free(in->moving.id); free(in->moving.v);
+    memset(in, 0, sizeof *in);
+}
+internal void intel_new_game(int from_save) {
+    for (int p = 0; p < PLAYER_SLOTS; p++) intel_clear(&g_intel[p]);
+    memset(g_rev, 0, sizeof g_rev);
+    g_intel_seed = from_save;
+}
+// SAVED (persist.c, block g_intel): {INTEL_SAVED, INTEL_NC, the players' slots}, then each player's: {n, now, last, seen_now,
+// dropped, moved}, its cells looked at, its n records - without units and serials, which are the session's (intel_tick
+// finds the buildings again). A save made before 2026-12-19 holds the table as it was: 1024 records an AI
+#define INTEL_SAVED 0x32544E49u
+struct intel_saved { int owner, type, kind, x, y, hp; float att; uint32_t t; };
+struct intel_before { struct intel_rec r[1024]; int n, known[4096]; uint32_t looked[INTEL_NC][INTEL_NC], now, last; unsigned seen_now, dropped, moved; };
+internal uint8_t *intel_save(uint32_t *size) {
+    size_t n = 3 * 4;
+    for (int p = 0; p < PLAYER_SLOTS; p++) n += 6 * 4 + sizeof g_intel[p].looked + (size_t)g_intel[p].n * sizeof(struct intel_saved);
+    uint8_t *b = malloc(n), *o = b;
+    *size = b ? (uint32_t)n : 0;
+    if (!b) return NULL;
+    uint32_t head[3] = { INTEL_SAVED, INTEL_NC, PLAYER_SLOTS };
+    memcpy(o, head, sizeof head); o += sizeof head;
+    for (int p = 0; p < PLAYER_SLOTS; p++) {
+        const struct intel *in = &g_intel[p];
+        uint32_t h[6] = { (uint32_t)in->n, in->now, in->last, in->seen_now, in->dropped, in->moved };
+        memcpy(o, h, sizeof h); o += sizeof h;
+        memcpy(o, in->looked, sizeof in->looked); o += sizeof in->looked;
+        for (int k = 0; k < in->n; k++) {
+            const struct intel_rec *e = &in->r[k];
+            struct intel_saved q = { e->owner, e->type, e->kind, e->x, e->y, e->hp, e->att, e->t };
+            memcpy(o, &q, sizeof q); o += sizeof q;
+        }
+    }
+    return b;
+}
+internal void intel_load(const uint8_t *b, uint32_t size) {
+    uint32_t head[3] = { 0 };
+    for (int p = 0; p < PLAYER_SLOTS; p++) intel_clear(&g_intel[p]);
+    if (size >= sizeof head) memcpy(head, b, sizeof head);
+    if (head[0] != INTEL_SAVED) {   // as it was before
+        struct intel_before *w = size == sizeof *w * PLAYER_SLOTS || size == sizeof *w * 16 ? malloc(sizeof *w) : NULL;
+        if (g_log) fprintf(g_log, "# intel: the save's memories are %s\n", w ? "of 1024 records an AI - taken over" : "of another format - left out");
+        for (unsigned p = 0; w && p < size / sizeof *w && p < PLAYER_SLOTS; p++) {
+            struct intel *in = &g_intel[p];
+            memcpy(w, b + p * sizeof *w, sizeof *w);
+            for (int k = 0; k < w->n && k < 1024; k++) { struct intel_rec *e = intel_more(in); if (e) *e = w->r[k]; }
+            memcpy(in->looked, w->looked, sizeof in->looked);
+            in->now = w->now; in->last = w->last; in->seen_now = w->seen_now; in->dropped = w->dropped; in->moved = w->moved;
+        }
+        free(w);
+        return;
+    }
+    if (head[1] != INTEL_NC) return;
+    const uint8_t *o = b + sizeof head, *end = b + size;
+    for (unsigned p = 0; p < head[2] && p < PLAYER_SLOTS; p++) {
+        struct intel *in = &g_intel[p];
+        uint32_t h[6];
+        if ((size_t)(end - o) < sizeof h + sizeof in->looked) return;
+        memcpy(h, o, sizeof h); o += sizeof h;
+        memcpy(in->looked, o, sizeof in->looked); o += sizeof in->looked;
+        if ((size_t)(end - o) / sizeof(struct intel_saved) < h[0]) return;
+        in->now = h[1]; in->last = h[2]; in->seen_now = h[3]; in->dropped = h[4]; in->moved = h[5];
+        for (uint32_t k = 0; k < h[0]; k++, o += sizeof(struct intel_saved)) {
+            struct intel_saved q;
+            struct intel_rec *e = intel_more(in);
+            if (!e) break;
+            memcpy(&q, o, sizeof q);
+            *e = (struct intel_rec){ NULL, 0, q.owner, q.type, q.kind, q.x, q.y, q.hp, q.att, q.t };
+        }
+    }
+}
 internal void intel_loaded(void) {   // the memories came with the save: their unit pointers are of the old session
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < PLAYER_SLOTS; p++) {
         struct intel *in = &g_intel[p];
         if (in->n) g_intel_seed = 0;
         for (int k = 0; k < in->n; k++) { in->r[k].u = NULL; in->r[k].id = 0; }
-        memset(in->known, 0, sizeof in->known);
+        id_map_reset(&in->known, 0); id_map_reset(&in->moving, 0);
     }
-    memset(g_hif_mem, 0, sizeof g_hif_mem);
 }
-
-internal unsigned intel_hash(int id) { return ((unsigned)id * 2654435761u) & 4095; }
-internal int intel_remembers(ee_player *pl, ee_unit *u) {
-    struct intel *in = &g_intel[(unsigned)player_get_index(pl) & 15];
-    int id = unit_get_serial(u);
-    for (unsigned h = intel_hash(id), k = 0; k < 4096 && in->known[h]; h = (h + 1) & 4095, k++)
-        if (in->known[h] == id) return 1;
-    return 0;
-}
+internal int intel_remembers(ee_player *pl, ee_unit *u) { return id_map_get(&g_intel[pslot(player_get_index(pl))].known, unit_get_serial(u)) >= 0; }
 // a field gun: siege, artillery, the medieval field weapons (the ballista: "the group killer", the player), the
 // cannons - what shells a force from where it can't answer, in every age (airstrike.c's shooters, skirmish.c)
 internal int sh_gun(ee_unit_type *td) {
@@ -80,7 +177,7 @@ internal int sh_gun(ee_unit_type *td) {
     return td && unit_type_get_class_id(td) == CLS_LAND && (is_siege(unit_type_get_id(td)) || f == KIND_ARTILLERY || f == KIND_MEDIEVAL_FIELD_WEAPON || f == KIND_MACHINES || f == KIND_SIEGE);
 }
 internal int intel_revealed(unsigned pi, ee_unit *u) {
-    if (pi >= 16 || !u) return 0;
+    if (pi >= PLAYER_SLOTS || !u) return 0;
     int *rev = g_rev[pi].u, id = unit_get_serial(u);
     for (unsigned h = intel_hash(id) & (INTEL_REVEAL - 1); rev[h]; h = (h + 1) & (INTEL_REVEAL - 1))
         if (rev[h] == id) return 1;
@@ -96,7 +193,7 @@ internal int intel_kind(ee_unit_type *td) {
 }
 // ms since a unit of pl or an ally was near (x, y); 0 with honest_vision off (the game's view: everything at once)
 internal uint32_t intel_looked_ago(ee_player *pl, int x, int y) {
-    struct intel *in = &g_intel[(unsigned)player_get_index(pl) & 15];
+    struct intel *in = &g_intel[pslot(player_get_index(pl))];
     if (!g_honest_vision) return 0;
     int cx = x / INTEL_CELL, cy = y / INTEL_CELL;
     if (cx < 0 || cy < 0 || cx >= INTEL_NC || cy >= INTEL_NC) return 0xFFFFFFFFu;
@@ -105,7 +202,7 @@ internal uint32_t intel_looked_ago(ee_player *pl, int x, int y) {
 // soldiers (and siege) remembered within r tiles of (x, y) and not seen now, seen within the last 5 minutes: hit
 // points and attack summed, how many. Nothing with honest_vision off (all of them are seen)
 internal void intel_soldiers(ee_player *pl, int x, int y, int r, float *hp, float *att, float *pw, int *n) {
-    struct intel *in = &g_intel[(unsigned)player_get_index(pl) & 15];
+    struct intel *in = &g_intel[pslot(player_get_index(pl))];
     if (!g_honest_vision) return;
     for (int k = 0; k < in->n; k++) {
         struct intel_rec *e = &in->r[k];
@@ -117,7 +214,7 @@ internal void intel_soldiers(ee_player *pl, int x, int y, int r, float *hp, floa
 }
 // the enemy army it knows of: soldiers seen within 10 minutes (seen now included), summed
 internal void intel_army(ee_player *pl, float *hp, float *att, float *pw, int *n) {
-    struct intel *in = &g_intel[(unsigned)player_get_index(pl) & 15];
+    struct intel *in = &g_intel[pslot(player_get_index(pl))];
     for (int k = 0; k < in->n; k++)
         if (in->r[k].kind == 1 && in->now - in->r[k].t <= 600000) {
             *hp += (float)in->r[k].hp; *att += in->r[k].att; (*n)++;
@@ -131,8 +228,8 @@ internal void intel_army(ee_player *pl, float *hp, float *att, float *pw, int *n
 // unit list, no fog (docs/engine-notes.md "The intelligence files see everything"): the unit types its unit selector
 // trains counters to (army.c FILL trains from those requests), the strength by domain and the known area its attacks
 // pick their target by, its clusters of the player's units. For a mod AI with honest_vision the walk's hit-point test
-// (ai_managers.c patch_intel_file_hp) also leaves out an enemy unit the AI neither sees now (seen_by: its sight above
-// the floor, a building it has seen, a unit hitting its own) nor remembers (a soldier, ship or aircraft of its memory:
+// (ai_managers.c patch_intel_file_hp) also leaves out an enemy unit the AI neither sees now (seen_by: in its sight,
+// a building it has seen, a unit hitting its own) nor remembers (a soldier, ship or aircraft of its memory:
 // 10 minutes); an ally's file and its own stay whole. The known area the game seeds with the walk's first unit, known
 // or not, is set back to the empty area and seeded by the first unit counted. Left: a remembered unit counts where it
 // is now, not where it was seen (the file reads the unit) - in the known area and the clusters only.
@@ -142,18 +239,13 @@ internal void intel_army(ee_player *pl, float *hp, float *att, float *pw, int *n
 // On by the rule (the AI at its strongest without cheating): what it costs is a few soldiers in the field.
 internal uintptr_t g_hif_skip;   // the walk's next unit (the jle's target)
 internal struct { ee_intel_file *f; int seeded; } g_hif_walk;
-internal struct { unsigned known, all, walks; } g_hif_n[16][16];   // [AI][player]: the last walk's units counted, alive; walks
-internal int hif_remembers(int ai, ee_unit *u) {
-    int *m = g_hif_mem[ai & 15], id = unit_get_serial(u);
-    for (unsigned h = intel_hash(id) & (HIF_MEM - 1), k = 0; k < HIF_MEM && m[h]; h = (h + 1) & (HIF_MEM - 1), k++)
-        if (m[h] == id) return 1;
-    return 0;
-}
+internal struct { unsigned known, all, walks; } g_hif_n[PLAYER_SLOTS][PLAYER_SLOTS];   // [AI][player]: the last walk's units counted, alive; walks
+internal int hif_remembers(int ai, ee_unit *u) { return id_map_get(&g_intel[pslot(ai)].moving, unit_get_serial(u)) >= 0; }
 // the walk's test of unit u (alive: the game's hit-point test) in the file f of computer player cp: 1 counts it
 __attribute__((used)) int __cdecl hif_counts(ee_player *cp, ee_intel_file *f, ee_unit *u, int alive) {
     ee_player *o = f ? intel_file_get_player(f) : NULL;
     int ai = cp ? player_get_index(cp) : -1, op = o ? player_get_index(o) : -1;
-    if (ai <= 0 || ai >= 16 || op < 0 || op >= 16 || g_players[ai] != cp || is_vanilla(cp) || !g_honest_vision
+    if (ai <= 0 || ai >= PLAYER_SLOTS || op < 0 || op >= PLAYER_SLOTS || g_players[ai] != cp || is_vanilla(cp) || !g_honest_vision
         || !u || !is_enemy(cp, o)) return alive;
     if (player_get_units(o) == u) {   // BASIC: the game's own walk, at its list's head - the walk's start: the known area as the file's reset leaves it, for the first unit counted
         g_hif_walk.f = f; g_hif_walk.seeded = 0;
@@ -196,12 +288,12 @@ __attribute__((naked, used)) void hif_thunk(void) {
             "jmp *_g_hif_skip");
 }
 internal void hif_log(unsigned pi, uint32_t now) {   // once a game minute in tests: what each file on an enemy holds
-    static uint32_t t[16];
+    static uint32_t t[PLAYER_SLOTS];
     if (!g_log || !g_autotest || !g_hif_skip || (t[pi] && now >= t[pi] && now - t[pi] < 60000)) return;
     t[pi] = now ? now : 1;
     char line[512]; int n = 0;
     line[0] = 0;
-    for (int o = 0; o < 16 && n < (int)sizeof line - 64; o++)
+    for (int o = 0; o < PLAYER_SLOTS && n < (int)sizeof line - 64; o++)
         if (g_hif_n[pi][o].walks) n += snprintf(line + n, sizeof line - (size_t)n, " P%d %u of %u (%u walks)", o, g_hif_n[pi][o].known, g_hif_n[pi][o].all, g_hif_n[pi][o].walks);
     if (n) fprintf(g_log, "# intel: P%u at %.1f min, the game's files on its enemies - units counted of the living:%s\n", pi, now / 60000.0, line);
 }
@@ -211,14 +303,11 @@ struct intel_scan {
     // every unit, in the grid's order (the simulation's: the same in every run of a game), and their serials sorted for
     // intel_live (a record's unit is read only when its serial is in there - by address, a new unit at a dead one's
     // address passed for it, and whether one did was each PC's allocator's). The records are made in
-    // the grid's order: in the address order (until 2026-10-22) the memory's order, so the float sums over it and which
-    // record a full memory drops, followed the heap - which differs between two runs of the same game, more so under load
-    // Both lists grow with the units (6000 and 3000 until 2026-11-21: past them a remembered building was taken for
-    // gone - not live - and an ally's eye looked at nothing); cut: a list that could not grow, nothing is gone for not
-    // being in it then
-    int nlive, cap_live, ne, cap_eye, cut; ee_unit **live; int *by_id;
-    uint16_t floor[16]; int fseen[16];
-    ivec2 *eye;                          // eyes: its and its allies' units
+    // the grid's order: in the address order (until 2026-10-22) the memory's order, so the float sums over it followed
+    // the heap - which differs between two runs of the same game, more so under load
+    // The list grows with the units (6000 until 2026-11-21: past them a remembered building was taken for gone - not
+    // live); cut: it could not grow, nothing is gone for not being in it then
+    int nlive, cap_live, cut; ee_unit **live; int *by_id;
     int nat; ee_unit *at[INTEL_REVEAL / 2]; short at_d[INTEL_REVEAL / 2];   // reveal_attackers: enemy units hitting its own, from how far
 };
 internal void intel_unit(ee_unit *u, void *ctx) {
@@ -226,7 +315,7 @@ internal void intel_unit(ee_unit *u, void *ctx) {
     ee_player *o = unit_get_owner(u);
     if (!o || !unit_alive(u) || !unit_on_map(u)) return;
     int oi = player_get_index(o);
-    if (oi <= 0 || oi >= 16) return;
+    if (oi <= 0 || oi >= PLAYER_SLOTS) return;
     if (s->nlive == s->cap_live) {
         int cap = s->cap_live ? 2 * s->cap_live : 8192;
         ee_unit **nl = realloc(s->live, (size_t)cap * sizeof *nl);
@@ -243,33 +332,18 @@ internal void intel_unit(ee_unit *u, void *ctx) {
             s->at[s->nat++] = a;
         }
     }
-    if (!is_enemy(s->pl, o)) {
-        if (s->ne == s->cap_eye) {
-            int cap = s->cap_eye ? 2 * s->cap_eye : 4096;
-            ivec2 *ne = realloc(s->eye, (size_t)cap * sizeof *ne);
-            if (ne) { s->eye = ne; s->cap_eye = cap; }
-        }
-        if (s->ne < s->cap_eye) s->eye[s->ne++] = unit_get_tile(u);
-        return;
-    }
-    ee_unit_vis *v = unit_get_vis(u);
-    uint16_t *vis = v ? unit_vis_get_seen(v) : NULL;
-    unsigned c = vis ? sight_count(vis[s->pi]) : 0;
-    if (!s->fseen[oi] || c < s->floor[oi]) { s->floor[oi] = (uint16_t)c; s->fseen[oi] = 1; }
 }
 internal int intel_live(struct intel_scan *s, int id) {   // ter_int_cmp: serials are positive, the difference fits
     return id && sim_bsearch(&id, s->by_id, (size_t)s->nlive, sizeof *s->by_id, ter_int_cmp) != NULL;
 }
 internal void intel_tick(ee_player *pl, uint32_t now) {
-    unsigned pi = (unsigned)player_get_index(pl) & 15;
+    unsigned pi = pslot(player_get_index(pl));
     struct intel *in = &g_intel[pi];
-    if (now < in->now) memset(in, 0, sizeof *in);   // a new game
+    if (now < in->now) intel_clear(in);   // a new game
     if (!g_honest_vision || (in->now && now - in->now < 3000)) return;
     static struct intel_scan s;
-    s.pl = pl; s.pi = pi; s.nlive = 0; s.ne = 0; s.nat = 0; s.cut = 0;
-    memset(s.floor, 0, sizeof s.floor); memset(s.fseen, 0, sizeof s.fseen);
+    s.pl = pl; s.pi = pi; s.nlive = 0; s.nat = 0; s.cut = 0;
     grid_each(intel_unit, &s);
-    for (int o = 0; o < 16; o++) g_vis_floor[pi][o] = s.fseen[o] ? s.floor[o] : 0;
     if (s.nlive) {   // the lists are made at the first unit
         for (int k = 0; k < s.nlive; k++) s.by_id[k] = unit_get_serial(s.live[k]);
         sim_sort(s.by_id, (size_t)s.nlive, sizeof *s.by_id, ter_int_cmp);
@@ -289,63 +363,61 @@ internal void intel_tick(ee_player *pl, uint32_t now) {
         g_rev[pi].sh[g_rev[pi].nsh].gun = (short)sh_gun(unit_get_type_data(s.at[k]));
         g_rev[pi].sh[g_rev[pi].nsh++].bld = class_is_building(fam);
     }
-    static uint32_t rev_log[16];
+    static uint32_t rev_log[PLAYER_SLOTS];
     if (g_log && now / 600000 != rev_log[pi] / 600000)
         fprintf(g_log, "# intel: P%u at %u min: %u revealed hitting its units (summed over its 3-s scans)\n", pi, now / 60000, g_rev[pi].n);
     rev_log[pi] = now;
     // looked at now
-    for (int e = 0; e < s.ne; e++)
-        for (int cx = (s.eye[e].x - 8) / INTEL_CELL; cx <= (s.eye[e].x + 8) / INTEL_CELL; cx++)
-            for (int cy = (s.eye[e].y - 8) / INTEL_CELL; cy <= (s.eye[e].y + 8) / INTEL_CELL; cy++) {
-                if (cx < 0 || cy < 0 || cx >= INTEL_NC || cy >= INTEL_NC) continue;
-                ivec2 mid = iv2(cx * INTEL_CELL + INTEL_CELL / 2, cy * INTEL_CELL + INTEL_CELL / 2);   // the cell's
-                if (ivec2_dist2(mid, s.eye[e]) <= 64) in->looked[cx][cy] = now;
-            }
+    int size = game_map() ? (int)map_get_size(game_map()) : 0;
+    for (int cx = 0; cx < INTEL_NC && cx * INTEL_CELL + INTEL_CELL / 2 < size; cx++)
+        for (int cy = 0; cy < INTEL_NC && cy * INTEL_CELL + INTEL_CELL / 2 < size; cy++)
+            if (tile_in_sight(map_tile_at(cx * INTEL_CELL + INTEL_CELL / 2, cy * INTEL_CELL + INTEL_CELL / 2), pi)) in->looked[cx][cy] = now;
     // a saved game without memories (made before honest_vision, or without the mod): the buildings of its enemies, as
     // a human loading the game sees them on the explored map. Records without a unit (restored from a save): buildings
     // matched to the one standing at that spot
     int seed = g_intel_seed && now > 60000 && !in->n;
-    for (int k = 0; k < s.nlive; k++) {
+    static int *lost, lost_cap;   // the buildings' records without a unit
+    int nlost = 0;
+    if (lost_cap < in->n) { int *q = realloc(lost, (size_t)in->cap * sizeof *q); if (q) { lost = q; lost_cap = in->cap; } }
+    for (int k = 0; k < in->n && nlost < lost_cap; k++) if (!in->r[k].u && in->r[k].kind == 0) lost[nlost++] = k;
+    for (int k = 0; k < s.nlive && (seed || nlost); k++) {
         ee_unit *u = s.live[k];
         ee_unit_type *td = unit_get_type_data(u);
         ee_player *o = unit_get_owner(u);
         if (!is_enemy(pl, o) || intel_kind(td) != 0) continue;
-        int x = unit_get_x(u), y = unit_get_y(u), t = unit_type_get_id(td), oi = player_get_index(o) & 15;
-        if (seed && in->n < INTEL_REC) {
-            struct intel_rec *e = &in->r[in->n++];
+        int x = unit_get_x(u), y = unit_get_y(u), t = unit_type_get_id(td), oi = pslot(player_get_index(o));
+        if (seed) {
+            struct intel_rec *e = intel_more(in);
+            if (!e) break;
             float r, a = 0;
             defence_stats(u, &r, &a);
             e->u = u; e->id = unit_get_serial(u); e->owner = oi; e->type = t; e->kind = 0; e->x = x; e->y = y;
             e->hp = unit_get_hp(u); e->att = a; e->t = now;
             continue;
         }
-        for (int j = 0; j < in->n; j++)
-            if (!in->r[j].u && in->r[j].kind == 0 && in->r[j].x == x && in->r[j].y == y && in->r[j].type == t && in->r[j].owner == oi) {
-                in->r[j].u = u; in->r[j].id = unit_get_serial(u);
-                break;
-            }
+        for (int j = 0; j < nlost; j++) {
+            struct intel_rec *e = &in->r[lost[j]];
+            if (e->u || e->x != x || e->y != y || e->type != t || e->owner != oi) continue;
+            e->u = u; e->id = unit_get_serial(u);
+            break;
+        }
     }
     if (seed && g_log) fprintf(g_log, "# intel: P%u at %.1f min: a save without memories - remembers %d buildings of its enemies\n", pi, now / 60000.0, in->n);
     // what it sees now: into the memory
+    static struct id_map at;   // its records by serial
+    id_map_reset(&at, in->n + s.nlive);
+    for (int k = 0; k < in->n; k++) id_map_put(&at, in->r[k].id, k);
     in->seen_now = 0;
     for (int k = 0; k < s.nlive; k++) {
         ee_unit *u = s.live[k];
         ee_player *o = unit_get_owner(u);
         if (!is_enemy(pl, o)) continue;
-        ee_unit_vis *v = unit_get_vis(u);
-        uint16_t *vis = v ? unit_vis_get_seen(v) : NULL;
-        int oi = player_get_index(o) & 15;
-        if (!vis || (sight_count(vis[pi]) <= g_vis_floor[pi][oi] && !intel_revealed(pi, u))) continue;
+        if (!unit_in_sight(u, pi) && !intel_revealed(pi, u)) continue;
         in->seen_now++;
-        int j = 0, id = unit_get_serial(u);
-        while (j < in->n && in->r[j].id != id) j++;
-        if (j == in->n) {
-            if (in->n == INTEL_REC) {   // full: the oldest goes
-                j = 0;
-                for (int q = 1; q < in->n; q++) if (in->r[q].t < in->r[j].t) j = q;
-            } else in->n++;
-        }
-        struct intel_rec *e = &in->r[j];
+        int oi = pslot(player_get_index(o)), id = unit_get_serial(u), j = id_map_get(&at, id);
+        struct intel_rec *e = j >= 0 ? &in->r[j] : intel_more(in);
+        if (!e) break;
+        if (j < 0) id_map_put(&at, id, in->n - 1);
         ee_unit_type *td = unit_get_type_data(u);
         e->u = u; e->id = id; e->owner = oi; e->type = unit_type_get_id(td); e->kind = intel_kind(td);
         e->x = unit_get_x(u); e->y = unit_get_y(u); e->hp = unit_get_hp(u);
@@ -361,11 +433,10 @@ internal void intel_tick(ee_player *pl, uint32_t now) {
         struct intel_rec *e = &in->r[k];
         int keep = 1;
         if (e->t != now) {
-            int looked = 0, live = s.cut || intel_live(&s, e->id);   // an eye within 6 tiles of where it was
-            for (int q = 0; q < s.ne && e->x >= 0 && !looked; q++)
-                looked = ivec2_dist2(s.eye[q], iv2(e->x, e->y)) <= 36;
+            int live = s.cut || intel_live(&s, e->id), looked = e->x >= 0 && tile_in_sight(map_tile_at(e->x, e->y), pi);
             if (e->kind == 0) {
-                keep = !(looked || (!live && now - e->t <= 6000));
+                ee_player *o = game_player(e->owner);
+                keep = looked ? live && o && is_enemy(pl, o) : live || now - e->t > 6000;
                 // a remembered building no longer on the map (destroyed out of sight) keeps its spot but not its pointer:
                 // the memory is freed, and a new building allocated there counted as remembered (seen_by). Without a
                 // unit it is matched again like a record from a save - to a building of that owner and type at its spot
@@ -380,36 +451,21 @@ internal void intel_tick(ee_player *pl, uint32_t now) {
         if (keep) in->r[n++] = *e; else in->dropped++;
     }
     in->n = n;
-    memset(in->known, 0, sizeof in->known);
-    for (int k = 0; k < in->n; k++) {
-        if (in->r[k].kind != 0 || !in->r[k].id) continue;
-        unsigned h = intel_hash(in->r[k].id);
-        while (in->known[h]) h = (h + 1) & 4095;
-        in->known[h] = in->r[k].id;
-    }
-    int *m = g_hif_mem[pi];   // honest_intel: the soldiers, ships and aircraft it remembers
-    memset(m, 0, sizeof g_hif_mem[pi]);
-    for (int k = 0; k < in->n; k++) {
-        if (in->r[k].kind == 0 || !in->r[k].id) continue;
-        unsigned h = intel_hash(in->r[k].id) & (HIF_MEM - 1);
-        while (m[h] && m[h] != in->r[k].id) h = (h + 1) & (HIF_MEM - 1);
-        m[h] = in->r[k].id;
-    }
+    id_map_reset(&in->known, in->n); id_map_reset(&in->moving, in->n);
+    for (int k = 0; k < in->n; k++) id_map_put(in->r[k].kind == 0 ? &in->known : &in->moving, in->r[k].id, k);
     hif_log(pi, now);
 }
 
-// intel P (test): what AI P knows - mode, floors, what it sees now and remembers per owner and kind, looked cells,
+// intel P (test): what AI P knows - mode, what it sees now and remembers per owner and kind, looked cells,
 // the army it knows of
 internal void cmd_intel(char *out, const char *args) {
     int p = atoi(args);
-    if (p <= 0 || p >= 16 || !g_players[p]) { REPLY("error: intel P\n"); return; }
+    if (p <= 0 || p >= PLAYER_SLOTS || !g_players[p]) { REPLY("error: intel P\n"); return; }
     struct intel *in = &g_intel[p];
-    REPLY("P%d: honest_vision %d, %d records, %u seen at the last look (%.1f min), %u dropped, %u moved on; floors:", p, g_honest_vision, in->n,
+    REPLY("P%d: honest_vision %d, %d records, %u seen at the last look (%.1f min), %u dropped, %u moved on\n", p, g_honest_vision, in->n,
           in->seen_now, in->now / 60000.0, in->dropped, in->moved);
-    for (int o = 1; o < 16; o++) if (g_vis_floor[p][o]) REPLY(" P%d %d", o, g_vis_floor[p][o]);
-    REPLY("\n");
     static const char *kinds[] = { "buildings", "soldiers", "ships", "aircraft", "other" };
-    for (int o = 1; o < 16; o++)
+    for (int o = 1; o < PLAYER_SLOTS; o++)
         for (int k = 0; k < 5; k++) {
             int now_n = 0, rem = 0, lost = 0;
             for (int j = 0; j < in->n; j++) {
@@ -438,22 +494,22 @@ internal void cmd_intel(char *out, const char *args) {
 struct vis_scan {
     ee_player *pl, *target;
     int allies;                          // its allies' units are eyes too (shared vision)
-    int ne; ivec2 eye[4000];             // P's own units and buildings
+    int ne; ivec2 *eye;             // P's own units and buildings
     int nu; ee_unit *u[4000];            // the enemies
 };
 internal void vis_unit(ee_unit *u, void *ctx) {
     struct vis_scan *s = ctx;
     ee_player *o = unit_get_owner(u);
     if (!unit_alive(u) || !o || !unit_on_map(u)) return;
-    if (o == s->pl || (s->allies && player_get_index(o) > 0 && is_ally(s->pl, o))) { if (s->ne < 4000) s->eye[s->ne++] = unit_get_tile(u); }   // a neutral shares no sight
-    else if ((s->target ? o == s->target : is_enemy(s->pl, o)) && player_get_index(o) > 0 && s->nu < 4000) s->u[s->nu++] = u;
+    if (o == s->pl || (s->allies && player_get_index(o) > 0 && is_ally(s->pl, o))) { list_add(s->eye, s->ne, unit_get_tile(u)); }   // a neutral shares no sight
+    else if ((s->target ? o == s->target : is_enemy(s->pl, o)) && player_get_index(o) > 0) list_add(s->u, s->nu, u);
 }
-internal void *g_vis_find[16];
+internal void *g_vis_find[PLAYER_SLOTS];
 internal void vis_owner(ee_unit *u, void *ctx) {   // player objects by index, also of humans (g_players holds the AIs)
     (void)ctx;
     ee_player *o = unit_get_owner(u);
     int i = o ? player_get_index(o) : -1;
-    if (i > 0 && i < 16) g_vis_find[i] = o;
+    if (i > 0 && i < PLAYER_SLOTS) g_vis_find[i] = o;
 }
 internal unsigned vis_raw(ee_unit *u, unsigned pi) {
     ee_unit_vis *v = unit_get_vis(u);
@@ -465,11 +521,11 @@ internal void cmd_vis(char *out, const char *args) {
     sscanf(args, "%d %d", &p, &t);
     memset(g_vis_find, 0, sizeof g_vis_find);
     grid_each(vis_owner, NULL);
-    if (p <= 0 || p >= 16 || !g_vis_find[p]) { REPLY("error: vis P [target]\n"); return; }
+    if (p <= 0 || p >= PLAYER_SLOTS || !g_vis_find[p]) { REPLY("error: vis P [target]\n"); return; }
     static struct vis_scan s;
-    memset(&s, 0, sizeof s);
+    s.ne = s.nu = 0;
     s.pl = g_vis_find[p];
-    s.target = t > 0 && t < 16 ? g_vis_find[t] : NULL;
+    s.target = t > 0 && t < PLAYER_SLOTS ? g_vis_find[t] : NULL;
     s.allies = strstr(args, "allies") != NULL;
     grid_each(vis_unit, &s);
     // [kind: 0 building, 1 soldier/siege, 2 ship, 3 aircraft, 4 other][distance bin: <=8, <=15, <=25, >25][low byte 0 / !=0]
@@ -515,7 +571,7 @@ internal void cmd_vis(char *out, const char *args) {
         REPLY("\n");
     }
     REPLY("explore all (player +0x465):");
-    for (int q = 1; q < 16; q++) if (g_vis_find[q]) REPLY(" P%d %d (vision slot +0x45C: %d)", q, player_get_explore_all(g_vis_find[q]), player_get_index(g_vis_find[q]));
+    for (int q = 1; q < PLAYER_SLOTS; q++) if (g_vis_find[q]) REPLY(" P%d %d (vision slot +0x45C: %d)", q, player_get_explore_all(g_vis_find[q]), player_get_index(g_vis_find[q]));
     REPLY("\n");
     REPLY("P%d: %d own units/buildings, %d enemy units; per kind and distance to the nearest eye (<=8, <=15, <=25, >25): seen (low byte) / all, high byte set\n",
           p, s.ne, s.nu);
@@ -534,9 +590,9 @@ internal void cmd_vistrack(char *out, const char *args) {
     int na = sscanf(args, "%d %d %d %d", &p, &x, &y, &r);
     memset(g_vis_find, 0, sizeof g_vis_find);
     grid_each(vis_owner, NULL);
-    if (p <= 0 || p >= 16 || !g_vis_find[p]) { REPLY("error: vistrack P [x y r]\n"); return; }
+    if (p <= 0 || p >= PLAYER_SLOTS || !g_vis_find[p]) { REPLY("error: vistrack P [x y r]\n"); return; }
     static struct vis_scan s;
-    memset(&s, 0, sizeof s);
+    s.ne = s.nu = 0;
     s.pl = g_vis_find[p]; s.allies = 1;
     grid_each(vis_unit, &s);
     if (na == 4) {
@@ -574,7 +630,7 @@ internal void cmd_vistrack(char *out, const char *args) {
 // code was written for it. The tiles' state is the game's and saved with it: nothing of the mod's to persist.
 internal int g_honest_map;
 internal void __thiscall hook_cp_explore_all(ee_map *map, ee_player *pl) {
-    unsigned idx = (unsigned)player_get_index(pl) & 15;
+    unsigned idx = pslot(player_get_index(pl));
     if (g_honest_map && !is_vanilla(pl) && !GAME_AI(idx)) {
         if (g_log) log_locked("# intel: P%u starts with the map unexplored (honest_map)\n", idx);
         return;
@@ -592,6 +648,6 @@ internal void intel_install(void) {
     if (g_log) fprintf(g_log, "# intel: the game's files on its enemies %s\n",
                        hif > 0 ? "hold what it sees and remembers" : hif < 0 ? "whole (off)" : "whole - NOT PATCHED (another exe?)");
     if (g_log) fprintf(g_log, "# intel: honest_vision %d (%s)\n", g_honest_vision,
-                       g_honest_vision ? "what it sees, remembers and assumes" : "the game's view - every unit of the human");
+                       g_honest_vision ? "what it sees, remembers and assumes" : "all on explored ground");
 }
 

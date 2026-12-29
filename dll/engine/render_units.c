@@ -129,21 +129,73 @@ internal void ud_gate(ee_model *m, float open) {
 // icebergs, ice floes and rocks filled it, and every object past it went to the display DLL at every draw - 1650 a frame
 // zoomed out (the player, 2026-11-27, 8 fps in the editor over gigatestmap: "why arent the trees grouped"; the table full
 // 632 790 times in a test minute). The copies stay where they are when it grows (the kept parts point at them).
+// CARDS TURNED TO THE CAMERA (2026-12-18, the player: "^game is hanging in editor"): a plant drawn as a flat card is
+// turned to the camera where its record is filled, so each step of the camera's turn was a place not seen before - a new
+// copy of every one in sight, none ever let go: 578 427 copies on a Titanic map, the 4 GB of the process full, and
+// Direct3D's Present out of memory. A copy of such an object is found by where it stands (ub_card: its place, no turn) and
+// bent again in place when it is drawn turned another way; its kept record likewise (kr_find). What the copies may hold
+// in all is bounded too (UB_BYTES): past it an object is drawn as with the table full, by the game's draw
 #define UB_FIRST 8192
 #define UB_MAX (1u << 21)
-typedef struct { ee_model *m; uint32_t f; float t[12]; float *v; int decal; LONG gen; uint32_t nv; int ground; } ub_entry;   // v NULL: drawn as it is; gen: a wall's cuts' count; nv: v's vertices; ground: to be bent again
-internal struct { ub_entry *e; uint32_t cap; int n; void *map; LONG made, full, stale, starts, maps, remade, rebent, marks; LONG gc_gen, gc_seen[GC_ACROSS * GC_ACROSS]; } g_ub;
+#define UB_BYTES (384u << 20)
+typedef struct { ee_model *m; uint32_t f; float t[12]; float *v; int decal; LONG gen; uint32_t nv; int ground; float turn[3]; } ub_entry;   // v NULL: drawn as it is; gen: a wall's cuts' count; nv: v's vertices; ground: to be bent again; turn: a card's as bent
+internal struct { ub_entry *e; uint32_t cap; int n; void *map; LONG made, full, stale, starts, maps, remade, rebent, marks, turned; size_t bytes; gc_seen gc; } g_ub;   // turned: cards bent again for the camera's turn; bytes: the copies' memory
 internal void mo_forget(void);   // render_morph.c
+// A copy's memory: its vertices, and before them its materials cut along the ground's edges and laid on it (render_drape.c
+// - a debris' few large triangles, whose corners alone at the ground's height left most of it under a slope). The kept
+// parts know the vertices' address only, so what is drawn instead is found by it (ub_draped)
+typedef struct { const ee_material *mat; float *v; uint32_t n; } ub_piece;
+typedef struct { ub_piece *p; uint32_t n, size, pad; } ub_head;   // size: the copy's bytes, this head's too
+internal ub_head *ub_head_of(const float *v) { return (ub_head *)((uintptr_t)v - sizeof(ub_head)); }
+internal float *ub_alloc(uint32_t nv) {
+    size_t size = sizeof(ub_head) + (size_t)nv * 8 * sizeof(float);
+    ub_head *h = nv && g_ub.bytes + size <= UB_BYTES ? calloc(1, size) : NULL;
+    if (!h) return NULL;
+    h->size = (uint32_t)size;
+    g_ub.bytes += size;
+    return (float *)(h + 1);
+}
+internal void mo_stale(const float *src, uint32_t n);   // render_morph.c
+internal void mo_stale_run(const float *src, uint32_t n);
+internal void ub_undrape(ub_head *h, int stale) {
+    for (uint32_t i = 0; i < h->n; i++) {
+        if (stale) mo_stale(h->p[i].v, h->p[i].n);   // (its address may hold other vertices next)
+        free(h->p[i].v);
+    }
+    free(h->p);
+    h->p = NULL; h->n = 0;
+}
+internal void ub_free(float *v, int stale) {
+    if (!v) return;
+    ub_undrape(ub_head_of(v), stale);
+    g_ub.bytes -= ub_head_of(v)->size;
+    free(ub_head_of(v));
+}
+// a debris' copy: its materials draped anew (after each bend); a material that can't be is drawn from the bent copy
+internal void ub_drape(float *v, ee_model *m, uint32_t f, const float *t) {
+    ub_head *h = ub_head_of(v);
+    ub_undrape(h, 1);
+    uint32_t nm = model_get_material_count(m);
+    h->p = calloc(nm ? nm : 1, sizeof *h->p);
+    for (uint32_t i = 0; h->p && i < nm; i++) {
+        ee_material *mat = model_get_materials(m)[i];
+        float *d = dr_material(m, mat, f, t);
+        if (d) h->p[h->n++] = (ub_piece){ mat, d, g_dr.n };
+    }
+}
+internal const float *ub_draped(const float *va, const ee_material *mat, uint32_t *n) {
+    const ub_head *h = ub_head_of(va);
+    for (uint32_t i = 0; i < h->n; i++) if (h->p[i].mat == mat) { *n = h->p[i].n; return h->p[i].v; }
+    return NULL;
+}
 internal void ub_clear(void *map) {
-    for (uint32_t i = 0; i < g_ub.cap; i++) free(g_ub.e[i].v);
+    for (uint32_t i = 0; i < g_ub.cap; i++) ub_free(g_ub.e[i].v, 0);
     if (g_ub.n) mo_forget();
     if (g_ub.e) memset(g_ub.e, 0, (size_t)g_ub.cap * sizeof *g_ub.e);
     g_ub.n = 0;
     g_ub.map = map;
-    g_ub.gc_gen = g_gc_gen;
-    for (int c = 0; c < GC_ACROSS * GC_ACROSS; c++) g_ub.gc_seen[c] = g_gc_cell[c];
+    gc_take(&g_ub.gc);
 }
-internal void mo_stale(const float *src, uint32_t n);   // render_morph.c
 // where the ground changed since the last look (ground_change.c): the copies of the objects standing there marked, to be
 // bent again in place when one is next drawn (ub_get - the kept parts point at them). Not bent here: an entry holds its
 // model without a user, and a graphics' last user going frees its models - an AoC game's re-bend of every entry read a
@@ -154,19 +206,8 @@ internal void ub_ground(void) {
     void *map = game_map();
     if (map != g_ub.map || g_ub.starts != g_game_starts || g_ub.maps != g_render_maps)
         ub_clear(map), g_ub.starts = g_game_starts, g_ub.maps = g_render_maps;
-    LONG gen = g_gc_gen;
-    if (gen == g_ub.gc_gen) return;
-    g_ub.gc_gen = gen;
-    static LONG now[GC_ACROSS * GC_ACROSS];
     static uint8_t changed[GC_ACROSS * GC_ACROSS];
-    int any = 0;
-    for (int c = 0; c < GC_ACROSS * GC_ACROSS; c++) {
-        now[c] = g_gc_cell[c];
-        changed[c] = now[c] != g_ub.gc_seen[c];
-        any |= changed[c];
-        g_ub.gc_seen[c] = now[c];
-    }
-    if (!any || !g_ub.e) return;
+    if (!gc_look(&g_ub.gc, changed) || !g_ub.e) return;
     int marked = 0;
     for (uint32_t i = 0; i < g_ub.cap; i++) {
         ub_entry *e = &g_ub.e[i];
@@ -200,33 +241,72 @@ internal int ub_room(void) {
     g_ub.cap = cap;
     return 1;
 }
-// an object's bent frame f under the root's transformation t (its 3 x 4): kept, made now if new; NULL when the table is full
-internal const ub_entry *ub_get(ee_model *m, uint32_t f, const float *t) {
+// what the turn of a transformation is told by (its place and size the same: the yaw and the pitch)
+internal void ub_turn(const float *t, float *turn) { turn[0] = t[0]; turn[1] = t[4]; turn[2] = t[10]; }
+// the place a card turned to the camera is kept by (CARDS TURNED TO THE CAMERA): its record's, without the turn
+internal const float *ub_card(const float *outer, float *place) {
+    memset(place, 0, 12 * sizeof *place);
+    place[3] = outer[3]; place[7] = outer[7]; place[11] = outer[11];
+    return place;
+}
+// a card's copy bent for the turn it is drawn at now, in place; where nothing of it changed (level ground) left as it is,
+// else its runs go to the graphics card again
+internal void ub_turn_card(ub_entry *e, const float *t) {
+    static float *now;   // the bend tried, room for `room` vertices
+    static uint32_t room;
+    float turn[3];
+    ub_turn(t, turn);
+    if (!memcmp(turn, e->turn, sizeof turn)) return;
+    memcpy(e->turn, turn, sizeof turn);
+    if (!e->v || e->decal) return;
+    if (e->nv > room) {
+        float *q = realloc(now, (size_t)e->nv * 8 * sizeof(float));
+        if (!q) return;
+        now = q; room = e->nv;
+    }
+    if (!bl_bend_at(e->m, e->f, t, now) || !memcmp(now, e->v, (size_t)e->nv * 8 * sizeof(float))) return;
+    memcpy(e->v, now, (size_t)e->nv * 8 * sizeof(float));
+    for (uint32_t i = 0, nm = model_get_material_count(e->m); i < nm; i++) {
+        const ee_material *mat = model_get_materials(e->m)[i];
+        mo_stale_run(e->v + material_get_vertex_first(mat) * 8, material_get_vertex_count(mat));
+    }
+    g_ub.turned++;
+}
+// an object's bent frame f under the root's transformation t (its 3 x 4): kept by it - a card by its place (ub_card; NULL:
+// none) -, made now if new; NULL when the table is full
+internal const ub_entry *ub_get(ee_model *m, uint32_t f, const float *t, const float *card) {
+    const float *by = card ? card : t;
     ub_ground();
     if (!g_ub.e && !ub_room()) { InterlockedIncrement(&g_ub.full); return NULL; }
-    uint32_t h = ub_hash(m, f, t) & (g_ub.cap - 1);
+    uint32_t h = ub_hash(m, f, by) & (g_ub.cap - 1);
     for (;; h = (h + 1) & (g_ub.cap - 1)) {
         ub_entry *e = &g_ub.e[h];
         if (!e->m) break;
-        if (e->m != m || e->f != f || memcmp(e->t, t, sizeof e->t)) continue;
+        if (e->m != m || e->f != f || memcmp(e->t, by, sizeof e->t)) continue;
         uint32_t now = vertices_get_count(model_get_vertices(m)[f]);
         if (e->v && e->nv != now) {   // another model at this one's address (a game gone): its copy made anew, or none
-            float *v = now ? realloc(e->v, (size_t)now * 8 * sizeof(float)) : NULL;
-            if (!v) free(e->v);
+            ub_free(e->v, 1);
+            float *v = ub_alloc(now);
             e->v = v; e->nv = v ? now : 0;
-            if (v && !bl_bend_at(m, f, t, v)) { free(v); e->v = NULL; e->nv = 0; }
+            if (v && !bl_bend_at(m, f, t, v)) { ub_free(v, 0); e->v = NULL; e->nv = 0; }
+            if (e->v && e->decal) ub_drape(e->v, m, f, t);
             e->ground = 0;
             InterlockedIncrement(&g_ub.remade);
             return e;
         }
         if (e->ground) {   // the ground under it changed (ub_ground)
             e->ground = 0;
-            if (e->v && bl_bend_at(m, f, t, e->v)) { mo_stale(e->v, e->nv); g_ub.rebent++; }
+            if (e->v && bl_bend_at(m, f, t, e->v)) {
+                mo_stale(e->v, e->nv);
+                if (e->decal) ub_drape(e->v, m, f, t);
+                g_ub.rebent++;
+            }
         }
+        if (card) ub_turn_card(e, t);
         LONG gen = ws_cut_gen();
         if (e->gen != gen && bl_noted_wall(m)) {   // (its copy in place: kept parts point at it)
             uint32_t nv = vertices_get_count(model_get_vertices(m)[f]);
-            if (!e->v && nv) e->v = malloc((size_t)nv * 8 * sizeof(float)), e->nv = e->v ? nv : 0;
+            if (!e->v && nv) e->v = ub_alloc(nv), e->nv = e->v ? nv : 0;
             if (e->v && !bl_bend_at(m, f, t, e->v)) {
                 ee_vertex *data = vertices_get_data(model_get_vertices(m)[f]);
                 for (uint32_t k = 0; k < nv; k++) memcpy(e->v + k * 8, vertex_at(data, k), 8 * sizeof(float));
@@ -237,15 +317,17 @@ internal const ub_entry *ub_get(ee_model *m, uint32_t f, const float *t) {
     }
     if (g_ub.n >= (int)(g_ub.cap / 4 * 3)) {   // grown: its place found again
         if (!ub_room()) { InterlockedIncrement(&g_ub.full); return NULL; }
-        for (h = ub_hash(m, f, t) & (g_ub.cap - 1); g_ub.e[h].m; h = (h + 1) & (g_ub.cap - 1)) {}
+        for (h = ub_hash(m, f, by) & (g_ub.cap - 1); g_ub.e[h].m; h = (h + 1) & (g_ub.cap - 1)) {}
     }
     ub_entry *e = &g_ub.e[h];
     int decal = bl_noted_decal(m);
     uint32_t nv = vertices_get_count(model_get_vertices(m)[f]);
-    float *v = decal >= 0 && nv ? malloc((size_t)nv * 8 * sizeof(float)) : NULL;
-    if (v && !bl_bend_at(m, f, t, v)) { free(v); v = NULL; }   // (not standing on the ground: drawn as it is)
+    float *v = decal >= 0 ? ub_alloc(nv) : NULL;
+    if (!v && decal >= 0 && nv) { InterlockedIncrement(&g_ub.full); return NULL; }   // (UB_BYTES, or no memory)
+    if (v && !bl_bend_at(m, f, t, v)) { ub_free(v, 0); v = NULL; }   // (not standing on the ground: drawn as it is)
+    if (v && decal > 0) ub_drape(v, m, f, t);
     LONG gen = ws_cut_gen();
-    e->m = m; e->f = f; memcpy(e->t, t, sizeof e->t); e->v = v; e->nv = v ? nv : 0; e->decal = decal > 0; e->gen = gen;
+    e->m = m; e->f = f; memcpy(e->t, by, sizeof e->t); ub_turn(t, e->turn); e->v = v; e->nv = v ? nv : 0; e->decal = decal > 0; e->gen = gen;
     g_ub.n++;
     InterlockedIncrement(&g_ub.made);
     return e;
@@ -391,9 +473,11 @@ typedef struct {
     int decal, bent;       // a record's bent copy: a decal to the shadows (walls.c), its vertices in a part
     LONG gen;              // a wall's: walls.c's count of its end cuts' changes when it was made
     LONG ub_marks;         // a bent record's: g_ub.marks when its copy was last looked up (ud_draw_whole)
+    float turn[3];         // a card's (turned to the camera): its turn when its parts were taken (ub_turn)
     void *tex;             // the record's texture it was taken with (kt_retex)
     int state;
     uint32_t part, np;   // its parts in g_kt.part
+    uint32_t had;        // ... how many it has room for there (taken again: put there again)
     uint32_t follow;     // the tree drawn after it last (its number + 1; 0 none)
     float t[16];         // the root's transformation (its size on the screen is asked by it)
     uint32_t lod, lod_view;   // its detail, and the viewport's state it was chosen in (kt_lod; 0 none)
@@ -550,6 +634,7 @@ internal void kt_gfx_loads(ee_dmg_model *g) {
 }
 // a new tree's parts taken from the walk at fractions 0 and 1 (the states of its draw set by the caller)
 internal void kt_make(kt_tree *k, const in_rec *r0, float bias) {
+    uint32_t old = k->part, end = g_kt.nparts;
     k->state = KT_NOT;
     k->part = g_kt.nparts; k->np = 0;
     k->lod_view = 0;   // (taken again: a model loaded anew may have another size)
@@ -577,7 +662,11 @@ internal void kt_make(kt_tree *k, const in_rec *r0, float bias) {
     }
     if (!k->np) g_kt.bad |= 1 << KT_NONE;
     for (int i = 0; i < KT_REASONS; i++)
-        if (g_kt.bad & 1 << i) { InterlockedIncrement(&g_kt.reason[i]); g_kt.nparts = k->part; k->np = 0; return; }
+        if (g_kt.bad & 1 << i) { InterlockedIncrement(&g_kt.reason[i]); g_kt.nparts = k->part; k->np = 0; k->part = old; return; }
+    if (k->np <= k->had) {   // taken again: where its parts were, or a plant's, taken at each step of a turn, filled the table
+        memcpy(&g_kt.part[old], &g_kt.part[end], k->np * sizeof *g_kt.part);
+        k->part = old; g_kt.nparts = end;
+    } else k->had = k->np;
     k->state = KT_OK;
     InterlockedIncrement(k->rec ? &g_kt.rec_made : &g_kt.made);
 }
@@ -662,6 +751,11 @@ internal int kt_draw(float *at, void *rec) {
     InterlockedIncrement(&g_kt.drawn);
     return 1;
 }
+// a bent object turned to the camera where its record is filled (collect.c): CARDS TURNED TO THE CAMERA
+internal int ub_is_card(void *rec, const ee_dmg_model *g) {
+    ee_unit_type *ty = draw_record_get_type(rec);
+    return ty && unit_type_get_faces_camera(ty) && bl_noted(g);
+}
 // a record's entry kept (the THE RECORDS KEPT above): NULL when it isn't one to keep, or no room
 internal kt_tree *kr_find(void *rec, ee_dmg_model *g, ee_model *m, int anim, const in_rec *r) {
     if (!kt_on() || !shr_pass() || !g_in.mode3d || !g_in.cs_enter || !g_in.cs_leave) return NULL;
@@ -671,8 +765,14 @@ internal kt_tree *kr_find(void *rec, ee_dmg_model *g, ee_model *m, int anim, con
     if (r->pose.frac != 0 || draw_record_get_gated(rec) || draw_record_tints_model(rec)) return NULL;
     uint8_t *lists[3] = { draw_record_part_values_at(rec), draw_record_list_a_c_at(rec), draw_record_list_b_c_at(rec) };
     for (int l = 0; l < 3; l++) if (vector_first(lists[l]) != vector_end(lists[l])) return NULL;
-    kt_tree *k = kt_find(g, m, anim, r->pose.frame, r->pose.next, r->scale, r->outer, r->pose.frac, 1);
+    float place[12], turn[3];
+    int card = ub_is_card(rec, g);
+    kt_tree *k = kt_find(g, m, anim, r->pose.frame, r->pose.next, r->scale, card ? ub_card(r->outer, place) : r->outer, r->pose.frac, 1);
     kt_retex(k, r->tex);
+    if (k && card) {   // the camera turned since: taken again, in its place
+        ub_turn(r->outer, turn);
+        if (memcmp(k->turn, turn, sizeof turn)) { memcpy(k->turn, turn, sizeof turn); if (k->state == KT_OK) k->state = KT_NEW; }
+    }
     if (k && k->state == KT_OK) kt_hold(k, ty);
     if (k && k->state == KT_NOT) { InterlockedIncrement(&g_kt.rec_not); return NULL; }
     if (k && bl_noted_wall(m) && k->gen != ws_cut_gen()) { k->state = KT_NEW; k->gen = ws_cut_gen(); }   // (its cuts changed: made again)
@@ -790,6 +890,7 @@ internal int ud_cuts(void) { return g_sil_hooked && ud_mode() == 1 && in_on() &&
                            // along the cargo ship isnt broken up")
 #define UH_WIDE 0.5f       // ... or under the hull's top across this share of its beam: a hull of rings, the Nautilus's (cut in
                            // one 0.04 of its length long, its halves parted at a seam, unfilled)
+#define UH_THIN 0.005f     // an outline of less area than this times its length round squared has no width (a square: 0.06)
 #define UH_CAP_SHADE 0.8f  // the filling's colour over the death texture
 #define UH_CAP_UV 2.0f     // ... and its texture's repeats over the ship's length
 enum { UH_NEW, UH_OK, UH_NOT };
@@ -800,6 +901,7 @@ typedef struct {
     ee_model *m; ee_material *mat; float *v; WORD *idx; uint32_t nv, ni, cap_at;
     uint32_t n0; WORD *rlo, *rhi; float *ru;
     float **fr; uint32_t nfr;
+    WORD *gi; uint32_t gn[SM_MASTS + 1], gcap; const sm_ship *gof;   // its triangles by the mast they are of (A FALLEN MAST)
 } uh_piece;
 typedef struct { ee_model *m; ee_material *mat; D3DMATRIX w; const float *v; const WORD *idx; uint32_t n, ni; } uh_taken;
 typedef struct {
@@ -816,12 +918,12 @@ internal struct {
     uh_half *cur; int take;                 // the half drawn; its parts being taken
     uh_taken t[UH_PARTS]; int nt;
     float seg[UH_SEGS][6]; int nseg;        // the cut's edges (root space), the way the triangles kept run along them
-    uint8_t segb[UH_SEGS];                  // ... at which of the two cuts (0 the stern-ward, 1 the bow-ward)
+    uint8_t segb[UH_SEGS];                  // ... at which of the two cuts (0 the stern-ward, 1 the bow-ward), + 2 of a piece standing out of the hull
     LONG made, failed, caps, parts_cut, too_big, full;
 } g_uh;
 internal void uh_piece_free(uh_piece *pc) {
     for (uint32_t f = 0; pc->fr && f < pc->nfr; f++) free(pc->fr[f]);
-    free(pc->fr), free(pc->v), free(pc->idx), free(pc->rlo), free(pc->rhi), free(pc->ru);
+    free(pc->fr), free(pc->v), free(pc->idx), free(pc->rlo), free(pc->rhi), free(pc->ru), free(pc->gi);
     memset(pc, 0, sizeof *pc);
 }
 // a piece's vertices at frame f of its part (its own once made; the cut's frame's when f is past the part's frames or
@@ -867,6 +969,85 @@ internal uh_half *uh_find(uint32_t serial, uint32_t cuts, int half, ee_model *ro
     h->serial = serial, h->cuts = cuts, h->half = half, h->root = root, h->seen = g_sil_gen, h->starts = g_game_starts, h->state = UH_NEW;
     return h;
 }
+// A FALLEN MAST (collect_remains_masts.c ITS MASTS FALL; ship_masts.c finds them): a wreck whose record is tagged with its
+// broken masts' places (sm_tag) draws its root model's parts in as many draws as it has masts and one: the triangles of
+// each group - the ship's own, its bottom filled, and each mast's with what hangs on it - from the same vertices, a
+// mast's under its own turn. So its sails go on as their frames have them, and their light is right. A broken ship's half
+// the same from its own pieces' lists (the corners of a cut have no mast: a triangle goes by its old ones).
+internal const sm_tag *g_smd;   // the record drawn's
+// the world of group g (0 the ship's, else mast g - 1's): the mast's place, then the model's
+internal D3DMATRIX smd_world(int g, const D3DMATRIX *world) {
+    if (!g) return *world;
+    const float *m = g_smd->m[g - 1], *w = &world->_11;
+    D3DMATRIX out;
+    float *o = &out._11;
+    for (int r = 0; r < 4; r++)   // (a vertex is a row: the mast's matrix turned over)
+        for (int c = 0; c < 4; c++) o[r * 4 + c] = m[r] * w[c] + m[4 + r] * w[4 + c] + m[8 + r] * w[8 + c] + (r == 3 ? w[12 + c] : 0.0f);
+    return out;
+}
+// the list idx's triangles by group (gr: the vertices' groups, n of them; those from cap_at on, a filled bottom's, the
+// ship's) into out, one group after the other, the ship's first; their counts into gn, the ship's up to its bottom's into cap
+internal void smd_split(const WORD *idx, uint32_t ni, uint32_t cap_at, const uint8_t *gr, uint32_t n, WORD *out, uint32_t *gn, uint32_t *cap) {
+    uint32_t at = 0;
+    for (int g = 0; g <= SM_MASTS; g++) {
+        uint32_t from = at;
+        for (uint32_t t = 0; t + 2 < ni; t += 3) {
+            int of = 0;
+            for (int k = 0; k < 3 && t < cap_at; k++) if (idx[t + k] < n && gr[idx[t + k]] > of) of = gr[idx[t + k]];
+            if (of != g) continue;
+            if (!g && t < cap_at) *cap = at + 3;
+            memcpy(out + at, idx + t, 3 * sizeof *out), at += 3;
+        }
+        gn[g] = at - from;
+    }
+}
+// a whole wreck's part drawn so (in_part); 0: not its root's, or no memory - drawn as any
+internal int smd_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex, const in_pose *p, const D3DMATRIX *world) {
+    sm_ship *e = g_smd ? (sm_ship *)g_smd->ship : NULL;
+    int at = -1;
+    for (int i = 0; e && e->m == m && i < e->nm && at < 0; i++) if (e->mat[i] == mat) at = i;
+    if (at < 0 || p->va) return 0;
+    uint32_t n = material_get_vertex_count(mat), first = material_get_vertex_first(mat), ni = material_lod_count(mat, 0) * 3;
+    ee_vertices **fr = model_get_vertices(m);
+    const float *pa = (const float *)vertices_get_data(fr[p->frame]) + first * 8, *pb = p->frac != 0 ? (const float *)vertices_get_data(fr[p->next]) + first * 8 : pa;
+    if (!e->listed[at]) {
+        DWORD cn = ni;
+        const WORD *idx = polygons_get_indices(model_get_polygons(m)[0]) + material_lod_first(mat, 0) * 3;
+        RD_LOCK();
+        const WORD *l = in_capped(m, mat, idx, ni, pa, n, &cn);
+        RD_UNLOCK();
+        WORD *out = malloc((cn + 1) * sizeof *out);
+        if (!out) return 0;
+        smd_split(l, cn, ni, e->group + e->base[at], n, out, e->ni[at], &e->cap_at[at]);
+        for (int g = 0; g <= SM_MASTS; out += e->ni[at][g++]) e->list[at][g] = out;
+        e->listed[at] = 1;
+    }
+    for (int g = 0; g <= e->n; g++) {
+        if (!e->ni[at][g]) continue;
+        D3DMATRIX w = smd_world(g, world);
+        in_draw(c, tex, material_get_colour(mat), p->alpha * material_get_alpha(mat), &w, pa, pb, p->frac, n, e->list[at][g], e->ni[at][g], g ? e->ni[at][g] : e->cap_at[at]);
+    }
+    return 1;
+}
+// a half's piece drawn so; 0: it has no masts
+internal int smd_piece(const in_ctx *c, uh_piece *pc, void *tex, const in_pose *p, const D3DMATRIX *world, const float *pa, const float *pb) {
+    const uint8_t *gr = g_smd && g_smd->ship->m == pc->m ? sm_groups(g_smd->ship, pc->mat) : NULL;
+    if (!gr) return 0;
+    if (pc->gof != g_smd->ship) {
+        WORD *gi = malloc((pc->ni + 1) * sizeof *gi);
+        if (!gi) return 0;
+        free(pc->gi);
+        pc->gi = gi, pc->gof = g_smd->ship, pc->gcap = 0;
+        smd_split(pc->idx, pc->ni, pc->cap_at, gr, pc->n0, gi, pc->gn, &pc->gcap);
+    }
+    const WORD *l = pc->gi;
+    for (int g = 0; g <= SM_MASTS; l += pc->gn[g++]) {
+        if (!pc->gn[g]) continue;
+        D3DMATRIX w = smd_world(g, world);
+        in_draw(c, tex, material_get_colour(pc->mat), p->alpha * material_get_alpha(pc->mat), &w, pa, pb, pb == pa ? 0.0f : p->frac, pc->nv, l, pc->gn[g], g ? pc->gn[g] : pc->gcap);
+    }
+    return 1;
+}
 // a part of the walk (render_instance.c in_part while g_uh_on): taken, or drawn from the half's own lists; 1 always
 // while a half is drawn (a part it hasn't is left out)
 internal int uh_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex, const in_pose *p, const D3DMATRIX *world) {
@@ -890,7 +1071,8 @@ internal int uh_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex, 
         if (e->ni) {   // (at the record's frames, as the whole ship: its oars, its sails go on)
             uh_piece *pc = &h->piece[i];
             const float *pa = uh_piece_frame(pc, p->frame), *pb = p->frac != 0 ? uh_piece_frame(pc, p->next) : pa;
-            in_draw(c, tex, material_get_colour(mat), p->alpha * material_get_alpha(mat), world, pa, pb, pb == pa ? 0.0f : p->frac, e->nv, e->idx, e->ni, e->cap_at);
+            if (!smd_piece(c, pc, tex, p, world, pa, pb))
+                in_draw(c, tex, material_get_colour(mat), p->alpha * material_get_alpha(mat), world, pa, pb, pb == pa ? 0.0f : p->frac, e->nv, e->idx, e->ni, e->cap_at);
         }
         if (m == h->root && mat == h->root_mat && h->cni && !h->cap_drawn) {
             vec3 col = { UH_CAP_SHADE, UH_CAP_SHADE, UH_CAP_SHADE };
@@ -904,7 +1086,7 @@ internal int uh_part(const in_ctx *c, ee_model *m, ee_material *mat, void *tex, 
 // the cut's frame in the root model's space: F(q) = n . q + d along the ship bow-ward, the piece the stretch cut[0] <= F <
 // cut[1] (an end piece open on its end: +- 1e30); up and across in the planes; the length along n, the beam
 #define UH_OPEN 1e29f
-typedef struct { float n[3], d, up[3], across[3], cut[2], len, beam, deck; } uh_frame;
+typedef struct { float n[3], d, up[3], across[3], cut[2], len, beam, mid, deck; } uh_frame;
 internal uint32_t uh_cell(float x) { return (uint32_t)(int32_t)lrintf(x / UH_KEY); }
 internal int uh_same(const float *a, const float *b) { return uh_cell(a[0]) == uh_cell(b[0]) && uh_cell(a[1]) == uh_cell(b[1]) && uh_cell(a[2]) == uh_cell(b[2]); }
 // a point of the world into the root's space (w: the root's world, inv its 3 x 3's inverse)
@@ -986,7 +1168,7 @@ internal int uh_cut(const uh_frame *f, const uh_taken *e, const float *q, const 
                 WORD ca = nx[out_at], cb = nx[(out_at + 1) % nn2];                   // (uh_make turns it into the root's)
                 float *sg = g_uh.seg[g_uh.nseg];
                 memcpy(sg, v + ca * 8, 3 * sizeof(float)), memcpy(sg + 3, v + cb * 8, 3 * sizeof(float));
-                g_uh.segb[g_uh.nseg++] = (uint8_t)b;
+                g_uh.segb[g_uh.nseg++] = (uint8_t)(b | (hull[c3[0]] & 2));
             }
             memcpy(poly, nx, (size_t)nn2 * sizeof *nx), np = nn2;
         }
@@ -1046,7 +1228,7 @@ internal void uh_fill(uh_half *h, const uh_frame *f, float way) {
     int *next = malloc((size_t)nseg * 2 * sizeof *next), *has_prev = calloc((size_t)nseg * 2, sizeof *has_prev);
     int *done = calloc((size_t)nseg * 2, sizeof *done), *loop = malloc(UH_LOOP * sizeof *loop), *tri = malloc(3 * UH_LOOP * sizeof *tri);
     int *chain = malloc((size_t)nseg * 2 * sizeof *chain), *start = malloc(((size_t)nseg * 2 + 1) * sizeof *start), *open = malloc((size_t)nseg * 2 * sizeof *open);
-    uint8_t *pb = malloc((size_t)nseg * 2);   // a corner's cut
+    uint8_t *pb = malloc((size_t)nseg * 2);   // a corner's cut (+ 2: g_uh.segb)
     float *cv = malloc((size_t)nseg * 2 * 8 * sizeof *cv);
     WORD *ci = malloc((size_t)nseg * 6 * sizeof *ci);
     uint32_t cni = 0;
@@ -1097,8 +1279,16 @@ internal void uh_fill(uh_half *h, const uh_frame *f, float way) {
             for (int k = start[best]; k < start[best + 1] && n < UH_LOOP; k++) loop[n++] = chain[k];
         }
         if (n < 3) continue;
+        if (pb[chain[start[c]]] & 2) {   // (a piece standing out of the hull: an oar bank's edge is no outline, a sheet's of two sides one of no width)
+            float area = 0.0f, round = 0.0f;
+            for (int k = 0; k < n; k++) {
+                const float *x = p2[loop[k]], *y = p2[loop[(k + 1) % n]];
+                area += 0.5f * (x[0] * y[1] - y[0] * x[1]), round += sqrtf((y[0] - x[0]) * (y[0] - x[0]) + (y[1] - x[1]) * (y[1] - x[1]));
+            }
+            if (open[c] || fabsf(area) < UH_THIN * round * round) continue;
+        }
         int made = uh_ears((const float (*)[2])p2, n, loop, tri, 3 * UH_LOOP);
-        float sgn = pb[chain[start[c]]] ? 1.0f : -1.0f, out[3] = { sgn * f->n[0], sgn * f->n[1], sgn * f->n[2] };   // (out of the piece)
+        float sgn = pb[chain[start[c]]] & 1 ? 1.0f : -1.0f, out[3] = { sgn * f->n[0], sgn * f->n[1], sgn * f->n[2] };   // (out of the piece)
         for (int k = 0; k + 2 < made; k += 3) {
             const float *a = pt[tri[k]], *b = pt[tri[k + 1]], *d = pt[tri[k + 2]];
             float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { d[0] - a[0], d[1] - a[1], d[2] - a[2] };
@@ -1110,7 +1300,7 @@ internal void uh_fill(uh_half *h, const uh_frame *f, float way) {
     if (cni && np <= MO_MAX_VERTS) {
         for (int i = 0; i < np; i++) {
             float *x = cv + i * 8;
-            float sgn = pb[i] ? 1.0f : -1.0f;
+            float sgn = pb[i] & 1 ? 1.0f : -1.0f;
             memcpy(x, pt[i], 3 * sizeof(float));
             for (int j = 0; j < 3; j++) x[3 + j] = sgn * f->n[j];
             x[6] = p2[i][0] / f->len * UH_CAP_UV, x[7] = p2[i][1] / f->len * UH_CAP_UV;
@@ -1136,9 +1326,15 @@ internal void uh_fail(uh_half *h, const char *why) {
 // a gap, or in another material, was a piece of its own: shorter than the hull, kept whole by the half its middle lies
 // in, it stood out over the break). By its piece each vertex is cut or kept whole (mode: 1 kept, 0 left out, 2 cut), and
 // its cut's edges fill the break only when the piece reaches under the hull's top (hull: the rigging joined to the hull
-// is cut where it crosses, its edges no filling). Each part's list (its bottom filled) into L, cn. The pieces across the
+// is cut where it crosses, its edges no filling). A bank of oars is a sheet at the hull's side, joined to it by the
+// distance: cut with it, its edge was closed as the hull's own - a wooden face from the hull to the oars' tips (the
+// player, 2026-12-19: "the rudders are alsoclosed of with a face on breaking up, wich looks wrong"). So the triangles'
+// own pieces (joined by SP_WELD, as ship_masts.c takes a ship apart) tell them: one that reaches over UH_OUT of the hull's
+// own half beam out has its edges apart (hull: 3), filled only where they close by themselves (a wing is a body, its cut
+// an outline). Each part's list (its bottom filled) into L, cn. The pieces across the
 // break kept whole; -1: no memory
 #define UH_WELD 0.01f
+#define UH_OUT 1.15f
 internal int uh_pieces(const uh_frame *f, float *const *q, float *const *F, const WORD **L, DWORD *cn, uint8_t **mode, uint8_t **hull) {
     int nt = g_uh.nt, whole = 0;
     uint32_t at[UH_PARTS + 1], N = 0;
@@ -1146,23 +1342,25 @@ internal int uh_pieces(const uh_frame *f, float *const *q, float *const *F, cons
     at[nt] = N;
     uint32_t hn = 1;
     while (hn < 2 * N) hn <<= 1;
-    int *up = malloc(N * sizeof *up), *head = malloc(hn * sizeof *head), *next = malloc(N * sizeof *next);
+    int *up = malloc(N * sizeof *up), *own = malloc(N * sizeof *own), *head = malloc(hn * sizeof *head), *next = malloc(N * sizeof *next);
     int32_t (*key)[3] = malloc(hn * sizeof *key), (*cellv)[3] = malloc(N * sizeof *cellv);
     float *st = malloc((size_t)N * 6 * sizeof *st);   // a piece's: lowest, across lo / hi, F lo / hi / sum
     uint32_t *cnt = calloc(N, sizeof *cnt);
     const float **qq = malloc(N * sizeof *qq), **ff = malloc(N * sizeof *ff);
-    int ok = up && head && next && key && cellv && st && cnt && qq && ff;
+    float (*ob)[5] = malloc(N * sizeof *ob);   // an own piece's: lowest, across lo / hi, F lo / hi
+    int ok = up && own && ob && head && next && key && cellv && st && cnt && qq && ff;
     for (int i = 0; ok && i < nt; i++) {
         mode[i] = malloc(g_uh.t[i].n), hull[i] = malloc(g_uh.t[i].n);
         if (!mode[i] || !hull[i]) ok = 0;
     }
+    const sm_ship *ms = g_smd ? g_smd->ship : NULL;
     if (ok) {
-        float wd = UH_WELD * f->len;
+        float wd = UH_WELD * f->len, wo = SP_WELD * f->len;
         for (uint32_t h = 0; h < hn; h++) head[h] = -1;
         for (int i = 0; i < nt; i++)
             for (uint32_t j = 0; j < g_uh.t[i].n; j++) qq[at[i] + j] = q[i] + j * 3, ff[at[i] + j] = F[i] + j;
         for (uint32_t v = 0; v < N; v++) {   // each vertex joined to those before it within wd (a grid of wd: the 27 cells round)
-            up[v] = (int)v;
+            up[v] = own[v] = (int)v;
             int32_t c[3];
             for (int a = 0; a < 3; a++) c[a] = (int32_t)floorf(qq[v][a] / wd), cellv[v][a] = c[a];
             for (int dx = -1; dx <= 1; dx++)
@@ -1176,6 +1374,7 @@ internal int uh_pieces(const uh_frame *f, float *const *q, float *const *F, cons
                                 float d2 = 0.0f;
                                 for (int a = 0; a < 3; a++) d2 += (qq[v][a] - qq[o][a]) * (qq[v][a] - qq[o][a]);
                                 if (d2 <= wd * wd) up[uf_find(up, (int)v)] = uf_find(up, o);
+                                if (d2 <= wo * wo) own[uf_find(own, (int)v)] = uf_find(own, o);
                             }
                             break;
                         }
@@ -1197,8 +1396,11 @@ internal int uh_pieces(const uh_frame *f, float *const *q, float *const *F, cons
                 int a = uf_find(up, (int)(at[i] + L[i][t]));
                 up[uf_find(up, (int)(at[i] + L[i][t + 1]))] = a;
                 up[uf_find(up, (int)(at[i] + L[i][t + 2]))] = uf_find(up, a);
+                // (not over the filled bottom's: an oar bank's could be tied to the hull)
+                for (int k = 1; k < 3 && t < e->ni; k++) own[uf_find(own, (int)(at[i] + L[i][t + k]))] = uf_find(own, (int)(at[i] + L[i][t]));
             }
         }
+        for (uint32_t v = 0; v < N; v++) ob[v][0] = ob[v][1] = ob[v][3] = 1e30f, ob[v][2] = ob[v][4] = -1e30f;
         for (uint32_t v = 0; v < N; v++) {
             int r = uf_find(up, (int)v);
             const float *y = qq[v];
@@ -1206,6 +1408,13 @@ internal int uh_pieces(const uh_frame *f, float *const *q, float *const *F, cons
             float z = y[0] * f->up[0] + y[1] * f->up[1] + y[2] * f->up[2], Fv = *ff[v];
             if (!cnt[r]++) p[0] = z, p[1] = p[2] = a, p[3] = p[4] = Fv, p[5] = 0.0f;
             p[0] = fminf(p[0], z), p[1] = fminf(p[1], a), p[2] = fmaxf(p[2], a), p[3] = fminf(p[3], Fv), p[4] = fmaxf(p[4], Fv), p[5] += Fv;
+            float *b = ob[uf_find(own, (int)v)];
+            b[0] = fminf(b[0], z), b[1] = fminf(b[1], a), b[2] = fmaxf(b[2], a), b[3] = fminf(b[3], Fv), b[4] = fmaxf(b[4], Fv);
+        }
+        float hmid = 0.0f, hout = 1e30f, best = 0.0f;   // the hull's own piece: the longest across the middle under its top
+        for (uint32_t v = 0; v < N; v++) {
+            const float *b = ob[v];
+            if (b[0] < f->deck && b[1] < f->mid && b[2] > f->mid && b[4] - b[3] > best) best = b[4] - b[3], hmid = 0.5f * (b[1] + b[2]), hout = UH_OUT * 0.5f * (b[2] - b[1]);
         }
         for (int i = 0; i < nt; i++)
             for (uint32_t j = 0; j < g_uh.t[i].n; j++) {
@@ -1215,12 +1424,19 @@ internal int uh_pieces(const uh_frame *f, float *const *q, float *const *F, cons
                 int crosses = (p[3] < f->cut[0] && p[4] >= f->cut[0]) || (p[3] < f->cut[1] && p[4] >= f->cut[1]);
                 int cut = crosses && (along >= UH_LONG_ANY * f->len || (p[0] < f->deck && (along >= UH_LONG * f->len || p[2] - p[1] >= UH_WIDE * f->beam)));
                 float mid = p[5] / (float)cnt[r];
+                // (a mast's yards and sails with it, by its foot: by their own middles a stay of it stayed on the other half)
+                const uint8_t *gr = !cut && ms && g_uh.t[i].m == ms->m ? sm_groups(ms, g_uh.t[i].mat) : NULL;
+                if (gr && gr[j]) {
+                    const float *ft = ms->mast[gr[j] - 1].foot;
+                    mid = f->n[0] * ft[0] + f->n[1] * ft[1] + f->n[2] * ft[2] + f->d;
+                }
                 mode[i][j] = (uint8_t)(cut ? 2 : mid >= f->cut[0] && mid < f->cut[1]);
-                hull[i][j] = (uint8_t)(p[0] < f->deck);
+                const float *b = ob[uf_find(own, (int)(at[i] + j))];
+                hull[i][j] = (uint8_t)(p[0] < f->deck ? b[2] - hmid > hout || hmid - b[1] > hout ? 3 : 1 : 0);
                 if (crosses && !cut && r == (int)(at[i] + j)) whole++;
             }
     }
-    free(up), free(head), free(next), free(key), free(cellv), free(st), free(cnt), free(qq), free(ff);
+    free(up), free(own), free(ob), free(head), free(next), free(key), free(cellv), free(st), free(cnt), free(qq), free(ff);
     return ok ? whole : -1;
 }
 // the half's model of the parts taken (g_uh.t), the break's plane in the world (cl): UH_OK, UH_NOT - or UH_NEW again when
@@ -1282,7 +1498,7 @@ internal void uh_make(uh_half *h, const ud_clip *cl) {
                 way += x[0] * (p0[3] + p1[3] + p2[3]) + x[1] * (p0[4] + p1[4] + p2[4]) + x[2] * (p0[5] + p1[5] + p2[5]);
             }
     }
-    fr.len = fhi > flo ? fhi - flo : 1.0f, fr.beam = bhi > blo ? bhi - blo : 0.0f;
+    fr.len = fhi > flo ? fhi - flo : 1.0f, fr.beam = bhi > blo ? bhi - blo : 0.0f, fr.mid = bhi > blo ? 0.5f * (blo + bhi) : 0.0f;
     const WORD *L[UH_PARTS];
     DWORD cn[UH_PARTS];
     uint8_t *mode[UH_PARTS], *hull[UH_PARTS];
@@ -1322,7 +1538,14 @@ internal int ud_draw_whole(void *rec);
 // a record's draw, a half's of its own model: one the mod can't draw is left out, not drawn whole by the game's draw
 internal int ud_draw(void *rec) {
     const ud_clip *cl = ud_clip_of(rec);
-    if (!cl) return ud_draw_whole(rec);
+    g_smd = sm_tag_of(rec, g_sil_gen);
+    if (!cl) {
+        if (g_smd && !g_smd->ship) g_in_loose = g_smd->part, g_in_seat = g_smd->seat, g_smd = NULL;
+        g_smd_on = g_smd != NULL;
+        int drawn = ud_draw_whole(rec);
+        g_smd_on = 0, g_smd = NULL, g_in_loose = NULL;
+        return drawn;
+    }
     ee_dmg_model *g = draw_record_get_gfx(rec);
     ee_model *m = g ? graphics_anim_model(g, draw_record_get_anim(rec)) : NULL;
     uh_half *h = m ? uh_find(cl->serial, cl->cuts, cl->half, m) : NULL;
@@ -1335,7 +1558,7 @@ internal int ud_draw(void *rec) {
         uh_make(h, cl);
     }
     if (h->state == UH_OK) h->cap_drawn = 0, ud_draw_whole(rec);
-    g_uh_on = 0, g_uh.cur = NULL;
+    g_uh_on = 0, g_uh.cur = NULL, g_smd = NULL;
     return 1;
 }
 internal int ud_draw_whole(void *rec) {
@@ -1359,9 +1582,9 @@ internal int ud_draw_whole(void *rec) {
     kt_tree *k = m ? kr_find(rec, g, m, anim, &r) : NULL;   // kept: no test of its model, no lookup of its bent copy
     if (k && k->state == KT_OK) {
         if (bent && k->ub_marks != g_ub.marks) {   // the ground changed somewhere: its copy looked up, bent again if marked
-            float t[16];
+            float t[16], place[12];
             in_local(m, r.outer, r.scale, &r.pose, t);
-            ub_get(m, r.pose.frame, t);
+            ub_get(m, r.pose.frame, t, ub_is_card(rec, g) ? ub_card(r.outer, place) : NULL);
             k->ub_marks = g_ub.marks;
         }
         return ud_set(rec, g, m, anim, op, &bias) ? kr_parts(k, &r, bias) : ud_fell(UD_CANT);
@@ -1371,9 +1594,9 @@ internal int ud_draw_whole(void *rec) {
         return ud_fell(UD_MODEL_NOT);
     }
     if (bent) {   // its bent frame kept (the root's transformation as the walk makes it)
-        float t[16];
+        float t[16], place[12];
         in_local(m, r.outer, r.scale, &r.pose, t);
-        const ub_entry *e = ub_get(m, r.pose.frame, t);
+        const ub_entry *e = ub_get(m, r.pose.frame, t, ub_is_card(rec, g) ? ub_card(r.outer, place) : NULL);
         if (!e) return ud_fell(UD_BENT);
         r.pose.va = e->v;
         r.decal = e->decal;
@@ -1573,12 +1796,13 @@ internal int ud_pipe(char *out, const char *mode, const char *arg) {
     for (int k = 0; k < UD_REASONS; k++) REPLY("%s%s %ld", k ? ", " : "", k_ud_reason[k], (long)g_ud.reason[k]);
     REPLY("); compared %ld, differ %ld (", (long)g_ud.recs, (long)g_ud.differ);
     for (int k = 0; k < UD_KINDS; k++) REPLY("%s%s %ld", k ? ", " : "", k_ud_kind[k], (long)g_ud.kind[k]);
-    REPLY("), the places' largest difference %.2g; bent objects compared %ld, their kept copies %d (made %ld, the table full %ld times), stale %ld, made again for another model %ld, bent again where the ground changed %ld; the game's effects told of its own ground changes %ld times\n",
-          (double)g_ud.worst, (long)g_ud.bents, g_ub.n, (long)g_ub.made, (long)g_ub.full, (long)g_ub.stale, (long)g_ub.remade, (long)g_ub.rebent, (long)g_gc_fx_told);
+    REPLY("), the places' largest difference %.2g; bent objects compared %ld, their kept copies %d (made %ld, the table full %ld times), stale %ld, made again for another model %ld, bent again where the ground changed %ld, turned with the camera %ld, %.1f MB; the game's effects told of its own ground changes %ld times\n",
+          (double)g_ud.worst, (long)g_ud.bents, g_ub.n, (long)g_ub.made, (long)g_ub.full, (long)g_ub.stale, (long)g_ub.remade, (long)g_ub.rebent, (long)g_ub.turned, (double)g_ub.bytes / 1048576, (long)g_gc_fx_told);
     int bm, bg;
     long bleft;
     bl_counts(&bm, &bg, &bleft);
     REPLY("the bent objects' models noted %d (of %d graphics; models left out, the table full: %ld)\n", bm, bg, bleft);
+    REPLY("draped on the ground: debris' parts made %ld, an earthquake's strips drawn %ld, left as they came (too many corners) %ld\n", (long)g_dr_made, (long)g_dr_strips, (long)g_dr_over);
     return 1;
 }
 #endif

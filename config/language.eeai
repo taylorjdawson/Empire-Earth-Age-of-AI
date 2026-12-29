@@ -328,7 +328,7 @@ cliffs_only = {
     ru = "Только утесы",
 }
 
-// THE SCENARIO EDITOR: the terrain colour dialog
+// THE SCENARIO EDITOR: the terrain colour screen
 ok = {
     en = "OK",
     de = "OK",
@@ -409,15 +409,25 @@ colour_each = {
     pl = "Każde pole własny kolor",
     ru = "Каждой ячейке свой цвет",
 }
-blend = {
-    en = "Blend:",
-    de = "Mischen:",
-    fr = "Mélange :",
-    es = "Mezcla:",
-    it = "Miscela:",
-    pt_br = "Mistura:",
-    pl = "Mieszanie:",
-    ru = "Смешение:",
+colour_kind = {
+    en = "Kind",
+    de = "Art",
+    fr = "Type",
+    es = "Tipo",
+    it = "Tipo",
+    pt_br = "Tipo",
+    pl = "Rodzaj",
+    ru = "Вид",
+}
+colour_blend = {
+    en = "Blend",
+    de = "Mischen",
+    fr = "Mélange",
+    es = "Mezcla",
+    it = "Miscela",
+    pt_br = "Mistura",
+    pl = "Mieszanie",
+    ru = "Смешение",
 }
 blend_srgb = {
     en = "sRGB (the game's)",
@@ -449,15 +459,15 @@ blend_oklab = {
     pl = "OKLab (równomierne)",
     ru = "OKLab (равномерно)",
 }
-slots = {
-    en = "Slots:",
-    de = "Felder:",
-    fr = "Cases :",
-    es = "Casillas:",
-    it = "Caselle:",
-    pt_br = "Casas:",
-    pl = "Pola:",
-    ru = "Ячейки:",
+colour_slots = {
+    en = "Slots",
+    de = "Felder",
+    fr = "Cases",
+    es = "Casillas",
+    it = "Caselle",
+    pt_br = "Casas",
+    pl = "Pola",
+    ru = "Ячейки",
 }
 recent = {
     en = "Recent:",
@@ -469,55 +479,27 @@ recent = {
     pl = "Ostatnie:",
     ru = "Недавние:",
 }
-slots_taken = {
-    en = "{1} of {2} free slots taken",
-    de = "{1} von {2} freien Feldern belegt",
-    fr = "{1} cases libres sur {2} occupées",
-    es = "{1} de {2} casillas libres ocupadas",
-    it = "{1} di {2} caselle libere occupate",
-    pt_br = "{1} de {2} casas livres ocupadas",
-    pl = "Zajęte {1} z {2} wolnych pól",
-    ru = "Занято {1} из {2} свободных ячеек",
-}
 slots_short = {
-    en = "only {1} slots free",
-    de = "nur {1} Felder frei",
-    fr = "seulement {1} cases libres",
-    es = "solo {1} casillas libres",
-    it = "solo {1} caselle libere",
-    pt_br = "só {1} casas livres",
-    pl = "wolnych pól tylko: {1}",
-    ru = "свободных ячеек только: {1}",
+    en = "Only {1} slots free",
+    de = "Nur {1} Felder frei",
+    fr = "Seulement {1} cases libres",
+    es = "Solo {1} casillas libres",
+    it = "Solo {1} caselle libere",
+    pt_br = "Só {1} casas livres",
+    pl = "Wolnych pól tylko: {1}",
+    ru = "Свободных ячеек только: {1}",
 }
-hint_ramp = {
-    en = "Click near an end of the strip to choose which end to change.",
-    de = "Klicken Sie nahe einem Ende des Streifens, um dieses Ende zu ändern.",
-    fr = "Cliquez près d'une extrémité de la bande pour choisir laquelle modifier.",
-    es = "Haga clic cerca de un extremo de la franja para elegir cuál cambiar.",
-    it = "Fai clic vicino a un'estremità della striscia per scegliere quale modificare.",
-    pt_br = "Clique perto de uma ponta da faixa para escolher qual mudar.",
-    pl = "Kliknij przy końcu paska, aby wybrać, który koniec zmienić.",
-    ru = "Щёлкните у края полосы, чтобы выбрать, какой край изменить.",
-}
-hint_each = {
-    en = "Click a slot to choose which to change.",
-    de = "Klicken Sie auf ein Feld, um es zu ändern.",
-    fr = "Cliquez sur une case pour choisir laquelle modifier.",
-    es = "Haga clic en una casilla para elegir cuál cambiar.",
-    it = "Fai clic su una casella per sceglierla.",
-    pt_br = "Clique numa casa para escolhê-la.",
-    pl = "Kliknij pole, aby je zmienić.",
-    ru = "Щёлкните ячейку, чтобы изменить её.",
-}
-hint_flat = {
-    en = "Its colour: choose it below.",
-    de = "Die Farbe: unten wählen.",
-    fr = "Sa couleur : choisissez-la ci-dessous.",
-    es = "Su color: elíjalo abajo.",
-    it = "Il suo colore: sceglilo qui sotto.",
-    pt_br = "Sua cor: escolha abaixo.",
-    pl = "Kolor: wybierz poniżej.",
-    ru = "Цвет: выберите ниже.",
+
+// THE GAME SETUP: the player's colour screen (its colour square's left click)
+colour_player = {
+    en = "Your Colour",
+    de = "Deine Farbe",
+    fr = "Votre couleur",
+    es = "Tu color",
+    it = "Il tuo colore",
+    pt_br = "Sua cor",
+    pl = "Twój kolor",
+    ru = "Ваш цвет",
 }
 
 // THE MAIN MENU: the Multiplayer button while [general] multiplayer is off (mp_block.c)
@@ -624,7 +606,7 @@ map_age_of_ai = {
     ru = "Age of AI",
 }
 
-// ITS OPTIONS' DIALOG in the scenario editor (mapgen_dialog.c): the title, a label per option, the options' values
+// ITS OPTIONS' SCREEN (screens/map_options.c): the title, a label per option, the options' values
 // (map_v_ and the value's name in ageofai.ini), the line under them
 map_options = {
     en = "Age of AI map",
@@ -1540,6 +1522,219 @@ map_options_button = {
     ru = "Опции",
 }
 
+// THE GAME VARIANT "Age of AI"'s RULES (screens/rule_options.c; its name is map_age_of_ai's): the title, the line under
+// the rules, the buttons that set them all, the headings (rule_group_), a label per rule
+rule_options = {
+    en = "Age of AI rules",
+    de = "Age-of-AI-Regeln",
+    fr = "Règles Age of AI",
+    es = "Reglas de Age of AI",
+    it = "Regole Age of AI",
+    pt_br = "Regras de Age of AI",
+    pl = "Zasady Age of AI",
+    ru = "Правила Age of AI",
+}
+rule_hint = {
+    en = "100% = the Standard game",
+    de = "100 % = das Standardspiel",
+    fr = "100 % = la partie Standard",
+    es = "100% = la partida Estándar",
+    it = "100% = la partita Standard",
+    pt_br = "100% = o jogo Padrão",
+    pl = "100% = gra standardowa",
+    ru = "100% = стандартная игра",
+}
+rule_as_standard = {
+    en = "As Standard",
+    de = "Wie Standard",
+    fr = "Comme Standard",
+    es = "Como Estándar",
+    it = "Come Standard",
+    pt_br = "Como Padrão",
+    pl = "Jak standardowa",
+    ru = "Как стандартная",
+}
+rule_as_tournament = {
+    en = "As Tournament",
+    de = "Wie Turnier",
+    fr = "Comme Tournoi",
+    es = "Como Torneo",
+    it = "Come Torneo",
+    pt_br = "Como Torneio",
+    pl = "Jak turniejowa",
+    ru = "Как турнирная",
+}
+rule_group_epochs = {
+    en = "Epochs",
+    de = "Epochen",
+    fr = "Époques",
+    es = "Épocas",
+    it = "Epoche",
+    pt_br = "Épocas",
+    pl = "Epoki",
+    ru = "Эпохи",
+}
+rule_group_economy = {
+    en = "Economy",
+    de = "Wirtschaft",
+    fr = "Économie",
+    es = "Economía",
+    it = "Economia",
+    pt_br = "Economia",
+    pl = "Gospodarka",
+    ru = "Экономика",
+}
+rule_group_strength = {
+    en = "Strength",
+    de = "Widerstandskraft",
+    fr = "Résistance",
+    es = "Resistencia",
+    it = "Resistenza",
+    pt_br = "Resistência",
+    pl = "Wytrzymałość",
+    ru = "Прочность",
+}
+rule_epoch_cost = {
+    en = "Epoch cost",
+    de = "Kosten der Epochen",
+    fr = "Coût des époques",
+    es = "Coste de las épocas",
+    it = "Costo delle epoche",
+    pt_br = "Custo das épocas",
+    pl = "Koszt epok",
+    ru = "Стоимость эпох",
+}
+rule_first_epoch = {
+    en = "First new epoch: share of its cost",
+    de = "Erste neue Epoche: Anteil ihrer Kosten",
+    fr = "Première nouvelle époque : part de son coût",
+    es = "Primera época nueva: parte de su coste",
+    it = "Prima nuova epoca: quota del costo",
+    pt_br = "Primeira época nova: parte do custo",
+    pl = "Pierwsza nowa epoka: część kosztu",
+    ru = "Первая новая эпоха: доля стоимости",
+}
+rule_second_epoch = {
+    en = "Second new epoch: share of its cost",
+    de = "Zweite neue Epoche: Anteil ihrer Kosten",
+    fr = "Deuxième nouvelle époque : part de son coût",
+    es = "Segunda época nueva: parte de su coste",
+    it = "Seconda nuova epoca: quota del costo",
+    pt_br = "Segunda época nova: parte do custo",
+    pl = "Druga nowa epoka: część kosztu",
+    ru = "Вторая новая эпоха: доля стоимости",
+}
+rule_gathering_speed = {
+    en = "Gathering speed",
+    de = "Sammelgeschwindigkeit",
+    fr = "Vitesse de récolte",
+    es = "Velocidad de recolección",
+    it = "Velocità di raccolta",
+    pt_br = "Velocidade de coleta",
+    pl = "Szybkość zbierania",
+    ru = "Скорость сбора",
+}
+rule_wonder_cost = {
+    en = "Wonder cost",
+    de = "Kosten der Wunder",
+    fr = "Coût des merveilles",
+    es = "Coste de las maravillas",
+    it = "Costo delle meraviglie",
+    pt_br = "Custo das maravilhas",
+    pl = "Koszt cudów",
+    ru = "Стоимость чудес",
+}
+rule_tower_cost = {
+    en = "Tower cost",
+    de = "Kosten der Türme",
+    fr = "Coût des tours",
+    es = "Coste de las torres",
+    it = "Costo delle torri",
+    pt_br = "Custo das torres",
+    pl = "Koszt wież",
+    ru = "Стоимость башен",
+}
+rule_morale_houses = {
+    en = "Houses that count for a Town Center's morale",
+    de = "Häuser, die für die Moral eines Stadtzentrums zählen",
+    fr = "Maisons comptant pour le moral d'un centre-ville",
+    es = "Casas que cuentan para la moral de un centro urbano",
+    it = "Case che contano per il morale di un centro città",
+    pt_br = "Casas que contam para a moral de um centro da cidade",
+    pl = "Domy liczone do morale centrum miasta",
+    ru = "Дома, дающие боевой дух городскому центру",
+}
+rule_building_hp = {
+    en = "Building hit points",
+    de = "Trefferpunkte der Gebäude",
+    fr = "Points de vie des bâtiments",
+    es = "Puntos de vida de los edificios",
+    it = "Punti ferita degli edifici",
+    pt_br = "Pontos de vida dos edifícios",
+    pl = "Punkty życia budynków",
+    ru = "Прочность зданий",
+}
+rule_tower_hp = {
+    en = "Tower hit points",
+    de = "Trefferpunkte der Türme",
+    fr = "Points de vie des tours",
+    es = "Puntos de vida de las torres",
+    it = "Punti ferita delle torri",
+    pt_br = "Pontos de vida das torres",
+    pl = "Punkty życia wież",
+    ru = "Прочность башен",
+}
+rule_wall_hp = {
+    en = "Wall hit points",
+    de = "Trefferpunkte der Mauern",
+    fr = "Points de vie des murs",
+    es = "Puntos de vida de las murallas",
+    it = "Punti ferita delle mura",
+    pt_br = "Pontos de vida das muralhas",
+    pl = "Punkty życia murów",
+    ru = "Прочность стен",
+}
+rule_earthquake_damage = {
+    en = "Earthquake damage",
+    de = "Schaden durch Erdbeben",
+    fr = "Dégâts des tremblements de terre",
+    es = "Daño de los terremotos",
+    it = "Danni dei terremoti",
+    pt_br = "Dano dos terremotos",
+    pl = "Obrażenia od trzęsień ziemi",
+    ru = "Урон от землетрясений",
+}
+rule_group_units = {
+    en = "Units",
+    de = "Einheiten",
+    fr = "Unités",
+    es = "Unidades",
+    it = "Unità",
+    pt_br = "Unidades",
+    pl = "Jednostki",
+    ru = "Юниты",
+}
+rule_priests = {
+    en = "Priests",
+    de = "Priester",
+    fr = "Prêtres",
+    es = "Sacerdotes",
+    it = "Sacerdoti",
+    pt_br = "Sacerdotes",
+    pl = "Kapłani",
+    ru = "Священники",
+}
+rule_prophets = {
+    en = "Prophets",
+    de = "Propheten",
+    fr = "Prophètes",
+    es = "Profetas",
+    it = "Profeti",
+    pt_br = "Profetas",
+    pl = "Prorocy",
+    ru = "Пророки",
+}
+
 // THE MAP SIZES past Gigantic in the game's lists of sizes (map_sizes.c)
 map_size_enormous = {
     en = "Enormous",
@@ -1826,6 +2021,76 @@ ds_ti_war_on = {
     pl = "Wojna z",
     ru = "Война с",
 }
+ds_ti_peace_with = {
+    en = "Peace with",
+    de = "Frieden mit",
+    fr = "Paix avec",
+    es = "Paz con",
+    it = "Pace con",
+    pt_br = "Paz com",
+    pl = "Pokój z",
+    ru = "Мир с",
+}
+ds_line_peace_you = {
+    en = "{1} make peace with {2}",
+    de = "{1} schließen Frieden mit {2}",
+    fr = "{1} faites la paix avec {2}",
+    es = "{1} hace las paces con {2}",
+    it = "{1} fate la pace con {2}",
+    pt_br = "{1} faz as pazes com {2}",
+    pl = "{1} zawierasz pokój z graczem {2}",
+    ru = "{1} заключаете мир с игроком {2}",
+}
+ds_line_peace = {
+    en = "{1} makes peace with {2}",
+    de = "{1} schließt Frieden mit {2}",
+    fr = "{1} fait la paix avec {2}",
+    es = "{1} hace las paces con {2}",
+    it = "{1} fa la pace con {2}",
+    pt_br = "{1} faz as pazes com {2}",
+    pl = "{1} zawiera pokój z graczem {2}",
+    ru = "{1} заключает мир с игроком {2}",
+}
+ds_tr_r_no_war = {
+    en = "not at war with that player",
+    de = "nicht im Krieg mit diesem Spieler",
+    fr = "pas en guerre contre ce joueur",
+    es = "no está en guerra con ese jugador",
+    it = "non in guerra con quel giocatore",
+    pt_br = "não está em guerra com esse jogador",
+    pl = "nie jest w wojnie z tym graczem",
+    ru = "не воюет с этим игроком",
+}
+ds_tr_r_one_peace = {
+    en = "one peace with another player per offer",
+    de = "nur ein Frieden mit einem anderen Spieler je Angebot",
+    fr = "une seule paix avec un autre joueur par offre",
+    es = "solo una paz con otro jugador por oferta",
+    it = "una sola pace con un altro giocatore per offerta",
+    pt_br = "só uma paz com outro jogador por oferta",
+    pl = "tylko jeden pokój z innym graczem w ofercie",
+    ru = "только один мир с другим игроком в предложении",
+}
+ds_tr_agrees_if = {
+    en = "Agrees, if {1} does too",
+    de = "Stimmt zu, wenn auch {1} zustimmt",
+    fr = "D'accord, si {1} l'est aussi",
+    es = "De acuerdo, si {1} también lo está",
+    it = "D'accordo, se lo è anche {1}",
+    pt_br = "De acordo, se {1} também estiver",
+    pl = "Zgoda, jeśli {1} też się zgodzi",
+    ru = "Согласие, если согласится и {1}",
+}
+ds_tr_word_off = {
+    en = "{1} no longer stands by the peace with {2}.",
+    de = "{1} steht nicht mehr zum Frieden mit {2}.",
+    fr = "{1} ne s'en tient plus à la paix avec {2}.",
+    es = "{1} ya no mantiene la paz con {2}.",
+    it = "{1} non mantiene più la pace con {2}.",
+    pt_br = "{1} não mantém mais a paz com {2}.",
+    pl = "Zgoda na pokój wygasła: {1}, {2}.",
+    ru = "Согласие на мир больше не в силе: {1}, {2}.",
+}
 ds_ti_leave_with = {
     en = "Leave alliance with",
     de = "Bündnis lösen mit",
@@ -1835,6 +2100,16 @@ ds_ti_leave_with = {
     pt_br = "Deixar a aliança com",
     pl = "Zerwać sojusz z",
     ru = "Выйти из союза с",
+}
+ds_ti_free = {
+    en = "Freedom for the vassal",
+    de = "Freiheit für den Vasallen",
+    fr = "Liberté pour le vassal",
+    es = "Libertad para el vasallo",
+    it = "Libertà per il vassallo",
+    pt_br = "Liberdade para o vassalo",
+    pl = "Wolność dla wasala",
+    ru = "Свобода вассалу",
 }
 ds_ti_vassal = {
     en = "Becomes a vassal",
@@ -1895,6 +2170,137 @@ ds_tr_price = {
     pt_br = "Seu preço",
     pl = "Jego cena",
     ru = "Его цена",
+}
+ds_tr_yields_at = {
+    en = "It would give in at an income share of",
+    de = "Würde sich ergeben bei einem Einkommensanteil von",
+    fr = "Il se rendrait pour une part des revenus de",
+    es = "Se rendiría con una parte de los ingresos del",
+    it = "Si arrenderebbe con una quota delle entrate del",
+    pt_br = "Render-se-ia com uma parte da renda de",
+    pl = "Poddałby się przy udziale w dochodach",
+    ru = "Сдался бы при доле дохода",
+}
+ds_tr_fights_on = {
+    en = "It would rather fight on",
+    de = "Kämpft lieber weiter",
+    fr = "Il préfère continuer le combat",
+    es = "Prefiere seguir luchando",
+    it = "Preferisce continuare a combattere",
+    pt_br = "Prefere continuar lutando",
+    pl = "Woli walczyć dalej",
+    ru = "Предпочитает сражаться дальше",
+}
+// why an AI refuses, after "Refused" (ai/haggle.c: hints, no price): how far off the offer was ...
+ds_h_almost = {
+    en = "almost willing",
+    de = "fast bereit dazu",
+    fr = "presque d'accord",
+    es = "casi de acuerdo",
+    it = "quasi d'accordo",
+    pt_br = "quase de acordo",
+    pl = "prawie się zgadza",
+    ru = "почти согласие",
+}
+ds_h_more = {
+    en = "wants somewhat more",
+    de = "will etwas mehr",
+    fr = "veut un peu plus",
+    es = "quiere algo más",
+    it = "vuole qualcosa in più",
+    pt_br = "quer um pouco mais",
+    pl = "chce nieco więcej",
+    ru = "хочет немного больше",
+}
+ds_h_far = {
+    en = "wants far more",
+    de = "will weit mehr",
+    fr = "veut bien plus",
+    es = "quiere mucho más",
+    it = "vuole molto di più",
+    pt_br = "quer muito mais",
+    pl = "chce znacznie więcej",
+    ru = "хочет намного больше",
+}
+ds_h_never = {
+    en = "out of the question",
+    de = "kommt nicht in Frage",
+    fr = "hors de question",
+    es = "ni hablar",
+    it = "fuori questione",
+    pt_br = "fora de questão",
+    pl = "wykluczone",
+    ru = "об этом не может быть и речи",
+}
+ds_h_insult = {
+    en = "takes that as an insult",
+    de = "nimmt das als Beleidigung",
+    fr = "prend cela pour une insulte",
+    es = "lo toma como un insulto",
+    it = "lo considera un insulto",
+    pt_br = "considera isso um insulto",
+    pl = "uważa to za obelgę",
+    ru = "считает это оскорблением",
+}
+ds_h_short = {
+    en = "short of",
+    de = "knapp an",
+    fr = "manque de",
+    es = "le falta",
+    it = "a corto di",
+    pt_br = "falta-lhe",
+    pl = "brakuje",
+    ru = "не хватает",
+}
+ds_h_tired = {
+    en = "tired of your offers",
+    de = "hat genug von Ihren Angeboten",
+    fr = "en a assez de vos offres",
+    es = "no quiere oír más ofertas suyas",
+    it = "ne ha abbastanza delle tue offerte",
+    pt_br = "não quer mais ouvir suas ofertas",
+    pl = "ma dość twoich ofert",
+    ru = "больше не хочет слышать ваших предложений",
+}
+ds_h_less = {
+    en = "might serve you for less of its income",
+    de = "würde Ihnen für einen kleineren Teil des Einkommens vielleicht dienen",
+    fr = "vous servirait peut-être pour une moindre part de ses revenus",
+    es = "quizá le serviría por una parte menor de sus ingresos",
+    it = "forse ti servirebbe per una quota minore delle sue entrate",
+    pt_br = "talvez sirva a você por uma parte menor da renda",
+    pl = "możliwa służba za mniejszą część dochodów",
+    ru = "возможна служба за меньшую долю дохода",
+}
+ds_h_wavers = {
+    en = "your threat makes it waver",
+    de = "Ihre Drohung wirkt, reicht aber nicht",
+    fr = "votre menace fait son effet, mais ne suffit pas",
+    es = "su amenaza hace efecto, pero no basta",
+    it = "la tua minaccia fa effetto, ma non basta",
+    pt_br = "sua ameaça faz efeito, mas não basta",
+    pl = "twoja groźba działa, ale nie wystarcza",
+    ru = "ваша угроза действует, но её мало",
+}
+ds_h_unmoved = {
+    en = "your threat does not move it",
+    de = "Ihre Drohung macht keinen Eindruck",
+    fr = "votre menace ne fait aucune impression",
+    es = "su amenaza no le impresiona",
+    it = "la tua minaccia non fa impressione",
+    pt_br = "sua ameaça não impressiona",
+    pl = "twoja groźba nie robi wrażenia",
+    ru = "ваша угроза не производит впечатления",
+}
+ds_h_annoyed = {
+    en = "points, annoyance",
+    de = "Punkte, Verärgerung",
+    fr = "points, agacement",
+    es = "puntos, enfado",
+    it = "punti, irritazione",
+    pt_br = "pontos, irritação",
+    pl = "punktów, irytacja",
+    ru = "очков, раздражение",
 }
 ds_tr_r_player = {
     en = "a player is not in the game",
@@ -1996,6 +2402,16 @@ ds_tr_r_vassal = {
     pl = "tylko gracz komputerowy, który nie jest wasalem, może nim zostać",
     ru = "вассалом может стать только компьютерный игрок, который им ещё не является",
 }
+ds_tr_r_free = {
+    en = "only a lord can set its own vassal free",
+    de = "nur ein Lehnsherr kann seinen eigenen Vasallen freigeben",
+    fr = "seul un suzerain peut libérer son propre vassal",
+    es = "solo un señor puede liberar a su propio vasallo",
+    it = "solo un signore può liberare il proprio vassallo",
+    pt_br = "só um senhor pode libertar o seu próprio vassalo",
+    pl = "tylko pan może uwolnić własnego wasala",
+    ru = "только сюзерен может освободить своего вассала",
+}
 ds_tr_r_leave_vassal = {
     en = "a vassal and its lord don't part this way",
     de = "Vasall und Lehnsherr trennen sich nicht so",
@@ -2005,6 +2421,16 @@ ds_tr_r_leave_vassal = {
     pt_br = "um vassalo e seu senhor não se separam assim",
     pl = "wasal i jego pan nie rozstają się w ten sposób",
     ru = "вассал и сюзерен так не расстаются",
+}
+ds_tr_r_subvassal = {
+    en = "your vassal's vassal goes where your vassal goes",
+    de = "der Vasall Ihres Vasallen geht, wohin Ihr Vasall geht",
+    fr = "le vassal de votre vassal va où va votre vassal",
+    es = "el vasallo de su vasallo va adonde va su vasallo",
+    it = "il vassallo del vostro vassallo va dove va il vostro vassallo",
+    pt_br = "o vassalo do seu vassalo vai aonde o seu vassalo for",
+    pl = "wasal twojego wasala idzie tam, gdzie twój wasal",
+    ru = "вассал вашего вассала идёт туда, куда ваш вассал",
 }
 ds_tr_r_human = {
     en = "only a computer player can be asked - ask a person in the chat",
@@ -2115,6 +2541,26 @@ ds_in_demands = {
     pt_br = "exige:",
     pl = "żąda:",
     ru = "требует:",
+}
+ds_in_truce = {
+    en = "demands peace for",
+    de = "verlangt Frieden für",
+    fr = "exige la paix pour",
+    es = "exige la paz para",
+    it = "esige la pace per",
+    pt_br = "exige paz para",
+    pl = "żąda pokoju dla",
+    ru = "требует мира для",
+}
+ds_in_protects = {
+    en = "offers you its protection:",
+    de = "bietet Ihnen seinen Schutz an:",
+    fr = "vous offre sa protection :",
+    es = "le ofrece su protección:",
+    it = "ti offre la sua protezione:",
+    pt_br = "oferece sua proteção a você:",
+    pl = "oferuje ci swoją ochronę:",
+    ru = "предлагает вам свою защиту:",
 }
 ds_in_proposes_stance = {
     en = "proposes a treaty - set your stance towards them to allied to accept it:",
@@ -2286,6 +2732,16 @@ ds_trade_expired = {
     pl = "Oferta handlu pozostała bez odpowiedzi: wycofana.",
     ru = "Торговое предложение осталось без ответа: отозвано.",
 }
+ds_offer_expired = {
+    en = "The offer went unanswered: withdrawn.",
+    de = "Das Angebot blieb unbeantwortet: zurückgezogen.",
+    fr = "L'offre est restée sans réponse : retirée.",
+    es = "La oferta quedó sin respuesta: retirada.",
+    it = "L'offerta è rimasta senza risposta: ritirata.",
+    pt_br = "A oferta ficou sem resposta: retirada.",
+    pl = "Oferta pozostała bez odpowiedzi: wycofana.",
+    ru = "Предложение осталось без ответа: отозвано.",
+}
 ds_tr_r_unmet = {
     en = "the two have not met yet",
     de = "die beiden sind sich noch nicht begegnet",
@@ -2396,6 +2852,16 @@ ds_in_threatens_see = {
     pl = "grozi ci - 3 minuty na odpowiedź (Dyplomacja)",
     ru = "угрожает вам - 3 минуты на ответ (Дипломатия)",
 }
+ds_free_unanswered = {
+    en = "The request for freedom went unanswered.",
+    de = "Die Bitte um Freiheit blieb unbeantwortet.",
+    fr = "La demande de liberté est restée sans réponse.",
+    es = "La petición de libertad quedó sin respuesta.",
+    it = "La richiesta di libertà è rimasta senza risposta.",
+    pt_br = "O pedido de liberdade ficou sem resposta.",
+    pl = "Prośba o wolność pozostała bez odpowiedzi.",
+    ru = "Просьба о свободе осталась без ответа.",
+}
 ds_threat_unanswered = {
     en = "The threat went unanswered: refused.",
     de = "Die Drohung blieb unbeantwortet: abgelehnt.",
@@ -2405,6 +2871,66 @@ ds_threat_unanswered = {
     pt_br = "A ameaça ficou sem resposta: recusada.",
     pl = "Groźba pozostała bez odpowiedzi: odrzucona.",
     ru = "Угроза осталась без ответа: отклонена.",
+}
+ds_tsp_ultimatum = {
+    en = "demands that you leave its land within 3 minutes, or there will be war.",
+    de = "verlangt, dass Sie binnen 3 Minuten sein Land verlassen, sonst gibt es Krieg.",
+    fr = "exige que vous quittiez ses terres dans les 3 minutes, sinon ce sera la guerre.",
+    es = "exige que abandone sus tierras en 3 minutos, o habrá guerra.",
+    it = "esige che tu lasci le sue terre entro 3 minuti, o sarà guerra.",
+    pt_br = "exige que você deixe suas terras em até 3 minutos, ou haverá guerra.",
+    pl = "żąda, abyś opuścił jego ziemie w ciągu 3 minut, inaczej będzie wojna.",
+    ru = "требует, чтобы вы покинули его земли в течение 3 минут, иначе будет война.",
+}
+ds_tsp_time = {
+    en = "Ultimatum - time left to leave its land:",
+    de = "Ultimatum - Zeit, sein Land zu verlassen:",
+    fr = "Ultimatum - temps restant pour quitter ses terres :",
+    es = "Ultimátum - tiempo para abandonar sus tierras:",
+    it = "Ultimatum - tempo per lasciare le sue terre:",
+    pt_br = "Ultimato - tempo para deixar suas terras:",
+    pl = "Ultimatum - czas na opuszczenie jego ziem:",
+    ru = "Ультиматум - время, чтобы покинуть его земли:",
+}
+ds_tsp_stayed = {
+    en = "You did not leave its land: the ultimatum is refused.",
+    de = "Sie haben sein Land nicht verlassen: das Ultimatum ist abgelehnt.",
+    fr = "Vous n'avez pas quitté ses terres : l'ultimatum est refusé.",
+    es = "No abandonó sus tierras: el ultimátum queda rechazado.",
+    it = "Non hai lasciato le sue terre: l'ultimatum è respinto.",
+    pt_br = "Você não deixou suas terras: o ultimato foi recusado.",
+    pl = "Nie opuściłeś jego ziem: ultimatum odrzucone.",
+    ru = "Вы не покинули его земли: ультиматум отвергнут.",
+}
+ds_tsp_left = {
+    en = "You left its land: the ultimatum is met.",
+    de = "Sie haben sein Land verlassen: das Ultimatum ist erfüllt.",
+    fr = "Vous avez quitté ses terres : l'ultimatum est satisfait.",
+    es = "Abandonó sus tierras: el ultimátum se ha cumplido.",
+    it = "Hai lasciato le sue terre: l'ultimatum è soddisfatto.",
+    pt_br = "Você deixou suas terras: o ultimato foi cumprido.",
+    pl = "Opuściłeś jego ziemie: ultimatum spełnione.",
+    ru = "Вы покинули его земли: ультиматум выполнен.",
+}
+ds_relation = {
+    en = "Relation",
+    de = "Beziehung",
+    fr = "Relation",
+    es = "Relación",
+    it = "Relazione",
+    pt_br = "Relação",
+    pl = "Stosunki",
+    ru = "Отношения",
+}
+ds_rel_back = {
+    en = "Click the underlined word again to return to the talk.",
+    de = "Klicken Sie erneut auf das unterstrichene Wort, um zum Gespräch zurückzukehren.",
+    fr = "Cliquez de nouveau sur le mot souligné pour revenir à la conversation.",
+    es = "Vuelva a hacer clic en la palabra subrayada para volver a la conversación.",
+    it = "Fai di nuovo clic sulla parola sottolineata per tornare alla conversazione.",
+    pt_br = "Clique de novo na palavra sublinhada para voltar à conversa.",
+    pl = "Kliknij ponownie podkreślone słowo, aby wrócić do rozmowy.",
+    ru = "Нажмите на подчёркнутое слово ещё раз, чтобы вернуться к разговору.",
 }
 ds_ti_share = {
     en = "Income share",
@@ -2723,6 +3249,16 @@ mem_left_alliance = {
     pl = "opuścił sojusz",
     ru = "вышел из союза",
 }
+ds_claims = {
+    en = "Wants a mine of yours",
+    de = "Will eine Ihrer Minen",
+    fr = "Convoite une de vos mines",
+    es = "Quiere una de sus minas",
+    it = "Vuole una delle sue miniere",
+    pt_br = "Quer uma das suas minas",
+    pl = "Chce jednej z twoich kopalni",
+    ru = "Претендует на одну из ваших шахт",
+}
 ds_sees_you_as = {
     en = "Sees you as",
     de = "Sieht Sie als",
@@ -2933,6 +3469,56 @@ mem_servitude = {
     pl = "ciężar wasala",
     ru = "бремя вассала",
 }
+mem_mediated = {
+    en = "arranged a peace",
+    de = "hat einen Frieden vermittelt",
+    fr = "a négocié une paix",
+    es = "medió una paz",
+    it = "ha mediato una pace",
+    pt_br = "mediou uma paz",
+    pl = "wynegocjował pokój",
+    ru = "посредничество в мире",
+}
+mem_broke_mediated = {
+    en = "broke an arranged peace",
+    de = "brach einen vermittelten Frieden",
+    fr = "a rompu une paix négociée",
+    es = "rompió una paz mediada",
+    it = "ha rotto una pace mediata",
+    pt_br = "rompeu uma paz mediada",
+    pl = "złamał wynegocjowany pokój",
+    ru = "нарушение заключённого мира",
+}
+mem_trespass = {
+    en = "trespassed on its land",
+    de = "drang in sein Land ein",
+    fr = "a empiété sur ses terres",
+    es = "invadió sus tierras",
+    it = "ha sconfinato nelle sue terre",
+    pt_br = "invadiu suas terras",
+    pl = "wtargnął na jego ziemie",
+    ru = "вторжение на его земли",
+}
+mem_service = {
+    en = "loyal service",
+    de = "treue Dienste",
+    fr = "service loyal",
+    es = "servicio leal",
+    it = "servizio leale",
+    pt_br = "serviço leal",
+    pl = "wierna służba",
+    ru = "верная служба",
+}
+mem_freed = {
+    en = "set it free",
+    de = "gab ihm die Freiheit",
+    fr = "lui a rendu sa liberté",
+    es = "le devolvió la libertad",
+    it = "gli ha ridato la libertà",
+    pt_br = "devolveu-lhe a liberdade",
+    pl = "przywrócił mu wolność",
+    ru = "вернул ему свободу",
+}
 mem_threatened = {
     en = "threats",
     de = "Drohungen",
@@ -2973,15 +3559,35 @@ mem_help = {
     pl = "pomoc przeciw wrogom",
     ru = "помощь против врагов",
 }
-mem_losses = {
-    en = "losses to it",
-    de = "Verluste durch ihn",
-    fr = "pertes subies",
-    es = "pérdidas sufridas",
-    it = "perdite subite",
-    pt_br = "perdas sofridas",
-    pl = "straty przez niego",
-    ru = "потери от него",
+mem_lost_soldiers = {
+    en = "soldiers lost to it",
+    de = "Soldaten durch ihn verloren",
+    fr = "soldats perdus par sa faute",
+    es = "soldados perdidos por su culpa",
+    it = "soldati persi per causa sua",
+    pt_br = "soldados perdidos por causa dele",
+    pl = "żołnierze straceni przez niego",
+    ru = "солдаты, погибшие от него",
+}
+mem_lost_citizens = {
+    en = "citizens lost to it",
+    de = "Bürger durch ihn verloren",
+    fr = "citoyens perdus par sa faute",
+    es = "ciudadanos perdidos por su culpa",
+    it = "cittadini persi per causa sua",
+    pt_br = "cidadãos perdidos por causa dele",
+    pl = "obywatele straceni przez niego",
+    ru = "горожане, погибшие от него",
+}
+mem_lost_buildings = {
+    en = "buildings lost to it",
+    de = "Gebäude durch ihn verloren",
+    fr = "bâtiments perdus par sa faute",
+    es = "edificios perdidos por su culpa",
+    it = "edifici persi per causa sua",
+    pt_br = "edifícios perdidos por causa dele",
+    pl = "budynki stracone przez niego",
+    ru = "здания, разрушенные им",
 }
 mem_earlier = {
     en = "earlier",
@@ -3083,6 +3689,16 @@ ds_tr_you_propose = {
     pl = "Proponujesz:",
     ru = "Вы предлагаете:",
 }
+ds_lord = {
+    en = "Lord",
+    de = "Lehnsherr",
+    fr = "Suzerain",
+    es = "Señor",
+    it = "Signore",
+    pt_br = "Senhor",
+    pl = "Suweren",
+    ru = "Сюзерен",
+}
 ds_mark_vassal = {
     en = "V",
     de = "V",
@@ -3152,6 +3768,27 @@ your_lord = {
     pt_br = "Seu senhor",
     pl = "Twój suweren",
     ru = "Ваш сюзерен",
+}
+// a vassal of your vassal, and your lord's lord (A VASSAL'S VASSAL: at peace with you, it goes where your vassal goes)
+your_subvassal = {
+    en = "Your vassal's vassal",
+    de = "Vasall Ihres Vasallen",
+    fr = "Vassal de votre vassal",
+    es = "Vasallo de su vasallo",
+    it = "Vassallo del vostro vassallo",
+    pt_br = "Vassalo do seu vassalo",
+    pl = "Wasal twojego wasala",
+    ru = "Вассал вашего вассала",
+}
+your_overlord = {
+    en = "Your lord's lord",
+    de = "Lehnsherr Ihres Lehnsherrn",
+    fr = "Suzerain de votre suzerain",
+    es = "Señor de su señor",
+    it = "Signore del vostro signore",
+    pt_br = "Senhor do seu senhor",
+    pl = "Suweren twojego suwerena",
+    ru = "Сюзерен вашего сюзерена",
 }
 // the details of the player selected: whom it is allied with, neutral towards, at war with
 ds_allied_with = {

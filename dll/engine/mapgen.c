@@ -18,13 +18,19 @@
 // adding a share of their normal.
 // ONE ENTRY, "Age of AI" (the player 2026-11-25: one entry with its options in a dialog, not a line per kind of map):
 // what it makes is [random_map]'s (map_layout - two continents, west and east or north and south - and how much of what: g->opt below), the
-// scenario editor asks for them when it makes one (mapgen_dialog.c). Its numbers in the code until the steps are
+// scenario editor asks for them when it makes one (mapgen_ask.c, screens/map_options.c). Its numbers in the code until the steps are
 // settled (then a description in .eeai).
 #define MG_NAME "Age of AI"
 internal int g_mapgen_added;
-// the seed of the options' preview to play (the setup screen's dialog, "play this map"): the next single-player random
+// the seed of the options' preview to play (the setup screen's, "play this map"): the next single-player random
 // map of the mod's type is made from it instead of the game's, once
 internal struct { int on; uint32_t seed; } g_mg_keep;
+// THE OPTIONS ASKED FOR: the screen over the game (screens/map_options.c, set by map_options_install - engine/ knows no
+// screen) for a map of n tiles a side and np players, its preview from seed: opened, 0 not (no memory). It answers
+// later, the game and its interface go on meanwhile: done(1 OK - the choices in g_set and the file - or 0 cancelled, the
+// seed, "play this map" ticked). setup: the game setup screen's - "play this map" offered, 2: greyed -, 0 the editor's
+typedef void (*mapgen_options_done_fn)(int ok, uint32_t seed, int keep);
+internal int (*g_mapgen_options_open)(int n, int np, uint32_t seed, int setup, mapgen_options_done_fn done);
 // THE HOST'S OPTIONS IN MULTIPLAYER (step 4 of the plan): every PC makes the map itself, so every PC must make it from
 // the same options - the host's. Its Start sends them to every PC as the mod's own message (hook_lobby_check: before
 // the game's start message, through the same server, so they are carried out first - its own PC's too) with the
@@ -44,9 +50,12 @@ internal void mapgen_types_add(void) {
     map_types_add(MG_NAME, os_strcmp(title, "map_age_of_ai") ? title : MG_NAME, "Default");
     if (g_log) log_locked("# mapgen: \"%s\" added to the game's %u map types\n", MG_NAME, map_types_count() - 1);
 }
+internal void game_rules_variant_add(void);                    // game_rules.c: the mod's game variant, as soon as the
+internal void game_rules_host_send(const ee_setup *lobby);     // game's are loaded; a host's rules at its Start
 internal int __cdecl hook_random_map_types_load(void *path) {
     int r = random_map_types_load(path);
     mapgen_types_add();
+    game_rules_variant_add();
     return r;
 }
 
@@ -149,7 +158,7 @@ internal const struct mg_biome {
 // (map_layout: mg_layout) lie apart west and east, along v, and stretch along u - or north and south, the two swapped: what
 // is the land's is said along and across them (mg_along, mg_across), the weather's by u (mg_temp: the north cold).
 enum { MG_GOLD, MG_IRON, MG_STONE, MG_FORAGE, MG_FISH, MG_TREE, MG_ANIMAL, MG_AMBIENT, MG_KINDS };
-#define MG_PLAYERS 16
+#define MG_PLAYERS PLAYERS_MAX   // the starts a map has room for: every player's
 #define MG_SPOTS 1024
 #define MG_FORDS 256
 #define MG_BLOBS 16
@@ -325,7 +334,7 @@ enum { MG_L_TWO, MG_L_ONE, MG_L_NEW_WORLD, MG_L_DONUT, MG_L_ARCHIPELAGO, MG_L_LA
 // layout shoudl be grayed out"): the land maps' sea's (islands, fjords), their lakes (the lakes map's by its land size),
 // Landlocked's rivers and land size (the whole map is land), and an option of a feature chosen none (a plateau's size and tiers, the hills' and
 // the mountains' sizes, the forests' rain and size; the fjords without a range: mg_fjords). v: every option's choice,
-// [random_map]'s order (its row's index); row: the one asked about -> 1 it does nothing (the map options' dialog greys it)
+// [random_map]'s order (its row's index); row: the one asked about -> 1 it does nothing (the map options' screen greys it)
 #define MG_V(key) v[SETTING_##key - MG_OPT_FIRST]
 internal int mg_opt_idle(const int *v, int row) {
     int lay = MG_V(map_layout), dry = lay == MG_L_LAND || lay == MG_L_LAKES, k = MG_OPT_FIRST + row;
@@ -521,7 +530,7 @@ internal void mg_layout(struct mg *g) {
 }
 internal int mg_humans(const ee_setup *setup) {   // the humans' slots (1 this PC's or a seated player's, 2 a network one's)
     int humans = 0;
-    for (int k = 0; setup && k < 16; k++) { int t = setup_slot_get_type(setup_slot_at(setup, k)); humans += t == 1 || t == 2; }
+    for (int k = 0; setup && k < (int)setup_slots(); k++) { int t = setup_slot_get_type(setup_slot_at(setup, k)); humans += t == 1 || t == 2; }
     return humans;
 }
 // THE FORESTS AND THE RAIN ([random_map] map_forest_rain; the player 2026-11-28: "we should go back on dry having
@@ -573,7 +582,10 @@ internal void mg_forest_rain(struct mg *g, int how, float size_f) {
         if (g->opt.size_hi[b] > MG_FOREST_MAX) g->opt.size_hi[b] = MG_FOREST_MAX;
     }
 }
-internal void mg_options(struct mg *g, const ee_setup *setup) {
+// more than one human in the setup, or this PC joined: multiplayer (the host of a single-player game is a server too)
+internal int mg_multiplayer(const ee_setup *setup) { return mg_humans(setup) > 1 || net_joined(); }
+// want: a preview's choices ([random_map]'s order), NULL g_set's or the host's
+internal void mg_options(struct mg *g, const ee_setup *setup, const int *want) {
     static const float amount[6] = { 0, 0.25f, 0.5f, 1, 2, 3 }, land[5] = { 0.6f, 0.8f, 1, 1.12f, 1.3f };   // (amount: none, very few .. lots)
     // THE CLIMATE'S AND THE RAIN'S RANGE (the player 2026-11-28: "full (what we have now), half (when selecting cold it
     // would only reach temperate), none (basically only the selected climate zone)"): the variation over the map - the
@@ -582,7 +594,7 @@ internal void mg_options(struct mg *g, const ee_setup *setup) {
     // most). Uniform none at all (the player, of a leftover 0.2 first: "remove the small remaining randomness from
     // uniform. cool & uniform just replicates cold & narrow right now"): one temperature all over, cold and hot deep
     // in their bands, cool and warm the temperate band's cool and warm side (-0.2, 0.2: spruce or maple woods, snow on
-    // the mountains from 6.4 or 12 steps up against normal's 9.3 - mg_biomes, mg_forest; MG_COOL_FROM); one moisture, the rain's five
+    // the mountains from 6.4 or 12 steps up against normal's 9.3 - mg_biomes, mg_forest; GC_COOL_FROM); one moisture, the rain's five
     // told apart by the water's and the mountains' (0.22, 0.36, 0.5, 0.64, 0.78: arid medium only at the water's edge,
     // dry within 6 tiles of it, normal wet within 3, wet dry only in a deep rain shadow, lush not even there). Wide
     // (the player named them wide, narrow, uniform; first full, half, none): the maps as before.
@@ -594,12 +606,12 @@ internal void mg_options(struct mg *g, const ee_setup *setup) {
     // between - a twentieth, a quarter, once, four times, twenty times normal's area (mg_temp, mg_wet0)
     static const float biome[5] = { 4.4f, 2.1f, 1, 0.48f, 0.228f };
     struct settings s = g_set;
-    // more than one human in the setup, or this PC joined: multiplayer (the host of a single-player game is a server too)
-    g->opt.mp = mg_humans(setup) > 1 || net_joined();
+    g->opt.mp = mg_multiplayer(setup);
     g->opt.from = !g->opt.mp ? MG_FROM_OWN : g_mg_host.got ? MG_FROM_HOST : MG_FROM_DEFAULTS;
     for (int i = MG_OPT_FIRST; i <= MG_OPT_LAST; i++) {
         int *v = (int *)((uint8_t *)&s + k_settings[i].off);
-        if (g->opt.from == MG_FROM_HOST) *v = g_mg_host.v[i - MG_OPT_FIRST];
+        if (want) *v = want[i - MG_OPT_FIRST];
+        else if (g->opt.from == MG_FROM_HOST) *v = g_mg_host.v[i - MG_OPT_FIRST];
         else if (g->opt.from == MG_FROM_DEFAULTS) setting_default(&k_settings[i], (uint8_t *)v);
         g->opt.v[i - MG_OPT_FIRST] = *v;
     }
@@ -689,7 +701,7 @@ internal int mg_host_send(void) {
     b[0] = 1;
     b[1] = MG_OPTS;
     for (int i = MG_OPT_FIRST; i <= MG_OPT_LAST; i++) b[2 + i - MG_OPT_FIRST] = (uint8_t)*(const int *)((const uint8_t *)&g_set + k_settings[i].off);
-    int keep = g_mg_keep.on && setup_reveal_map(setup_lobby_at());   // (only on a revealed map: md_open_setup)
+    int keep = g_mg_keep.on && setup_reveal_map(setup_lobby_at());   // (only on a revealed map: mapgen_setup_ask)
     b[2 + MG_OPTS] = (uint8_t)keep;
     memcpy(b + 3 + MG_OPTS, &g_mg_keep.seed, 4);
     int sent = mod_msg_send(MOD_MSG_MAP_OPTIONS, b, (int)sizeof b);
@@ -722,6 +734,8 @@ internal uint8_t __cdecl hook_lobby_check(void) {
     if (ok && net_hosting() && mg_humans(s) > 1 && !mps_host_start(mg_humans(s))) return 0;
     const char *map = ok && net_hosting() && *game_type_var() == 0 && mg_humans(s) > 1 ? string_text(setup_map_name_at(s)) : NULL;   // (the UString's characters)
     if (map && mapgen_is_ours(map)) mg_host_send();
+    if (ok && net_hosting() && mg_humans(s) > 1) game_rules_host_send(s);
+    if (ok) sr_save(s);   // (a single-player game starts: its players kept for the next setup - setup_rows.c)
     return ok;
 }
 // noise: a number 0 .. 1 per lattice point of a seed, smoothed between them; three octaves of it
@@ -1338,11 +1352,6 @@ internal float mg_start_dist(const struct mg *g, float x, float y);
 // Donut 28/40/32 -> 27/45/28, Archipelago 23/49/28 -> 21/56/22; poles Landlocked 38/42/20 -> 25/51/23, Two Continents
 // 16/53/31 -> 11/58/32 (0.6: Landlocked 25/57/18, the continents' hot down to 11-14)
 #define MG_LAT_SLOPE 0.75f
-#define MG_COOL_FROM 5.0f   // a tile colder by its height from this many steps up (mg_biomes, the forests)
-// ... by how much at a temperature t before its height (mg_temp): 0.07 a step where it is mild or cold, less the
-// hotter it is - a third at the hot band's heart (0.6; the player 2026-12-05: "height shoudlnt cool the same in every
-// climate, the biome should have a heigher weight so that colling down hot biomes is harder")
-internal float mg_cooling(float t, float hi) { return fmaxf(0, hi - MG_COOL_FROM) * 0.07f * (1 - 0.67f * mg_step(0, 0.6f, t)); }
 // THE BORDERS' ROUGHNESS (the player 2026-12-05: "the biomes espacialy on large size look very smoth, give them some
 // roughness noise"): the zones' noise scales with the biome size - at Large its finest detail some 40 tiles across,
 // the borders between biomes long smooth curves. A noise of its own at a fixed scale (10, 5 and 2.5 tiles), added to
@@ -2024,12 +2033,13 @@ internal float mg_start_worth(const struct mg *g, const struct mg_fields *f, int
 // evenly round the ellipse at 0.6 of the way from its middle to its shore (the shore its shape's: mg_ring_place) - the first across it (two players: on either
 // side, in one climate), the rest turned on by a table (no sine at run time: every PC's map the same) -, their shares
 // of that ring's length; a single player in the middle.
-internal const float k_mg_turn[MG_PLAYERS][2] = {   // cos, sin of a full turn / (i + 1)
+internal const float k_mg_turn[][2] = {   // cos, sin of a full turn / (i + 1)
     { 1.00000000f, 0 }, { -1.00000000f, 0 }, { -0.50000000f, 0.86602540f }, { 0, 1.00000000f }, { 0.30901699f, 0.95105652f },
     { 0.50000000f, 0.86602540f }, { 0.62348980f, 0.78183148f }, { 0.70710678f, 0.70710678f }, { 0.76604444f, 0.64278761f },
     { 0.80901699f, 0.58778525f }, { 0.84125353f, 0.54064082f }, { 0.86602540f, 0.50000000f }, { 0.88545603f, 0.46472317f },
     { 0.90096887f, 0.43388374f }, { 0.91354546f, 0.40673664f }, { 0.92387953f, 0.38268343f },
 };
+_Static_assert(sizeof k_mg_turn / sizeof *k_mg_turn == MG_PLAYERS, "a turn for every player count: cos, sin of 2 pi / n");
 // the longest run of continent k's land (f over 0) on a line from (u0, v0) the way (du, dv), t from lo to hi
 // (u/v units, a step of 1) -> its ends a, b; 0: none
 internal int mg_land_run(const struct mg *g, int k, float u0, float v0, float du, float dv, float lo, float hi, float *a, float *b) {
@@ -3362,7 +3372,7 @@ internal void mg_biomes(struct mg *g) {
             float lo = 0, hi = 0;
             mg_tile_span(g, x, y, &lo, &hi);
             int bare = g->range[y * g->m + x] && g->range[y * g->m + x] <= MG_RANGES && g->range_cliffs[g->range[y * g->m + x] - 1] != CLIFFS_WINTER;   // a hot range: no snow up there
-            float t0 = mg_temp(g, x, y), temp = t0 - (bare ? 0 : mg_cooling(t0, hi));
+            float t0 = mg_temp(g, x, y), temp = t0 - (bare ? 0 : gc_cooling(t0, hi));
             float by_water = 1 - (float)(wd[y * n + x] < 7 ? wd[y * n + x] : 7) / 7.0f;
             float wet = mg_wet0(g, x, y) + 0.22f * by_water;
             float up = 0, down = 0;
@@ -3869,7 +3879,7 @@ internal void mg_forest(struct mg *g, int x, int y, int grove) {
         float lo, hi, warm;
         mg_tile_span(g, x, y, &lo, &hi);
         float t0 = mg_temp(g, x, y);
-        warm = (t0 - mg_cooling(t0, hi) + 0.3f) / 0.6f + (float)kt->lean / 100.0f + (mg_rnd(g) - 0.5f) * 0.5f;
+        warm = (t0 - gc_cooling(t0, hi) + 0.3f) / 0.6f + (float)kt->lean / 100.0f + (mg_rnd(g) - 0.5f) * 0.5f;
         int k = warm < 0.35f ? 0 : warm > 0.65f ? 2 : 1;
         if (g->nwood[k]) { trees = g->wood[k]; kinds = g->nwood[k]; g->wood_made[k]++; }    }
     if (!kinds) return;
@@ -4361,7 +4371,7 @@ internal ee_unit *mapgen_unit(int type, ee_player *pl, float x, float y, ee_map 
 // No fallback of one player's start to another (the player 2026-12-05: "silently falling back to a game that wast
 // selected will come of weired, worse when its only for some players"): a layout without water at all can't have
 // a start at sea - Landlocked -, one without space none from space - any but the planets, and every layout in the
-// 2017 update (mg_start_avail: the options' dialog refuses it, red; the 2017 update's lists planetfall not at all);
+// 2017 update (mg_start_avail: the options' screen refuses it, red; the 2017 update's lists planetfall not at all);
 // asked for all the same (an ini, a host's choice) every player starts with a Capitol, the player told on the screen
 // (notice). The AI lays its first town itself (ai/priority.c THE FIRST TOWN, ai/expand.c LANDFALL).
 enum { MG_START_CAPITOL, MG_START_TOWN, MG_START_NOMADS, MG_START_LANDFALL, MG_START_PLANETFALL };
@@ -5106,8 +5116,35 @@ internal int mg_ship_tile(const struct mg *g, int x, int y, int space, int deep)
     int k = mg_kind(g, x, y);
     return k == MG_K_DEEP || (!deep && k == MG_K_SHALLOWS);
 }
+// NO POCKET: the waters (4 ways connected, as a ship passes) under a MG_SHIP_POCKET-th of the largest taken off the distances
+// d - no start's ship there (a planets map, 2026-12-16: a player's ship in the space a planet cuts off at the map's
+// edge, the one rock on it of one tile, no planet to be reached; a player with no other water of its own gets the
+// nearest of any)
+#define MG_SHIP_POCKET 8
+internal void mg_no_pockets(int n, uint8_t *d) {
+    int *body = calloc((size_t)(n * n), sizeof *body), *queue = malloc((size_t)(n * n) * sizeof *queue), *size = calloc((size_t)(n * n + 1), sizeof *size), nb = 0, most = 0;
+    for (int s = 0; body && queue && size && s < n * n; s++) {
+        if (!d[s] || body[s]) continue;
+        int head = 0, tail = 0;
+        body[s] = ++nb;
+        queue[tail++] = s;
+        while (head < tail) {
+            int i = queue[head++], x = i % n, y = i / n;
+            const int nx[4] = { x - 1, x + 1, x, x }, ny[4] = { y, y, y - 1, y + 1 };
+            for (int k = 0; k < 4; k++) {
+                if (nx[k] < 0 || ny[k] < 0 || nx[k] >= n || ny[k] >= n || !d[ny[k] * n + nx[k]] || body[ny[k] * n + nx[k]]) continue;
+                body[ny[k] * n + nx[k]] = nb;
+                queue[tail++] = ny[k] * n + nx[k];
+            }
+        }
+        size[nb] = tail;
+        if (tail > most) most = tail;
+    }
+    for (int i = 0; nb && i < n * n; i++) if (body[i] && size[body[i]] * MG_SHIP_POCKET < most) d[i] = 0;
+    free(body); free(queue); free(size);
+}
 // the distance off the land over the water (space: over space, off a planet's or moon's land and water), 8 ways
-// (mg_start_ships)
+// (mg_start_ships); 0 in a pocket too
 internal uint8_t *mg_land_dist(const struct mg *g, int space) {   // [tile] tiles off the nearest land over the water (255: 255 or more), NULL no memory
     int n = g->n, *queue = malloc((size_t)(n * n) * sizeof *queue), head = 0, tail = 0;
     uint8_t *d = malloc((size_t)(n * n));
@@ -5126,6 +5163,7 @@ internal uint8_t *mg_land_dist(const struct mg *g, int space) {   // [tile] tile
         }
     }
     free(queue);
+    mg_no_pockets(n, d);
     return d;
 }
 // THE SHIPS' PLACES, all players' at once (the player 2026-12-05: "off the coast should try to get as far away fom the
@@ -5259,10 +5297,41 @@ internal int mg_start_aboard(struct mg *g, ee_player *pl, int x, int y, int want
     }
     return made;
 }
+// THE FIRST CAPITOL of a start with no town (the player 2026-12-16: "when no town or capitol exists its possibel to build
+// a capitol directly once, in our maps that dosnt happen, wich causes sub 5 citezen game to be nearly imposible"): the
+// game counts a player's Town Centers and Capitols, laid or standing (citizen_buildings), and while there are none its
+// citizens build a Capitol - for a Settlement's 100 wood - and no Settlement. Both, and the Town Center, are one button
+// of the panel (dbbuttons: one record, so one slot), which shows those queueable: the game closes the one as it opens
+// the other, but only where the last town is lost (EEPlayer::vf49 0x55C397) and after a load (vf8
+// 0x55A091) - never on a map begun without a town, all its own random maps laying a Capitol. There both stayed open, the
+// Settlement's button over the Capitol's, and a Settlement needs 5 citizens for its Town Center. So the load's rule is
+// applied to the starts with no town here, at every safe point until the first one is laid (the game's own code goes on
+// from there): Art of Conquest's Expansionism, a power chosen as the game begins, opens the Town Center in the
+// Settlement's place - closed there as the Settlement is (its vf49 and vf8 do; the 2017 update leaves the Town Center's
+// at 1 throughout). Only the panel reads it (can_build doesn't), so nothing here is the simulation's
+internal player_set g_mg_townless;   // the players (a bit each, by index) begun with no town, none laid yet
+internal void mg_first_capitol(void) {
+    if (!ut_has(UT(B_CAPITOL)) || !ut_has(UT(B_SETTLEMENT)) || !ut_has(UT(B_TOWN_CENTER))) { g_mg_townless = 0; return; }
+    for (int i = 0; i < PLAYER_SLOTS; i++) {
+        if (!(g_mg_townless >> i & 1)) continue;
+        ee_player *pl = game_player(i);
+        ee_tech_tree *tt = pl ? player_get_tech_tree(pl) : NULL;
+        ee_tech *cap = tt ? tech_tree_lookup(tt, unit_type_get_tech(type_data(UT(B_CAPITOL)))) : NULL;
+        ee_tech *set = tt ? tech_tree_lookup(tt, unit_type_get_tech(type_data(UT(B_SETTLEMENT)))) : NULL;
+        ee_tech *town = tt ? tech_tree_lookup(tt, unit_type_get_tech(type_data(UT(B_TOWN_CENTER)))) : NULL;
+        if (!cap || !set || !town || player_get_citizen_buildings(pl) > 0) { g_mg_townless &= ~(1u << i); continue; }
+        int aoc = build_is("aoc");
+        if (tech_get_queueable(cap) && !tech_get_queueable(set) && !(aoc && tech_get_queueable(town))) continue;
+        tech_set_queueable(cap, 1); tech_set_queueable(set, 0);
+        if (aoc) tech_set_queueable(town, 0);
+        if (g_log) log_locked("# mapgen: P%d has no town: its first building of one is a Capitol (no Settlement until it is laid)\n", i);
+    }
+}
 // the safe point between the loop's passes (test/control.c hook_sim_receive, a game's or the editor's): the start's
 // citizens aboard, the towns' silos made (THE FIELDS) and their citizens sent to work (THE WORK) - in a game once it
 // runs (running: the simulation's, control.c sim_started) and its clock does, in the editor once it has drawn the map
 internal void mapgen_safe_point(int running) {
+    if (running && g_mg_townless) mg_first_capitol();
     if (!g_mg_board_ready) return;
     if (g_mg_board_editor ? !g_ws_ed_seen || (LONG)((DWORD)g_ws_ed_seen - g_mg_board_made) <= 0 : !running || game_time() <= 0) return;
     os_atomic_xchg(&g_mg_board_ready, 0);
@@ -5329,13 +5398,13 @@ internal void mg_delete(struct mg *g) {
     free(g->f); free(g->fc); free(g->f0); free(g->fd); free(g->h); free(g->mt); free(g->mb); free(g->range); free(g->pid); free(g->foot); free(g->plat); free(g->hl); free(g->bare); free(g->fjord); free(g->used); free(g->clim);
     free(g->marsh); free(g->kind); free(g->tex); free(g->obj); free(g->rock); free(g->z); free(g);
 }
-internal struct mg *mg_new(ee_map *map, int n, int np, uint32_t seed, const ee_setup *setup) {
+internal struct mg *mg_new(ee_map *map, int n, int np, uint32_t seed, const ee_setup *setup, const int *want) {
     struct mg *g = n > 0 && np > 0 ? calloc(1, sizeof *g) : NULL;
     if (!g) return NULL;
     g->map = map; g->n = n; g->m = n + 1; g->half = (float)n * 0.5f;
     g->seed = seed; g->rng = seed * 2654435761u | 1;
     g->np = np > MG_PLAYERS ? MG_PLAYERS : np;
-    mg_options(g, setup);
+    mg_options(g, setup, want);
     size_t c = (size_t)(g->m * g->m), t = (size_t)(n * n);
     g->f = calloc(c, sizeof *g->f); g->fc = calloc(c, sizeof *g->fc); g->f0 = calloc(c, sizeof *g->f0); g->fd = calloc(c, sizeof *g->fd); g->h = calloc(c, sizeof *g->h); g->mt = calloc(c, sizeof *g->mt); g->mb = calloc(c, sizeof *g->mb); g->range = calloc(c, 1); g->pid = calloc(c, 1);
     g->foot = calloc(c, sizeof *g->foot); g->plat = calloc(c, sizeof *g->plat); g->hl = calloc(c, sizeof *g->hl); g->bare = calloc(c, sizeof *g->bare); g->fjord = calloc(c, sizeof *g->fjord);
@@ -5436,6 +5505,166 @@ internal void mg_steps(struct mg *g) {
     mg_lands_log(g);
 }
 
+// THE MAP'S CLIMATE AND ROCK KEPT (ground_climate.c): the temperature and the moisture the biomes were made of, at the
+// grid's points, and the rock. THE ROCKS' REGIONS: a land joined without a sea is one region, a large one several (one for
+// every MG_ROCK_LAND tiles, 8 at most): points strewn far from each other, each place's the one it is the nearest to
+// where steep and mountainous ground counts an eighth of the way - so a mountain and the plateaus and cliffs at it fall to
+// one region and the borders run through the lowlands. Each has a set of rocks that go together (k_gc_set), drawn by its mean
+// climate - canyons in the hot dry lands, grey and alpine rock in the cold -, beside another only one that shares a rock with
+// it; its layers are shifted by its own draw. The moons' rock is their own, and no frost on it. The draws are the
+// seed's, beside the map's own: the map is the same with and without
+#define MG_ROCK_LAND 4500
+#define MG_ROCK_REGIONS 256
+internal int mg_rock_beside(int a, int b) {   // two sets of one land side by side
+    static const uint8_t ok[GC_SETS] = { 1 << GC_CANYON | 1 << GC_PALE | 1 << GC_VOLCANIC, 1 << GC_PALE | 1 << GC_CANYON | 1 << GC_ALPINE,
+                                         1 << GC_GREY | 1 << GC_ALPINE | 1 << GC_VOLCANIC, 1 << GC_ALPINE | 1 << GC_PALE | 1 << GC_GREY,
+                                         1 << GC_VOLCANIC | 1 << GC_GREY | 1 << GC_CANYON };
+    return ok[a] >> b & 1;
+}
+internal int mg_rock_set(float t, float w, int alien, unsigned beside, const int *used, float draw) {
+    static const uint8_t share[3][3][GC_SETS] = {   // [cold, mild, hot][dry, middling, wet]: canyon, pale, grey, alpine, volcanic
+        { { 0, 5, 45, 45, 5 }, { 0, 5, 45, 45, 5 }, { 0, 5, 52, 37, 6 } },
+        { { 17, 40, 15, 25, 3 }, { 10, 30, 22, 35, 3 }, { 6, 28, 30, 30, 6 } },
+        { { 63, 30, 0, 0, 7 }, { 40, 42, 5, 5, 8 }, { 25, 40, 10, 10, 15 } },
+    };
+    static const uint8_t strange[GC_SETS] = { 45, 0, 15, 0, 40 };
+    const uint8_t *s = alien ? strange : share[t < -0.3f ? 0 : t > 0.3f ? 2 : 1][w < 0.4f ? 0 : w > 0.6f ? 2 : 1];
+    float of[GC_SETS], sum = 0;
+    for (int k = 0; k < GC_SETS; k++) {
+        of[k] = ((float)s[k] + 0.2f) / (1 + 0.5f * (float)used[k]);   // (the less the more of the map has it already)
+        for (int b = 0; b < GC_SETS; b++) if ((beside >> b & 1) && !mg_rock_beside(k, b)) of[k] *= 0.001f;   // (none fits all its neighbours: the fewest clashes)
+        sum += of[k];
+    }
+    draw *= sum;
+    for (int k = 0; k < GC_SETS; k++) if ((draw -= of[k]) < 0) return k;
+    return GC_PALE;
+}
+internal void mg_climate_keep(const struct mg *g) {
+    gc_grid *c = calloc(1, sizeof *c);
+    int step = 0, side = 0, np = 0, nr = 0;
+    step = gc_step(g->n, &side);
+    np = side * side;
+    // a point's land (0: sea), its region + 1, whether its ground is steep or a mountain's; the way to its region's point
+    int16_t *land = calloc((size_t)np, sizeof *land), *region = calloc((size_t)np, sizeof *region);
+    uint8_t *rough = calloc((size_t)np, 1);
+    float *way = malloc((size_t)np * sizeof *way);
+    int *queue = malloc((size_t)np * sizeof *queue);
+    if (!c || !land || !region || !rough || !way || !queue) goto out;
+    c->n = g->n; c->step = step; c->side = side;
+    for (int j = 0; j < side; j++) for (int i = 0; i < side; i++) {
+        int at = j * side + i, x0 = i * step, y0 = j * step;
+        c->temp[at] = (int8_t)lrintf(fminf(127, fmaxf(-127, mg_temp(g, x0, y0) * GC_TEMP)));
+        c->wet[at] = (uint8_t)(fminf(1, fmaxf(0, mg_wet0(g, x0, y0))) * 255 + 0.5f);
+        for (int y = y0 - step / 2; y <= y0 + step / 2; y++) for (int x = x0 - step / 2; x <= x0 + step / 2; x++) {
+            if (!mg_corner(g, x, y)) continue;
+            float h = g->h[y * g->m + x];
+            if (g->f[y * g->m + x] > 0) land[at] = -1;
+            if (g->mt[y * g->m + x] > 0.3f || (mg_corner(g, x + 1, y + 1) && (fabsf(g->h[y * g->m + x + 1] - h) > 1 || fabsf(g->h[(y + 1) * g->m + x] - h) > 1))) rough[at] = 1;
+        }
+    }
+    for (int p = 0; p < np; p++) way[p] = 1e9f;
+    static struct { int at, land, n; float t, w; unsigned beside; int set, form, shift, body; } reg[MG_ROCK_REGIONS];
+    memset(reg, 0, sizeof reg);
+    static const int8_t near8[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
+    int lands = 0;
+    for (int p = 0; p < np; p++) {   // each land's points, then its regions' points in it
+        if (land[p] != -1 || lands > 30000) continue;
+        int head = 0, tail = 0;
+        land[p] = (int16_t)++lands;
+        queue[tail++] = p;
+        while (head < tail) {
+            int q = queue[head++], x = q % side, y = q / side;
+            for (int s = 0; s < 4; s++) {
+                int nx = x + near8[s][0], ny = y + near8[s][1];
+                if (nx < 0 || ny < 0 || nx >= side || ny >= side || land[ny * side + nx] != -1) continue;
+                land[ny * side + nx] = (int16_t)lands;
+                queue[tail++] = ny * side + nx;
+            }
+        }
+        int want = (tail * step * step + MG_ROCK_LAND / 2) / MG_ROCK_LAND, first = nr;
+        want = want < 1 ? 1 : want > 8 ? 8 : want;
+        for (int k = 0; k < want && nr < MG_ROCK_REGIONS; k++) {   // each the farthest from those before, give or take a third
+            float best = -1;
+            int at = queue[(int)(mg_hash01(g->seed + 8101, lands) * (float)tail) % tail];
+            for (int e = 0; k && e < tail; e++) {
+                float near_d = 1e9f;
+                for (int r = first; r < nr; r++) {
+                    float dx = (float)(queue[e] % side - reg[r].at % side), dy = (float)(queue[e] / side - reg[r].at / side);
+                    near_d = fminf(near_d, dx * dx + dy * dy);
+                }
+                near_d *= 0.6f + 0.4f * mg_lattice(queue[e], k, g->seed + 8111);
+                if (near_d > best) { best = near_d; at = queue[e]; }
+            }
+            reg[nr].at = at; reg[nr].land = lands;
+            region[at] = (int16_t)(nr + 1);
+            way[at] = 0;
+            nr++;
+        }
+    }
+    // the ways, shortened until none gets shorter (the grid is 134 points a side at most: a few dozen passes)
+    for (int again = 1, pass = 0; again && pass < 2000; pass++) {
+        again = 0;
+        for (int e = 0; e < np; e++) {
+            int p = pass & 1 ? np - 1 - e : e, x = p % side, y = p / side;
+            for (int s = 0; s < 8; s++) {
+                int nx = x + near8[s][0], ny = y + near8[s][1], q = ny * side + nx;
+                if (nx < 0 || ny < 0 || nx >= side || ny >= side || !region[q]) continue;
+                if (land[p] && land[q] != land[p]) continue;   // (a land's own regions; the sea's points take the nearest land's)
+                float d = way[q] + (land[p] ? 1 : 20) * (s < 4 ? 1 : 1.4142f) * (rough[p] && rough[q] ? 0.125f : 0.7f + 0.6f * mg_lattice(x, y, g->seed + 8121));
+                if (d < way[p] - 1e-4f) { way[p] = d; region[p] = region[q]; again = 1; }
+            }
+        }
+    }
+    for (int p = 0; p < np; p++) {
+        int r = region[p] - 1;
+        if (r < 0 || !land[p]) continue;
+        reg[r].n++;
+        reg[r].t += (float)c->temp[p] / GC_TEMP;
+        reg[r].w += (float)c->wet[p] / 255;
+    }
+    int used[GC_SETS] = { 0 }, lies[GC_FORMS] = { 0 };
+    for (int r = 0; r < nr; r++) {
+        float along, rim;
+        int x = reg[r].at % side * step, y = reg[r].at / side * step;
+        reg[r].body = mg_planets(g) ? mg_planet(g, x < g->n ? x : g->n - 1, y < g->n ? y : g->n - 1, &along, &rim) : 0;
+        for (int p = 0; p < np; p++) {   // the sets of its neighbours drawn before it
+            if (region[p] != r + 1 || !land[p]) continue;
+            for (int s = 0; s < 4; s++) {
+                int nx = p % side + near8[s][0], ny = p / side + near8[s][1], o = nx < 0 || ny < 0 || nx >= side || ny >= side ? 0 : region[ny * side + nx] - 1;
+                if (o >= 0 && o < r && nx >= 0 && ny >= 0 && nx < side && ny < side && land[ny * side + nx] == land[p]) reg[r].beside |= 1u << reg[o].set;
+            }
+        }
+        float k = 1.0f / (float)(reg[r].n ? reg[r].n : 1);
+        reg[r].set = mg_rock_set(reg[r].t * k, reg[r].w * k, reg[r].body == 1, reg[r].beside, used, mg_hash01(g->seed + 8131, r));
+        reg[r].shift = (int)(mg_hash01(g->seed + 8141, r) * 8) & 7;
+        // how it lies, in shares of 100 (layered, plain, partly): water's and wind's rocks in layers the most, granite and
+        // basalt seldom; one the map has already the less
+        static const uint8_t form[GC_SETS][GC_FORMS] = { [GC_CANYON] = { 40, 25, 35 }, [GC_PALE] = { 20, 45, 35 }, [GC_GREY] = { 10, 58, 32 }, [GC_ALPINE] = { 12, 55, 33 }, [GC_VOLCANIC] = { 12, 55, 33 } };
+        float of[GC_FORMS], sum = 0;
+        for (int f = 0; f < GC_FORMS; f++) sum += of[f] = (float)form[reg[r].set][f] / (1 + 0.3f * (float)lies[f]);
+        float d = mg_hash01(g->seed + 8151, r) * sum;
+        for (reg[r].form = 0; reg[r].form < GC_FORMS - 1 && (d -= of[reg[r].form]) >= 0;) reg[r].form++;
+        if (reg[r].n * step * step > 400) used[reg[r].set]++, lies[reg[r].form]++;   // (an islet's set is no share of the map)
+    }
+    int tiles[GC_SETS] = { 0 }, forms[GC_FORMS] = { 0 }, all = 0;
+    for (int p = 0; p < np; p++) {
+        int r = region[p] - 1, x = p % side * step, y = p / side * step;
+        c->rock[p] = r < 0 ? GC_OWN : (uint8_t)(GC_SET0 + 8 * (GC_SETS * reg[r].form + reg[r].set) + reg[r].shift);
+        if (mg_moon(g, x < g->n ? x : g->n - 1, y < g->n ? y : g->n - 1)) { c->rock[p] = GC_MOON; c->temp[p] = (int8_t)(1.5f * GC_TEMP); }
+        else if (r >= 0 && reg[r].body == 1) c->wet[p] = 0;   // (no rain on the alien planet: no moss and no meltwater on its rock)
+        if (c->rock[p] != GC_MOON && r >= 0 && land[p]) { tiles[reg[r].set]++; forms[reg[r].form]++; all++; }
+    }
+    if (g_log) {
+        if (!all) all = 1;
+        log_locked("# mapgen: climate and rock kept at %d x %d points, %d tiles apart - %d rock regions on %d lands, of the land in %%: canyon %d, pale %d, grey %d, alpine %d, volcanic %d; plain %d, partly layered %d, layered %d\n",
+                   side, side, step, nr, lands, 100 * tiles[0] / all, 100 * tiles[1] / all, 100 * tiles[2] / all, 100 * tiles[3] / all, 100 * tiles[4] / all,
+                   100 * forms[GC_PLAIN] / all, 100 * forms[GC_PARTLY] / all, 100 * forms[GC_LAYERED] / all);
+    }
+out:
+    gc_set(c && c->side ? c : NULL);
+    free(land); free(region); free(rough); free(way); free(queue); free(c);
+}
+
 // WHO STARTS WHERE (the player 2026-11-26: "next the per team sorting, and then randomize the teams' positions in the
 // list, so that team 1 (usually player 1) doesn't always start in the north west"). The starts are the map's places
 // (seats: seat s on continent s & 1, the (s / 2)-th along it, mg_starts; the players round one continent: the s-th
@@ -5459,7 +5688,7 @@ internal void mg_seats(const struct mg *g, const ee_setup *setup, int *seat, int
     if (!r) r = 1;
     for (int i = 0; i < np; i++) {   // the players' teams: the i-th slot of a computer, a human or an observer is player i
         int t = 0;
-        while (setup && k < 16) {
+        while (setup && k < (int)setup_slots()) {
             const ee_setup_slot *sl = setup_slot_at(setup, k++);
             int type = setup_slot_get_type(sl);
             if (type == 0 || type == 1 || type == 2) { t = type == 2 ? 0 : setup_slot_get_team(sl); break; }
@@ -5517,38 +5746,43 @@ internal void mg_seats(const struct mg *g, const ee_setup *setup, int *seat, int
         }
 }
 
+// THE MAP'S SEED: the preview's instead of the game's - the next single-player random map's, or the host's. Before the
+// generator is made: the layout (its turn, the continents' places) is drawn with the options, from the seed mg_new gets
+// (set after it, the continents lay otherwise than in the preview - until 2026-12-17).
+internal uint32_t mg_seed_kept(const ee_setup *setup, uint32_t seed) {
+    int mp = mg_multiplayer(setup), host = mp && g_mg_host.got && g_mg_host.keep, kept = host;
+    uint32_t keep = host ? g_mg_host.seed : 0;
+    if (g_mg_keep.on && setup && setup_get_mode(setup) == 0) {   // (the setup screen's: a random-map game)
+        g_mg_keep.on = 0;
+        if (!setup_reveal_map(setup)) {   // (unticked after the options: its fog would hide a map seen - mapgen_setup_ask)
+            if (g_log) log_locked("# mapgen: the seed of the options' preview, %u, left out - the map is not revealed\n", g_mg_keep.seed);
+        } else if (!mp) { kept = 1; keep = g_mg_keep.seed; }
+        else if (g_log) log_locked("# mapgen: the seed of the options' preview, %u, left out - a multiplayer game plays the host's\n", g_mg_keep.seed);
+    }
+    if (!kept) return seed;
+    if (g_log) log_locked("# mapgen: the seed of the options' preview, %u, instead of the game's %u%s\n", keep, seed, host ? " (the host's)" : "");
+    return keep;
+}
 // THE GAME'S MAP MADE. players: the game's vector of the players that play, the world first; human: this PC's index in
 // it (0: none); start: where its view begins
 internal int mapgen_make(const ee_setup *setup, void *players, int human, uint32_t seed, ee_map *map, float *start) {
     ee_player **pb = FIELD(players, VECTOR_FIRST, ee_player **), **pe = FIELD(players, VECTOR_LAST, ee_player **);
     int count = pb ? (int)(pe - pb) : 0, n = (int)map_get_size(map), units = 0;
-    struct mg *g = count > 1 ? mg_new(map, n, count - 1, seed, setup) : NULL;
+    seed = mg_seed_kept(setup, seed);
+    struct mg *g = count > 1 ? mg_new(map, n, count - 1, seed, setup, NULL) : NULL;
     if (!g) {
         notice("mapgen", "the map type \"%s\" could not be made (%d players, %d tiles a side) - an empty map instead", MG_NAME, count - 1, n);
         start[0] = start[1] = (float)n * 0.5f; start[2] = 0;
         return 0;
     }
     g->world = pb[0];
-    uint32_t keep = 0;   // the preview's seed instead of the game's: the next single-player random map's, or the host's
-    int kept = 0;
-    if (g_mg_keep.on && setup && setup_get_mode(setup) == 0) {   // (the setup screen's: a random-map game)
-        g_mg_keep.on = 0;
-        if (!setup_reveal_map(setup)) {   // (unticked after the dialog: its fog would hide a map seen - md_open_setup)
-            if (g_log) log_locked("# mapgen: the seed of the options' preview, %u, left out - the map is not revealed\n", g_mg_keep.seed);
-        } else if (!g->opt.mp) { kept = 1; keep = g_mg_keep.seed; }
-        else if (g_log) log_locked("# mapgen: the seed of the options' preview, %u, left out - a multiplayer game plays the host's\n", g_mg_keep.seed);
-    }
-    if (g->opt.from == MG_FROM_HOST && g_mg_host.keep) { kept = 1; keep = g_mg_host.seed; }
-    if (kept) {
-        if (g_log) log_locked("# mapgen: the seed of the options' preview, %u, instead of the game's %u%s\n", keep, seed, g->opt.from == MG_FROM_HOST ? " (the host's)" : "");
-        seed = g->seed = keep; g->rng = seed * 2654435761u | 1;
-    }
     g_mg_host.got = 0;   // this game's (the next game's options come with its own Start)
     os_atomic_xchg(&g_mg_board_ready, 0);   // (a map before that never ran)
-    g_mg_boards = 0; g_mg_works = 0; g_mg_fields = 0;
+    g_mg_boards = 0; g_mg_works = 0; g_mg_fields = 0; g_mg_townless = 0;
     int editor = g_mg_editor;
     g_mg_editor = 0;
     mg_steps(g);
+    mg_climate_keep(g);
     int seat[MG_PLAYERS], team[MG_PLAYERS];
     mg_seats(g, setup, seat, team);
     start[0] = start[1] = g->half + 0.5f;
@@ -5585,6 +5819,7 @@ internal int mapgen_make(const ee_setup *setup, void *players, int human, uint32
             units += mg_start_capitol(g, pl, g->sx[seat[i]], g->sy[seat[i]], want - working, took);
         }
         g->started[how]++;
+        if (how >= MG_START_NOMADS && !editor) g_mg_townless |= 1u << (pslot(player_get_index(pl)));   // THE FIRST CAPITOL
         if (i + 1 == human) { start[0] = vx; start[1] = vy; }
     }
     free(took);
@@ -5674,17 +5909,8 @@ internal int mg_texels(const char *base, int count, float *rgb) {
 internal void mg_ground_load(void) {
     if (g_mg_ground_done) return;
     g_mg_ground_done = 1;
-    char dir[3][MAX_PATH], *s;
-#ifdef _WIN32
-    GetModuleFileNameA(NULL, dir[0], MAX_PATH);
-    if ((s = strrchr(dir[0], '\\'))) *s = 0;
-#else
-    // the game folder: OpenEE64's two above the mod's (<game>/mods/Age of AI/, g_game_dir there), no exe path asked
-    snprintf(dir[0], MAX_PATH, "%s..%s..", g_game_dir, OS_SEP);
-#endif
-    os_strcpyn(dir[1], g_aimod_ini, MAX_PATH);
-    for (int up = 0; up < 2; up++) if ((s = strrchr(dir[1], OS_SEP_C))) *s = 0;
-    int dirs = theme_original_dir(g_aimod_ini, dir[2], MAX_PATH) ? 3 : 2, pal_ok = 0, left = 0;
+    char dir[3][MAX_PATH];
+    int dirs = game_data_dirs(dir), pal_ok = 0, left = 0;
     static float pal[256][3];
     uint8_t *db = NULL, *ty = NULL;
     uint32_t ndb = 0, nty = 0;
@@ -5744,8 +5970,9 @@ internal void mg_ground_load(void) {
 // tile's colour: its texture's as the game colours it (mg_ground_load; else its biome's, a mountain toward rock) - a
 // forest darker -, the sea deeper darker, shallows and inland water lighter, a cliff its cliff texture's a little
 // darker, lit from the north-west by its corners' heights; the mines as dots (gold
-// yellow, iron red, stone grey, forage purple), the starts as white squares. -> what was made (log line), 0 no memory
-internal int mapgen_preview(int n, int np, uint32_t seed, uint32_t *px, int size, char *what, int cap) {
+// yellow, iron red, stone grey, forage purple), the starts as white squares. want: the choices it is made with
+// ([random_map]'s order). -> what was made (log line), 0 no memory
+internal int mapgen_preview(const int *want, int n, int np, uint32_t seed, uint32_t *px, int size, char *what, int cap) {
     static const uint8_t land[MG_BIOMES][3] = { { 236, 240, 244 }, { 214, 222, 218 }, { 196, 208, 200 }, { 190, 178, 120 }, { 120, 165, 80 },
                                                 { 95, 150, 70 }, { 226, 204, 150 }, { 196, 176, 100 }, { 70, 155, 70 },
                                                 // (the alien planet's: their textures' mean colours)
@@ -5757,7 +5984,7 @@ internal int mapgen_preview(int n, int np, uint32_t seed, uint32_t *px, int size
     // takes the Animals entry like the game; the table's Berries entry, unused by it, here - the player 2026-11-30: "on
     // the minimap they are the same color as animals and fish (i dont mind the green tough)"
     static const uint32_t dot[MG_AMBIENT] = { 0xFFBE00, 0xFF91CF, 0xFFFFFF, 0x64E60A, 0xA5C46C, 0, 0xA5C46C };
-    struct mg *g = mg_new(NULL, n, np, seed, NULL);
+    struct mg *g = mg_new(NULL, n, np, seed, NULL, want);
     if (!g) return 0;
     mg_steps(g);
     mg_ground_load();
@@ -5840,10 +6067,24 @@ internal int mapgen_preview(int n, int np, uint32_t seed, uint32_t *px, int size
     return 1;
 }
 
+// the game's own map being made: how many play on it, from which epoch, its tries so far (map_sizes.c gives many
+// players more room and their food)
+// - and whether the last try made it: the game gives up after 11, says "made" all the same and plays the bare map, on
+// which everybody has lost at once (Tournament Islands Tiny with 15 players, 7 of 24 seeds, 2026-12-16). Then it is
+// asked again, with the next seed
+internal struct { int players, epoch, tries, failed; } g_mg_game;
+#define MG_GAME_AGAIN 5
 internal int __cdecl hook_random_map_create(ee_setup *setup, void *players, int human, void *name, uint32_t seed, ee_map *map, float *start) {
     if (mapgen_is_ours(name ? string_text(name) : NULL)) return mapgen_make(setup, players, human, seed, map, start);
-    int r = random_map_create(setup, players, human, name, seed, map, start);
-    if (g_log) log_locked("# mapgen: the game's own map made (%d): its flags %u\n", r, map_get_flags(map));
+    g_mg_game.players = setup_player_count(setup);
+    g_mg_game.epoch = setup_get_start_epoch(setup);
+    g_mg_game.tries = 0;
+    int r = 0;
+    for (uint32_t k = 0; k < MG_GAME_AGAIN && (!k || g_mg_game.failed); k++) {
+        g_mg_game.failed = 0;
+        r = random_map_create(setup, players, human, name, seed + k, map, start);
+    }
+    if (g_log) log_locked("# mapgen: the game's own map %s (%d) for %d players in %d tries: its flags %u\n", g_mg_game.failed ? "NOT made" : "made", r, g_mg_game.players, g_mg_game.tries, map_get_flags(map));
     return r;
 }
 

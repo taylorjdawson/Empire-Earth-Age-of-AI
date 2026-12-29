@@ -14,7 +14,7 @@
 #define SET_FIELD_SHARE(name, a) float name;
 #define SET_FIELD_CHOICE(name, a) int name;
 #define SET_FIELD_STR(name, a) char name[a];
-#define SET_FIELD_STR_P(name, a) char name[16][a];
+#define SET_FIELD_STR_P(name, a) char name[PLAYER_SLOTS][a];
 #define SET_FIELD_FACTOR(name, a) float name;
 #define SET_FIELD_COLOR(name, a) int name;   // 0xRRGGBB, -1 none
 #define SET_FIELD_REAL(name, a) float name;
@@ -145,6 +145,18 @@ internal int setting_bits(const int *f, int n) {
 internal int setting_pct(float share) {
     float x = share * 100.0f;
     return (int)(x < 0 ? x - 0.5f : x + 0.5f);
+}
+
+// a row's value in force as a whole number, and set from one: a factor's and a share's in percent (a screen's and a
+// message's way to them)
+internal int setting_whole(int id) {
+    const uint8_t *at = (const uint8_t *)&g_set + k_settings[id].off;
+    return k_settings[id].kind == SETK_FACTOR || k_settings[id].kind == SETK_SHARE ? setting_pct(*(const float *)at) : *(const int *)at;
+}
+internal void setting_whole_set(int id, int v) {
+    uint8_t *at = (uint8_t *)&g_set + k_settings[id].off;
+    if (k_settings[id].kind == SETK_FACTOR || k_settings[id].kind == SETK_SHARE) *(float *)at = (float)(v / 100.0);
+    else *(int *)at = v;
 }
 
 internal const char *settings_section(int id) {   // the section a row's value was read from (not for a row of [ai_base])
@@ -296,7 +308,7 @@ internal int setting_vec2(const char *sec, const char *text, const char *const *
 }
 
 // a colour's text as its value (*out 0xRRGGBB, -1 none), 1 parsed: #RRGGBB (six hex digits of either case, the # may be
-// left out) or none, spaces round it counting for nothing (the colour picker's hex field: the same but none - ui/color_picker.c)
+// left out) or none, spaces round it counting for nothing (the colour pickers' hex fields: the same but none - base/math.c color_number_parse)
 internal int setting_color(const char *t, int *out) {
     while (*t == ' ') t++;
     size_t n = strlen(t);
@@ -436,10 +448,10 @@ internal int setting_known(const char *sec, const char *k) {
             if (!os_strcmpi(r->key, k)) return 1;
             continue;
         }
-        size_t len = strlen(r->key);   // key0 .. key15
+        size_t len = strlen(r->key);   // key0 .. key16 (PLAYERS_MAX)
         char *end = NULL;
         long p = !os_strnicmp(k, r->key, len) && k[len] >= '0' && k[len] <= '9' ? strtol(k + len, &end, 10) : -1;
-        if (p >= 0 && p < 16 && !*end) return 1;
+        if (p >= 0 && p < PLAYER_SLOTS && !*end) return 1;
     }
     return 0;
 }
@@ -502,7 +514,7 @@ internal void settings_read(const char *ini, const char *test_ini) {
             setting_read(r, 0, r->key, r->name, at, ini, test_ini, &g_set_from[i]);
             continue;
         }
-        for (int p = 0; p < 16; p++) {
+        for (int p = 0; p < PLAYER_SLOTS; p++) {
             char key[48];
             snprintf(key, sizeof key, "%s%d", r->key, p);
             uint8_t from = 0;
@@ -594,7 +606,7 @@ internal void settings_log(FILE *f) {
             fprintf(f, " %s%s=%s", mark, r->key, v);
             continue;
         }
-        for (int p = 0; p < 16; p++)
+        for (int p = 0; p < PLAYER_SLOTS; p++)
             if (at[p * r->a]) fprintf(f, " %s%s%d=%s", mark, r->key, p, (const char *)(at + p * r->a));
     }
     if (sec) fputc('\n', f);
